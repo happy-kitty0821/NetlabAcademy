@@ -29,9 +29,9 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   // so we don't flash the login page for an already-authenticated user.
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-[var(--surface-base)]">
+      <div className="flex items-center justify-center h-screen bg-surface">
         <div
-          className="inline-block w-5 h-5 border-2 border-[var(--accent-primary)] border-t-transparent rounded-full animate-spin"
+          className="inline-block w-5 h-5 border-2 border-accent border-t-transparent rounded-full animate-spin"
           aria-label="Loading"
           role="status"
         />

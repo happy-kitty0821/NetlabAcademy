@@ -26,11 +26,12 @@ import {
 } from "react";
 
 import {
-  apiFetch,
   clearTokens,
   getAccessToken,
+  getMe,
   login as apiLogin,
   register as apiRegister,
+  SESSION_EXPIRED_EVENT,
   setTokens,
 } from "./api";
 import type { User } from "@/types/api";
@@ -76,7 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     // Token exists — verify it by fetching the user.
-    apiFetch<User>("/auth/me/")
+    getMe()
       .then((user) => {
         setState({ user, isLoading: false });
       })
@@ -87,13 +88,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
   }, []);
 
+  // The API client could not renew the session: sign the user out (the
+  // auth guard then sends them to the login page).
+  useEffect(() => {
+    const onExpired = () => setState({ user: null, isLoading: false });
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
+
   // ── Actions ─────────────────────────────────────────────────────────────────
 
   const login = useCallback(async (email: string, password: string) => {
     const tokens = await apiLogin(email, password);
     setTokens(tokens);
     // Fetch the user object so the context has it immediately.
-    const user = await apiFetch<User>("/auth/me/");
+    const user = await getMe();
     setState({ user, isLoading: false });
   }, []);
 
@@ -110,7 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await apiRegister(data);
       const tokens = await apiLogin(data.email, data.password);
       setTokens(tokens);
-      const user = await apiFetch<User>("/auth/me/");
+      const user = await getMe();
       setState({ user, isLoading: false });
     },
     []

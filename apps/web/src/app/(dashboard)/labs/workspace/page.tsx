@@ -26,7 +26,7 @@ import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
-  addSimulationLink, createSimulation, getSyslog, removeSimulationLink, resetSimulation,
+  addSimulationLink, createSimulation, deleteSimulation, getSyslog, removeSimulationLink,
 } from "@/lib/simulation-api";
 import {
   canvasForSaving, createLab, getLab, isLabId, labErrorText, updateLab,
@@ -442,17 +442,25 @@ export default function WorkspacePage() {
     }
   }, [nodes, edges]);
 
-  const handleStop = useCallback(() => {
-    setSimState("stopping");
-    setTimeout(() => { setSimState("stopped"); setSessionId(null); setTopology(null); }, 300);
-  }, []);
+  // Stopping ends the session on the server too; otherwise every Start would
+  // leave a simulation running in the API's memory.
+  const endSession = useCallback(async () => {
+    if (sessionId) { try { await deleteSimulation(sessionId); } catch { /* already gone */ } }
+  }, [sessionId]);
 
+  const handleStop = useCallback(async () => {
+    setSimState("stopping");
+    await endSession();
+    setSimState("stopped"); setSessionId(null); setTopology(null);
+  }, [endSession]);
+
+  // Wipe: stop and also clear the lab log and packet trace.
   const handleWipe = useCallback(async () => {
-    if (sessionId) { try { await resetSimulation(sessionId); } catch { /**/ } }
+    await endSession();
     setTrace([]); setSimState("stopped"); setSessionId(null);
     setTopology(null); setSimError(null);
     setSyslog([]); syslogSeqRef.current = 0;
-  }, [sessionId]);
+  }, [endSession]);
 
   const handleClearCanvas = useCallback(() => {
     setNodes([]); setEdges([]);
@@ -517,7 +525,7 @@ export default function WorkspacePage() {
             connectionMode={ConnectionMode.Loose}
             connectionRadius={40}
             connectionLineType={ConnectionLineType.Straight}
-            connectionLineStyle={{ stroke: "#0969da", strokeWidth: 2, strokeDasharray: "6 4" }}
+            connectionLineStyle={{ stroke: "var(--accent-primary)", strokeWidth: 2, strokeDasharray: "6 4" }}
             elementsSelectable={true}
             selectNodesOnDrag={false}
             selectionOnDrag={false}
@@ -529,9 +537,9 @@ export default function WorkspacePage() {
             maxZoom={2}
             defaultEdgeOptions={{ type: "lab", data: { active: true } }}
             proOptions={{ hideAttribution: true }}
-            style={{ background: "#ffffff" }}
+            style={{ background: "var(--canvas-bg)" }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#e8ecf0" />
+            <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-grid)" />
             <Controls fitViewOptions={FIT_VIEW} />
           </ReactFlow>
           </LabRunningContext.Provider>
@@ -539,12 +547,12 @@ export default function WorkspacePage() {
           {nodes.length === 0 && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none select-none">
               <svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true">
-                <rect x="4" y="16" width="48" height="28" rx="5" stroke="#d0d7de" strokeWidth="2" strokeDasharray="4 3" />
-                <circle cx="16" cy="30" r="4" fill="#d0d7de" />
-                <circle cx="28" cy="30" r="4" fill="#d0d7de" />
-                <circle cx="40" cy="30" r="4" fill="#d0d7de" />
+                <rect x="4" y="16" width="48" height="28" rx="5" stroke="var(--surface-border)" strokeWidth="2" strokeDasharray="4 3" />
+                <circle cx="16" cy="30" r="4" fill="var(--surface-border)" />
+                <circle cx="28" cy="30" r="4" fill="var(--surface-border)" />
+                <circle cx="40" cy="30" r="4" fill="var(--surface-border)" />
               </svg>
-              <p className="text-sm text-[#9198a1]">Drag devices from the left panel onto the canvas</p>
+              <p className="text-sm text-fg-subtle">Drag devices from the left panel onto the canvas</p>
             </div>
           )}
         </div>

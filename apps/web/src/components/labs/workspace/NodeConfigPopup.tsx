@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { CheckCircle2, X } from "lucide-react";
 import type { DeviceNode, DeviceNodeData } from "@/lib/deviceTypes";
-import { X, CheckCircle2 } from "lucide-react";
 
 function validateIp(ip: string): string {
   if (!ip) return "";
@@ -11,10 +11,13 @@ function validateIp(ip: string): string {
   const prefix = parseInt(parts[1]);
   if (isNaN(prefix) || prefix < 0 || prefix > 32) return "Prefix must be 0–32";
   const octets = parts[0].split(".");
-  if (octets.length !== 4 || octets.some((o) => isNaN(Number(o)) || Number(o) > 255)) return "Invalid IP";
+  if (octets.length !== 4 || octets.some((o) => o === "" || isNaN(Number(o)) || Number(o) > 255)) return "Invalid IP";
   return "";
 }
 
+const INPUT = "w-full rounded-md border bg-panel px-2.5 py-1.5 font-mono text-[13px] text-fg outline-none focus:border-accent";
+
+/** Hostname (and, for PCs, address and gateway) of a device placed on the canvas. */
 export function NodeConfigPopup({ node, onSave, onClose }: {
   node: DeviceNode;
   onSave: (id: string, patch: Partial<DeviceNodeData>) => void;
@@ -25,17 +28,19 @@ export function NodeConfigPopup({ node, onSave, onClose }: {
   const [gateway,  setGateway]  = useState(String(node.data.gateway ?? ""));
   const [ipErr,    setIpErr]    = useState("");
   const isHost = node.data.model === "host";
-  const ref    = useRef<HTMLInputElement>(null);
+  const first  = useRef<HTMLInputElement>(null);
+  const ids    = useId();
 
-  useEffect(() => { ref.current?.focus(); }, []);
+  useEffect(() => { first.current?.focus(); }, []);
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
 
+  const invalid = Boolean(isHost && ip && ipErr);
   function save() {
-    if (isHost && ip && ipErr) return;
+    if (invalid) return;
     onSave(node.id, {
       hostname: hostname.trim() || String(node.data.hostname),
       ip:      isHost ? (ip.trim() || undefined) : undefined,
@@ -43,69 +48,52 @@ export function NodeConfigPopup({ node, onSave, onClose }: {
     });
   }
 
-  const model = node.data.model === "host" ? "PC / Host" : node.data.model === "switch" ? "Switch" : "Router";
+  const model = isHost ? "PC / Host" : node.data.model === "switch" ? "Switch" : "Router";
 
   return (
-    <div
-      style={{ position: "absolute", inset: 0, zIndex: 50, display: "flex", alignItems: "center",
-        justifyContent: "center", background: "rgba(31,35,40,0.4)" }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div style={{ width: 320, background: "#ffffff", border: "1px solid #d0d7de",
-        borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,0.12)" }}
-        onKeyDown={(e) => { if (e.key === "Enter") save(); }}
-      >
-        {/* Header */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
-          padding: "12px 16px", borderBottom: "1px solid #d0d7de" }}>
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-fg/40"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-labelledby={`${ids}-title`}
+        className="w-80 rounded-xl border border-line bg-panel shadow-xl"
+        onKeyDown={(e) => { if (e.key === "Enter") save(); }}>
+        <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div>
-            <div style={{ fontSize: 14, fontWeight: 700, color: "#1f2328" }}>Configure device</div>
-            <div style={{ fontSize: 11, color: "#656d76", marginTop: 2 }}>{model}</div>
+            <h2 id={`${ids}-title`} className="text-sm font-bold text-fg">Configure device</h2>
+            <p className="mt-0.5 text-[11px] text-fg-muted">{model}</p>
           </div>
-          <button onClick={onClose}
-            style={{ padding: 5, borderRadius: 6, border: "none", background: "transparent", cursor: "pointer", color: "#656d76" }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = "#f0f2f4"; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}>
+          <button onClick={onClose} aria-label="Close" className="rounded-md p-1.5 text-fg-muted hover:bg-overlay">
             <X size={14} />
           </button>
         </div>
 
-        {/* Body */}
-        <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
-          <Field label="Hostname">
-            <input ref={ref} type="text" value={hostname} onChange={(e) => setHostname(e.target.value)}
-              placeholder="SW1" style={inp()} />
+        <div className="flex flex-col gap-3 px-4 py-3.5">
+          <Field id={`${ids}-host`} label="Hostname">
+            <input id={`${ids}-host`} ref={first} type="text" value={hostname}
+              onChange={(e) => setHostname(e.target.value)} placeholder="SW1" className={INPUT + " border-line"} />
           </Field>
           {isHost && (
             <>
-              <Field label="IP Address (CIDR)" hint={!ipErr ? "e.g. 192.168.1.1/24" : undefined} error={ipErr}>
-                <input type="text" value={ip}
+              <Field id={`${ids}-ip`} label="IP address (CIDR)" error={ipErr}
+                hint="e.g. 192.168.1.1/24 — or leave empty and use ipconfig in the console">
+                <input id={`${ids}-ip`} type="text" value={ip} aria-invalid={Boolean(ipErr)}
                   onChange={(e) => { setIp(e.target.value); setIpErr(validateIp(e.target.value)); }}
-                  placeholder="192.168.1.1/24" style={inp(!!ipErr)} />
+                  placeholder="192.168.1.1/24" className={INPUT + (ipErr ? " border-danger" : " border-line")} />
               </Field>
-              <Field label="Default Gateway" hint="Optional">
-                <input type="text" value={gateway} onChange={(e) => setGateway(e.target.value)}
-                  placeholder="192.168.1.254" style={inp()} />
+              <Field id={`${ids}-gw`} label="Default gateway" hint="Optional">
+                <input id={`${ids}-gw`} type="text" value={gateway} onChange={(e) => setGateway(e.target.value)}
+                  placeholder="192.168.1.254" className={INPUT + " border-line"} />
               </Field>
             </>
           )}
         </div>
 
-        {/* Footer */}
-        <div style={{ display: "flex", gap: 8, padding: "0 16px 16px" }}>
-          <button onClick={save} disabled={!!(isHost && ip && ipErr)}
-            style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-              padding: "8px 0", borderRadius: 6, fontSize: 13, fontWeight: 600, cursor: "pointer",
-              color: "#ffffff", background: "#1a7f37", border: "1px solid #1a7f37",
-              opacity: (isHost && ip && ipErr) ? 0.4 : 1 }}>
-            <CheckCircle2 size={13} />
-            Save
+        <div className="flex gap-2 px-4 pb-4">
+          <button onClick={save} disabled={invalid}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-ok bg-ok py-2 text-[13px] font-semibold text-white disabled:opacity-40">
+            <CheckCircle2 size={13} aria-hidden="true" /> Save
           </button>
           <button onClick={onClose}
-            style={{ padding: "8px 16px", borderRadius: 6, fontSize: 13, cursor: "pointer",
-              color: "#656d76", background: "transparent", border: "1px solid #d0d7de" }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = "#f6f8fa"; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}>
+            className="rounded-md border border-line px-4 py-2 text-[13px] text-fg-muted hover:bg-surface">
             Skip
           </button>
         </div>
@@ -114,22 +102,15 @@ export function NodeConfigPopup({ node, onSave, onClose }: {
   );
 }
 
-function inp(hasError = false): React.CSSProperties {
-  return {
-    width: "100%", padding: "7px 10px", borderRadius: 6, fontSize: 13,
-    color: "#1f2328", outline: "none", background: "#ffffff", boxSizing: "border-box",
-    border: `1px solid ${hasError ? "#d1242f" : "#d0d7de"}`,
-    fontFamily: "monospace",
-  };
-}
-
-function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: React.ReactNode }) {
+function Field({ id, label, hint, error, children }: {
+  id: string; label: string; hint?: string; error?: string; children: React.ReactNode;
+}) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <label style={{ fontSize: 11, fontWeight: 600, color: "#1f2328" }}>{label}</label>
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-[11px] font-semibold text-fg">{label}</label>
       {children}
-      {error && <span style={{ fontSize: 11, color: "#d1242f" }}>{error}</span>}
-      {hint && !error && <span style={{ fontSize: 11, color: "#9198a1" }}>{hint}</span>}
+      {error ? <span className="text-[11px] text-danger">{error}</span>
+             : hint && <span className="text-[11px] text-fg-subtle">{hint}</span>}
     </div>
   );
 }

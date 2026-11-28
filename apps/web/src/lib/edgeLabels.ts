@@ -114,6 +114,3 @@ export function normalizeEdges(nodes: DeviceNode[], edges: Edge[]): Edge[] {
   }
   return changed ? out : edges;
 }
-
-/** @deprecated use normalizeEdges (kept for older components). */
-export const stampEdgeLabels = normalizeEdges;

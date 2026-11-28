@@ -17,22 +17,22 @@ export const metadata: Metadata = {
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen bg-[var(--surface-base)] flex flex-col">
+    <div className="min-h-screen bg-surface flex flex-col">
       {/* ── Nav ─────────────────────────────────────────────────────── */}
-      <header className="border-b border-[var(--surface-border)] bg-[var(--surface-raised)]">
+      <header className="border-b border-line bg-panel">
         <div className="max-w-5xl mx-auto px-6 h-14 flex items-center justify-between">
-          <span className="flex items-center gap-2 font-semibold text-sm text-[var(--text-primary)]">
+          <span className="flex items-center gap-2 font-semibold text-sm text-fg">
             <Network
               size={16}
-              className="text-[var(--accent-primary)]"
+              className="text-accent"
               aria-hidden="true"
             />
-            NetLab<span className="text-[var(--accent-primary)]">Academy</span>
+            NetLab<span className="text-accent">Academy</span>
           </span>
           <nav aria-label="Site navigation" className="flex items-center gap-2">
             <Link
               href="/login"
-              className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-3 py-1.5 rounded-md hover:bg-[var(--surface-overlay)] transition-colors"
+              className="text-sm text-fg-muted hover:text-fg px-3 py-1.5 rounded-md hover:bg-overlay transition-colors"
             >
               Sign in
             </Link>
@@ -45,7 +45,7 @@ export default function HomePage() {
 
       <main id="main-content" className="flex-1">
         {/* ── Hero ──────────────────────────────────────────────────── */}
-        <section className="relative overflow-hidden border-b border-[var(--surface-border)]">
+        <section className="relative overflow-hidden border-b border-line">
           {/* Topology grid background */}
           <div
             className="absolute inset-0 pointer-events-none opacity-[0.04]"
@@ -61,19 +61,19 @@ export default function HomePage() {
 
           <div className="max-w-3xl mx-auto px-6 py-20 relative z-10">
             {/* Label pill */}
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border border-[var(--surface-border)] bg-[var(--surface-overlay)] text-xs text-[var(--text-secondary)] mb-6">
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border border-line bg-overlay text-xs text-fg-muted mb-6">
               <span
-                className="w-1.5 h-1.5 rounded-full bg-[var(--status-success)]"
+                className="w-1.5 h-1.5 rounded-full bg-ok"
                 aria-hidden="true"
               />
               Simulator core operational · Phase 0 complete
             </div>
 
-            <h1 className="text-4xl font-semibold text-[var(--text-primary)] leading-tight tracking-tight">
+            <h1 className="text-4xl font-semibold text-fg leading-tight tracking-tight">
               Learn networking by{" "}
-              <span className="text-[var(--accent-primary)]">doing it.</span>
+              <span className="text-accent">doing it.</span>
             </h1>
-            <p className="mt-4 text-base text-[var(--text-secondary)] max-w-xl leading-relaxed">
+            <p className="mt-4 text-base text-fg-muted max-w-xl leading-relaxed">
               NetLab Academy combines a deterministic software network simulator,
               hands-on topology labs and a structured examination engine — built
               for CCNA and CCNP candidates who want to understand the protocol,
@@ -94,7 +94,7 @@ export default function HomePage() {
 
         {/* ── Feature grid ──────────────────────────────────────────── */}
         <section className="max-w-5xl mx-auto px-6 py-16">
-          <h2 className="text-sm font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-8">
+          <h2 className="text-sm font-semibold uppercase tracking-widest text-fg-subtle mb-8">
             Platform capabilities
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -105,14 +105,14 @@ export default function HomePage() {
         </section>
 
         {/* ── Simulator demo trace ──────────────────────────────────── */}
-        <section className="border-t border-[var(--surface-border)] bg-[var(--surface-raised)]">
+        <section className="border-t border-line bg-panel">
           <div className="max-w-5xl mx-auto px-6 py-14">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
               <div>
-                <h2 className="text-xl font-semibold text-[var(--text-primary)]">
+                <h2 className="text-xl font-semibold text-fg">
                   Every packet is observable.
                 </h2>
-                <p className="mt-3 text-sm text-[var(--text-secondary)] leading-relaxed">
+                <p className="mt-3 text-sm text-fg-muted leading-relaxed">
                   The simulator produces a typed event trace for every frame
                   transmitted. ARP resolution, MAC learning, ICMP echo — each
                   step is recorded with its logical timestamp and available for
@@ -128,10 +128,10 @@ export default function HomePage() {
                   ].map((item) => (
                     <li
                       key={item}
-                      className="flex items-start gap-2 text-sm text-[var(--text-secondary)]"
+                      className="flex items-start gap-2 text-sm text-fg-muted"
                     >
                       <span
-                        className="mt-1.5 w-1 h-1 rounded-full bg-[var(--accent-primary)] shrink-0"
+                        className="mt-1.5 w-1 h-1 rounded-full bg-accent shrink-0"
                         aria-hidden="true"
                       />
                       {item}
@@ -142,10 +142,10 @@ export default function HomePage() {
 
               {/* Trace output mock */}
               <div
-                className="rounded-lg overflow-hidden border border-[var(--surface-border)]"
+                className="rounded-lg overflow-hidden border border-line"
                 aria-label="Simulator event trace example"
               >
-                <div className="flex items-center gap-1.5 px-3 py-2.5 bg-[var(--terminal-bg)] border-b border-[var(--surface-border)]">
+                <div className="flex items-center gap-1.5 px-3 py-2.5 bg-[var(--terminal-bg)] border-b border-line">
                   {["#f85149", "#d29922", "#3fb950"].map((c, i) => (
                     <span
                       key={i}
@@ -154,7 +154,7 @@ export default function HomePage() {
                       aria-hidden="true"
                     />
                   ))}
-                  <span className="ml-2 text-xs text-[var(--text-muted)] font-mono">
+                  <span className="ml-2 text-xs text-fg-subtle font-mono">
                     event trace · seed=42
                   </span>
                 </div>
@@ -180,8 +180,8 @@ export default function HomePage() {
       </main>
 
       {/* ── Footer ────────────────────────────────────────────────── */}
-      <footer className="border-t border-[var(--surface-border)] bg-[var(--surface-raised)]">
-        <div className="max-w-5xl mx-auto px-6 py-5 flex items-center justify-between text-xs text-[var(--text-muted)]">
+      <footer className="border-t border-line bg-panel">
+        <div className="max-w-5xl mx-auto px-6 py-5 flex items-center justify-between text-xs text-fg-subtle">
           <span>NetLab Academy — independent networking education platform</span>
           <span>Not affiliated with Cisco Systems.</span>
         </div>
@@ -235,18 +235,17 @@ function FeatureCard({
   body: string;
 }) {
   return (
-    <div className="rounded-lg border border-[var(--surface-border)] bg-[var(--surface-raised)] p-5">
+    <div className="rounded-lg border border-line bg-panel p-5">
       <div
-        className="w-8 h-8 rounded-lg flex items-center justify-center mb-3"
-        style={{ background: "var(--surface-overlay)" }}
+        className="w-8 h-8 rounded-lg flex items-center justify-center mb-3 bg-overlay"
         aria-hidden="true"
       >
-        <Icon size={15} className="text-[var(--accent-primary)]" />
+        <Icon size={15} className="text-accent" />
       </div>
-      <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-1.5">
+      <h3 className="text-sm font-semibold text-fg mb-1.5">
         {title}
       </h3>
-      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+      <p className="text-xs text-fg-muted leading-relaxed">
         {body}
       </p>
     </div>
@@ -265,20 +264,20 @@ function TraceLine({
   // Colour-code event types
   const typeColor =
     type.startsWith("ARP")
-      ? "text-[var(--status-warning)]"
+      ? "text-warn"
       : type.startsWith("ICMP")
-      ? "text-[var(--status-success)]"
+      ? "text-ok"
       : type.startsWith("MAC")
-      ? "text-[#bf96ff]"
-      : "text-[var(--accent-primary)]";
+      ? "text-violet-700"
+      : "text-accent";
 
   return (
     <span className="block">
-      <span className="text-[var(--text-muted)] select-none">
+      <span className="text-fg-subtle select-none">
         {String(t).padStart(3, " ")}  {" "}
       </span>
       <span className={typeColor}>{type.padEnd(22)}</span>
-      <span className="text-[var(--text-secondary)]">{detail}</span>
+      <span className="text-fg-muted">{detail}</span>
       {"\n"}
     </span>
   );

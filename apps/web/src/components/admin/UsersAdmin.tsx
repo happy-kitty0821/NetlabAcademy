@@ -43,8 +43,8 @@ const STATUSES: { value: AccountStatus; label: string }[] = [
 ];
 
 const selectClass =
-  "px-2 py-1.5 text-sm rounded-md bg-[var(--surface-raised)] text-[var(--text-primary)] " +
-  "border border-[var(--surface-border)] focus:outline-none focus:border-[var(--accent-primary)] " +
+  "px-2 py-1.5 text-sm rounded-md bg-panel text-fg " +
+  "border border-line focus:outline-none focus:border-accent " +
   "disabled:opacity-60 disabled:cursor-not-allowed";
 
 function formatDate(iso: string | null): string {
@@ -116,9 +116,9 @@ export function UsersAdmin() {
       <Card>
         <CardBody>
           <div className="flex flex-col items-center gap-2 py-10 text-center">
-            <ShieldAlert size={20} className="text-[var(--status-warning)]" aria-hidden="true" />
-            <p className="text-sm font-medium text-[var(--text-primary)]">Administrator access required</p>
-            <p className="text-xs text-[var(--text-secondary)]">
+            <ShieldAlert size={20} className="text-warn" aria-hidden="true" />
+            <p className="text-sm font-medium text-fg">Administrator access required</p>
+            <p className="text-xs text-fg-muted">
               Only platform administrators can manage user accounts.
             </p>
           </div>
@@ -134,8 +134,8 @@ export function UsersAdmin() {
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-[var(--text-primary)]">User Management</h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
+          <h1 className="text-xl font-semibold text-fg">User Management</h1>
+          <p className="mt-1 text-sm text-fg-muted">
             {loading ? "Loading users…" : `${count} ${count === 1 ? "user" : "users"}`}
           </p>
         </div>
@@ -161,8 +161,8 @@ export function UsersAdmin() {
           className={
             "text-sm rounded-md px-3 py-2 border " +
             (notice.kind === "error"
-              ? "text-[var(--status-error)] border-[var(--status-error)] bg-[#fff5f5]"
-              : "text-[var(--status-success)] border-[var(--status-success)] bg-[#f0fff4]")
+              ? "text-danger border-danger bg-danger/5"
+              : "text-ok border-ok bg-ok/5")
           }
         >
           {notice.text}
@@ -174,7 +174,7 @@ export function UsersAdmin() {
           <div className="flex flex-wrap items-center gap-2">
             <label className="relative flex-1 min-w-[200px]">
               <span className="sr-only">Search users</span>
-              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
               <input
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
@@ -207,7 +207,7 @@ export function UsersAdmin() {
           </div>
 
           {loadError ? (
-            <div role="alert" className="text-sm text-[var(--status-error)] py-6 text-center">
+            <div role="alert" className="text-sm text-danger py-6 text-center">
               {loadError}{" "}
               <button className="underline" onClick={() => void load()}>Retry</button>
             </div>
@@ -215,7 +215,7 @@ export function UsersAdmin() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-left text-xs uppercase tracking-wide text-[var(--text-secondary)] border-b border-[var(--surface-border)]">
+                  <tr className="text-left text-xs uppercase tracking-wide text-fg-muted border-b border-line">
                     <th className="py-2 pr-3 font-medium">User</th>
                     <th className="py-2 pr-3 font-medium">Role</th>
                     <th className="py-2 pr-3 font-medium">Status</th>
@@ -226,7 +226,7 @@ export function UsersAdmin() {
                 <tbody>
                   {!loading && users.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-[var(--text-secondary)]">
+                      <td colSpan={5} className="py-8 text-center text-fg-muted">
                         No users match these filters.
                       </td>
                     </tr>
@@ -236,13 +236,13 @@ export function UsersAdmin() {
                     const busy = savingId === u.id;
                     const lockHint = self ? "You cannot change your own role or status" : undefined;
                     return (
-                      <tr key={u.id} className="border-b border-[var(--surface-border)] last:border-0">
+                      <tr key={u.id} className="border-b border-line last:border-0">
                         <td className="py-2.5 pr-3">
-                          <div className="font-medium text-[var(--text-primary)]">
+                          <div className="font-medium text-fg">
                             {u.full_name || "—"}
-                            {self && <span className="ml-1.5 text-xs text-[var(--text-muted)]">(you)</span>}
+                            {self && <span className="ml-1.5 text-xs text-fg-subtle">(you)</span>}
                           </div>
-                          <div className="text-xs text-[var(--text-secondary)]">{u.email}</div>
+                          <div className="text-xs text-fg-muted">{u.email}</div>
                         </td>
                         <td className="py-2.5 pr-3">
                           <select
@@ -268,8 +268,8 @@ export function UsersAdmin() {
                             {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                           </select>
                         </td>
-                        <td className="py-2.5 pr-3 whitespace-nowrap text-[var(--text-secondary)]">{formatDate(u.date_joined)}</td>
-                        <td className="py-2.5 whitespace-nowrap text-[var(--text-secondary)]">{formatDate(u.last_login)}</td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatDate(u.date_joined)}</td>
+                        <td className="py-2.5 whitespace-nowrap text-fg-muted">{formatDate(u.last_login)}</td>
                       </tr>
                     );
                   })}
@@ -279,7 +279,7 @@ export function UsersAdmin() {
           )}
 
           {pages > 1 && (
-            <div className="flex items-center justify-between pt-1 text-xs text-[var(--text-secondary)]">
+            <div className="flex items-center justify-between pt-1 text-xs text-fg-muted">
               <span>Page {page} of {pages}</span>
               <div className="flex gap-2">
                 <Button size="sm" variant="secondary" disabled={page <= 1 || loading}
@@ -328,13 +328,13 @@ function CreateUserForm({ onCreated }: { onCreated: (user: AdminUser) => void })
     <Card>
       <CardBody>
         <form onSubmit={submit} className="space-y-3" noValidate>
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">New account</h2>
+          <h2 className="text-sm font-semibold text-fg">New account</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input label="First name" id="new-first-name" value={form.first_name} onChange={set("first_name")} error={errors.first_name} />
             <Input label="Last name" id="new-last-name" value={form.last_name} onChange={set("last_name")} error={errors.last_name} />
             <Input label="Email" id="new-email" type="email" required value={form.email} onChange={set("email")} error={errors.email} />
             <div className="flex flex-col gap-1">
-              <label htmlFor="new-role" className="text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wide">Role</label>
+              <label htmlFor="new-role" className="text-xs font-medium text-fg-muted uppercase tracking-wide">Role</label>
               <select id="new-role" value={form.role} onChange={set("role")} className={selectClass + " py-2"}>
                 {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
               </select>
@@ -345,7 +345,7 @@ function CreateUserForm({ onCreated }: { onCreated: (user: AdminUser) => void })
               hint="Share it with the user privately; at least 8 characters, not too common."
             />
           </div>
-          {formError && <p role="alert" className="text-xs text-[var(--status-error)]">{formError}</p>}
+          {formError && <p role="alert" className="text-xs text-danger">{formError}</p>}
           <div className="flex justify-end">
             <Button type="submit" loading={submitting} disabled={submitting}>Create account</Button>
           </div>

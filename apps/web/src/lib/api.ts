@@ -1,13 +1,11 @@
 /**
- * Thin API client for the NetLab Academy backend.
+ * API client for the NetLab Academy backend.
  *
- * All requests go through `apiFetch`, which:
- * - Prefixes the base URL.
- * - Injects the Bearer token from localStorage.
- * - Throws a typed APIError on non-2xx responses.
- *
- * No third-party HTTP library is introduced here — this can be replaced
- * with a generated client once the OpenAPI spec is published.
+ * Every request goes through `apiFetch`, which prefixes the base URL, sends
+ * the access token, renews it with the refresh token when it has expired
+ * (once, then retries the request), and throws a typed APIError on non-2xx
+ * responses.  When renewal fails the tokens are cleared and
+ * SESSION_EXPIRED_EVENT is dispatched so the app returns to the login page.
  */
 
 import type { APIError, AuthTokens, User } from "@/types/api";
@@ -44,28 +42,65 @@ interface FetchOptions extends RequestInit {
   authenticated?: boolean;
 }
 
+/** Dispatched on window when the session cannot be renewed. */
+export const SESSION_EXPIRED_EVENT = "netlab:session-expired";
+
+let refreshing: Promise<boolean> | null = null;
+
+/**
+ * Get a new access token with the refresh token.  Concurrent callers share
+ * one request (the backend rotates refresh tokens, so two parallel renewals
+ * would invalidate each other).
+ */
+function refreshAccessToken(): Promise<boolean> {
+  const refresh = typeof window === "undefined" ? null : localStorage.getItem(REFRESH_KEY);
+  if (!refresh) return Promise.resolve(false);
+  refreshing ??= (async () => {
+    try {
+      const res = await fetch(`${BASE_URL}/auth/token/refresh/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { access: string; refresh?: string };
+      localStorage.setItem(TOKEN_KEY, data.access);
+      if (data.refresh) localStorage.setItem(REFRESH_KEY, data.refresh);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: FetchOptions = {}
 ): Promise<T> {
   const { authenticated = true, headers: extraHeaders, ...rest } = options;
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(extraHeaders as Record<string, string> | undefined),
+  const send = () => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(extraHeaders as Record<string, string> | undefined),
+    };
+    const token = authenticated ? getAccessToken() : null;
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return fetch(`${BASE_URL}${path}`, { ...rest, headers });
   };
 
-  if (authenticated) {
-    const token = getAccessToken();
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
+  let response = await send();
+  if (response.status === 401 && authenticated && getAccessToken()) {
+    if (await refreshAccessToken()) {
+      response = await send();
+    } else {
+      clearTokens();
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
     }
   }
-
-  const response = await fetch(`${BASE_URL}${path}`, {
-    ...rest,
-    headers,
-  });
 
   if (!response.ok) {
     const errorBody = (await response.json().catch(() => ({

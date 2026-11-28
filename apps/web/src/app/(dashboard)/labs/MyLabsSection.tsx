@@ -87,27 +87,27 @@ export function MyLabsSection() {
     <section aria-labelledby="my-labs-heading" className="space-y-3">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
-        <h2 id="my-labs-heading" className="mr-2 text-sm font-semibold text-[var(--text-primary)]">
+        <h2 id="my-labs-heading" className="mr-2 text-sm font-semibold text-fg">
           My labs
-          {!loading && <span className="ml-1.5 font-normal text-[var(--text-muted)]">{labs.length}</span>}
+          {!loading && <span className="ml-1.5 font-normal text-fg-subtle">{labs.length}</span>}
         </h2>
         <div className="relative min-w-[12rem] flex-1 sm:max-w-xs">
           <Search size={13} aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
           <input
             type="search" value={query} onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter labs" aria-label="Filter labs by name or description"
-            className="h-8 w-full rounded-md border border-[var(--surface-border)] bg-[var(--surface-raised)] pl-8 pr-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+            className="h-8 w-full rounded-md border border-line bg-panel pl-8 pr-2 text-xs text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none"
           />
         </div>
-        <div className="ml-auto flex rounded-md border border-[var(--surface-border)] p-0.5" role="group" aria-label="View">
+        <div className="ml-auto flex rounded-md border border-line p-0.5" role="group" aria-label="View">
           <ViewButton active={view === "tiles"} onClick={() => changeView("tiles")} icon={LayoutGrid} label="Tiles" />
           <ViewButton active={view === "list"} onClick={() => changeView("list")} icon={List} label="List" />
         </div>
       </div>
 
       {error && (
-        <p role="alert" className="text-xs text-[var(--status-error)]">
+        <p role="alert" className="text-xs text-danger">
           {error}{" "}
           <button className="underline" onClick={() => void load()}>Retry</button>
         </p>
@@ -116,13 +116,13 @@ export function MyLabsSection() {
       {loading ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="h-32 animate-pulse rounded-md border border-[var(--surface-border)] bg-[var(--surface-overlay)]" />
+            <div key={i} className="h-32 animate-pulse rounded-md border border-line bg-overlay" />
           ))}
         </div>
       ) : labs.length === 0 && !error ? (
-        <div className="rounded-md border border-dashed border-[var(--surface-border)] px-6 py-10 text-center">
-          <p className="text-sm text-[var(--text-primary)]">No labs yet</p>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+        <div className="rounded-md border border-dashed border-line px-6 py-10 text-center">
+          <p className="text-sm text-fg">No labs yet</p>
+          <p className="mt-1 text-xs text-fg-muted">
             Create a lab, add devices, cable them and click Save. It will appear here.
           </p>
           <Link href="/labs/workspace?new=1" className="mt-4 inline-block">
@@ -130,7 +130,7 @@ export function MyLabsSection() {
           </Link>
         </div>
       ) : shown.length === 0 ? (
-        <p className="py-6 text-center text-xs text-[var(--text-secondary)]">
+        <p className="py-6 text-center text-xs text-fg-muted">
           No labs match &ldquo;{query}&rdquo;.
         </p>
       ) : view === "tiles" ? (
@@ -154,8 +154,8 @@ function ViewButton({ active, onClick, icon: Icon, label }: {
   return (
     <button onClick={onClick} aria-pressed={active} title={label}
       className={"flex h-7 items-center gap-1 rounded px-2 text-xs " +
-        (active ? "bg-[var(--surface-overlay)] font-medium text-[var(--text-primary)]"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]")}>
+        (active ? "bg-overlay font-medium text-fg"
+                : "text-fg-subtle hover:text-fg")}>
       <Icon size={13} aria-hidden="true" />
       <span className="hidden sm:inline">{label}</span>
     </button>
@@ -164,25 +164,25 @@ function ViewButton({ active, onClick, icon: Icon, label }: {
 
 function LabTile({ lab, deleting, onDelete }: { lab: LabSummary; deleting: boolean; onDelete: () => void }) {
   return (
-    <article className="group flex h-full flex-col rounded-md border border-[var(--surface-border)] bg-[var(--surface-raised)] transition-colors hover:border-[var(--accent-primary)]">
+    <article className="group flex h-full flex-col rounded-md border border-line bg-panel transition-colors hover:border-accent">
       <Link href={`/labs/workspace?lab=${lab.id}`} className="block flex-1 px-4 pb-2 pt-3">
-        <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]" title={lab.name}>{lab.name}</h3>
-        <p className="mt-1 line-clamp-2 min-h-[2rem] text-xs text-[var(--text-secondary)]">
-          {lab.description || <span className="text-[var(--text-muted)]">No description</span>}
+        <h3 className="truncate text-sm font-semibold text-fg" title={lab.name}>{lab.name}</h3>
+        <p className="mt-1 line-clamp-2 min-h-[2rem] text-xs text-fg-muted">
+          {lab.description || <span className="text-fg-subtle">No description</span>}
         </p>
         <dl className="mt-3 grid grid-cols-2 gap-x-3 text-xs">
           <div>
-            <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Nodes</dt>
-            <dd className="font-mono text-[var(--text-primary)]">{lab.device_count}</dd>
+            <dt className="text-[10px] uppercase tracking-wide text-fg-subtle">Nodes</dt>
+            <dd className="font-mono text-fg">{lab.device_count}</dd>
           </div>
           <div>
-            <dt className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Links</dt>
-            <dd className="font-mono text-[var(--text-primary)]">{lab.link_count}</dd>
+            <dt className="text-[10px] uppercase tracking-wide text-fg-subtle">Links</dt>
+            <dd className="font-mono text-fg">{lab.link_count}</dd>
           </div>
         </dl>
       </Link>
-      <div className="flex items-center gap-1 border-t border-[var(--surface-border)] px-2 py-1.5">
-        <span className="ml-2 mr-auto truncate text-[11px] text-[var(--text-muted)]">
+      <div className="flex items-center gap-1 border-t border-line px-2 py-1.5">
+        <span className="ml-2 mr-auto truncate text-[11px] text-fg-subtle">
           Modified {formatUpdated(lab.updated_at)}
         </span>
         <Link href={`/labs/workspace?lab=${lab.id}`}>
@@ -201,9 +201,9 @@ function LabTable({ labs, deletingId, onDelete }: {
   labs: LabSummary[]; deletingId: string | null; onDelete: (l: LabSummary) => void;
 }) {
   return (
-    <div className="overflow-x-auto rounded-md border border-[var(--surface-border)] bg-[var(--surface-raised)]">
+    <div className="overflow-x-auto rounded-md border border-line bg-panel">
       <table className="w-full min-w-[36rem] text-left text-xs">
-        <thead className="bg-[var(--surface-overlay)] text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
+        <thead className="bg-overlay text-[10px] uppercase tracking-wide text-fg-subtle">
           <tr>
             <th className="px-4 py-2 font-semibold">Name</th>
             <th className="px-4 py-2 font-semibold">Description</th>
@@ -215,17 +215,17 @@ function LabTable({ labs, deletingId, onDelete }: {
         </thead>
         <tbody>
           {labs.map((lab) => (
-            <tr key={lab.id} className="border-t border-[var(--surface-border)] hover:bg-[var(--surface-overlay)]">
+            <tr key={lab.id} className="border-t border-line hover:bg-overlay">
               <td className="max-w-[14rem] px-4 py-2">
                 <Link href={`/labs/workspace?lab=${lab.id}`}
-                  className="block truncate font-medium text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline">
+                  className="block truncate font-medium text-fg hover:text-accent hover:underline">
                   {lab.name}
                 </Link>
               </td>
-              <td className="max-w-[18rem] truncate px-4 py-2 text-[var(--text-secondary)]">{lab.description || "—"}</td>
+              <td className="max-w-[18rem] truncate px-4 py-2 text-fg-muted">{lab.description || "—"}</td>
               <td className="px-3 py-2 text-right font-mono">{lab.device_count}</td>
               <td className="px-3 py-2 text-right font-mono">{lab.link_count}</td>
-              <td className="whitespace-nowrap px-4 py-2 text-[var(--text-muted)]">{formatUpdated(lab.updated_at)}</td>
+              <td className="whitespace-nowrap px-4 py-2 text-fg-subtle">{formatUpdated(lab.updated_at)}</td>
               <td className="whitespace-nowrap px-2 py-1 text-right">
                 <Link href={`/labs/workspace?lab=${lab.id}`}>
                   <Button size="sm" variant="ghost" aria-label={`Open ${lab.name}`}><FolderOpen size={12} aria-hidden="true" /></Button>
@@ -239,7 +239,7 @@ function LabTable({ labs, deletingId, onDelete }: {
           ))}
         </tbody>
       </table>
-      <p className="border-t border-[var(--surface-border)] px-4 py-1.5 text-[11px] text-[var(--text-muted)]">
+      <p className="border-t border-line px-4 py-1.5 text-[11px] text-fg-subtle">
         {plural(labs.length, "lab")}
       </p>
     </div>

@@ -32,12 +32,12 @@ const TILE_COLOR: Record<DeviceKind, string> = {
 };
 
 const C = {
-  label:     "#1f2328",
-  sub:       "#57606a",
-  warn:      "#bc4c00",
-  selected:  "#0969da",
-  started:   "#2da44e",
-  stopped:   "#8c959f",
+  label:    "var(--text-primary)",
+  sub:      "var(--text-secondary)",
+  warn:     "var(--status-warning)",
+  selected: "var(--accent-primary)",
+  started:  "var(--status-success)",
+  stopped:  "var(--text-muted)",
 };
 
 /** True while the lab simulation is running (drives the node state badge). */

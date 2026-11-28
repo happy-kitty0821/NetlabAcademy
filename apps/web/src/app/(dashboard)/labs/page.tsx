@@ -123,10 +123,10 @@ export default function LabsPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--surface-border)] pb-4">
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-4">
         <div>
-          <h1 className="text-xl font-semibold text-[var(--text-primary)]">Labs</h1>
-          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+          <h1 className="text-xl font-semibold text-fg">Labs</h1>
+          <p className="mt-0.5 text-sm text-fg-muted">
             Build topologies, cable devices port to port, and work on their consoles.
           </p>
         </div>
@@ -142,14 +142,14 @@ export default function LabsPage() {
 
       <section aria-labelledby="sample-labs-heading" className="space-y-3">
         <div>
-          <h2 id="sample-labs-heading" className="text-sm font-semibold text-[var(--text-primary)]">
+          <h2 id="sample-labs-heading" className="text-sm font-semibold text-fg">
             Sample labs
           </h2>
-          <p className="text-xs text-[var(--text-secondary)]">Guided exercises for CCNA learners.</p>
+          <p className="text-xs text-fg-muted">Guided exercises for CCNA learners.</p>
         </div>
-        <div className="overflow-x-auto rounded-md border border-[var(--surface-border)] bg-[var(--surface-raised)]">
+        <div className="overflow-x-auto rounded-md border border-line bg-panel">
           <table className="w-full min-w-[40rem] text-left text-xs">
-            <thead className="bg-[var(--surface-overlay)] text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
+            <thead className="bg-overlay text-[10px] uppercase tracking-wide text-fg-subtle">
               <tr>
                 <th className="px-4 py-2 font-semibold">Lab</th>
                 <th className="px-3 py-2 font-semibold">Topic</th>
@@ -171,16 +171,16 @@ export default function LabsPage() {
 function SampleRow({ lab }: { lab: LabDefinition }) {
   const available = lab.status === "available";
   return (
-    <tr className={"border-t border-[var(--surface-border)] align-top " + (available ? "hover:bg-[var(--surface-overlay)]" : "")}>
+    <tr className={"border-t border-line align-top " + (available ? "hover:bg-overlay" : "")}>
       <td className="px-4 py-2.5">
-        <p className={"font-medium " + (available ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]")}>{lab.title}</p>
-        <p className="mt-0.5 max-w-xl text-[var(--text-secondary)]">{lab.description}</p>
+        <p className={"font-medium " + (available ? "text-fg" : "text-fg-subtle")}>{lab.title}</p>
+        <p className="mt-0.5 max-w-xl text-fg-muted">{lab.description}</p>
       </td>
-      <td className="whitespace-nowrap px-3 py-2.5 text-[var(--text-secondary)]">{lab.topic}</td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-fg-muted">{lab.topic}</td>
       <td className="whitespace-nowrap px-3 py-2.5">
         <Badge variant={DIFFICULTY_BADGE[lab.difficulty]}>{lab.difficulty}</Badge>
       </td>
-      <td className="whitespace-nowrap px-3 py-2.5 text-[var(--text-secondary)]">{lab.duration}</td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-fg-muted">{lab.duration}</td>
       <td className="whitespace-nowrap px-4 py-2 text-right">
         {available ? (
           <Link href={`/labs/workspace?lab=${lab.id}`}>
@@ -190,7 +190,7 @@ function SampleRow({ lab }: { lab: LabDefinition }) {
             </Button>
           </Link>
         ) : (
-          <span className="text-[11px] text-[var(--text-muted)]">Coming soon</span>
+          <span className="text-[11px] text-fg-subtle">Coming soon</span>
         )}
       </td>
     </tr>

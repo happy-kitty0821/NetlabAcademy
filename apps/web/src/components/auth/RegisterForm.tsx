@@ -59,7 +59,7 @@ export function RegisterForm() {
       {globalError && (
         <div
           role="alert"
-          className="rounded-lg px-3 py-2.5 text-sm bg-[rgba(248,81,73,0.1)] border border-[#f85149] text-[#f85149]"
+          className="rounded-md border border-danger/25 bg-danger/10 px-3 py-2.5 text-sm text-danger"
         >
           {globalError}
         </div>

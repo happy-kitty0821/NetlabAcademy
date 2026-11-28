@@ -10,8 +10,8 @@ export function Card({ children, className, as: Tag = "div" }: CardProps) {
   return (
     <Tag
       className={cn(
-        "rounded-lg border border-[var(--surface-border)]",
-        "bg-[var(--surface-raised)]",
+        "rounded-lg border border-line",
+        "bg-panel",
         className
       )}
     >
@@ -24,7 +24,7 @@ export function CardHeader({ children, className }: { children: React.ReactNode;
   return (
     <div
       className={cn(
-        "px-5 py-4 border-b border-[var(--surface-border)]",
+        "px-5 py-4 border-b border-line",
         className
       )}
     >

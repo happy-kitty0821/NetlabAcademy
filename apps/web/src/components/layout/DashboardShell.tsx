@@ -12,7 +12,7 @@ interface DashboardShellProps {
 
 export function DashboardShell({ user, title, onLogout, children, fullscreen = false }: DashboardShellProps) {
   return (
-    <div className="flex h-screen overflow-hidden bg-[#f6f8fa]">
+    <div className="flex h-screen overflow-hidden bg-surface">
       <Sidebar />
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <TopBar user={user} title={title} onLogout={onLogout} />

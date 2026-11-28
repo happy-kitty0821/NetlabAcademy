@@ -62,7 +62,7 @@ function PortLabel({ x, y, text, color }: { x: number; y: number; text: string; 
         fontSize: 10, lineHeight: "14px", fontWeight: 600,
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
         color, background: "rgba(255,255,255,0.92)",
-        padding: "0 4px", borderRadius: 3, border: "1px solid #d0d7de",
+        padding: "0 4px", borderRadius: 3, border: "1px solid var(--surface-border)",
         whiteSpace: "nowrap",
       }}
     >
@@ -107,8 +107,8 @@ export function LabEdge({ id, source, target, data, selected }: EdgeProps<LabEdg
   const labelA = data?.labelA ?? "";
   const labelB = data?.labelB ?? "";
 
-  const color = selected ? "#0969da" : running ? "#2da44e" : "#6e7781";
-  const labelColor = selected ? "#0969da" : "#1f2328";
+  const color = selected ? "var(--accent-primary)" : running ? "var(--status-success)" : "var(--text-secondary)";
+  const labelColor = selected ? "var(--accent-primary)" : "var(--text-primary)";
 
   return (
     <>

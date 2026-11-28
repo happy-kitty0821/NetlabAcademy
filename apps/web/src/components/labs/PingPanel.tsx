@@ -48,14 +48,14 @@ export function PingPanel({ sessionId, onTraceUpdate }: PingPanelProps) {
       <form onSubmit={handlePing} className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wide">
+            <label className="text-xs font-medium text-fg-muted uppercase tracking-wide">
               Source device
             </label>
             <select
               value={deviceId}
               onChange={(e) => setDeviceId(e.target.value)}
               disabled={loading || !sessionId}
-              className="px-3 py-2 text-sm rounded-md bg-[var(--surface-overlay)] text-[var(--text-primary)] border border-[var(--surface-border)] focus:border-[var(--accent-primary)] focus:ring-1 focus:ring-[var(--accent-primary)]"
+              className="px-3 py-2 text-sm rounded-md bg-overlay text-fg border border-line focus:border-accent focus:ring-1 focus:ring-accent"
             >
               <option value="host-a">PC-A (host-a)</option>
               <option value="host-b">PC-B (host-b)</option>
@@ -93,7 +93,7 @@ export function PingPanel({ sessionId, onTraceUpdate }: PingPanelProps) {
       {error && (
         <div
           role="alert"
-          className="rounded-md px-3 py-2 text-sm bg-[#3a1a1a] border border-[var(--status-error)] text-[var(--status-error)]"
+          className="rounded-md px-3 py-2 text-sm bg-danger/10 border border-danger/25 text-danger"
         >
           {error}
         </div>
@@ -101,9 +101,9 @@ export function PingPanel({ sessionId, onTraceUpdate }: PingPanelProps) {
 
       {/* Result */}
       {result && (
-        <div className="rounded-md border border-[var(--surface-border)] bg-[var(--surface-overlay)] p-3">
+        <div className="rounded-md border border-line bg-overlay p-3">
           <div className="flex items-center gap-2 mb-2">
-            <span className="text-xs font-medium text-[var(--text-secondary)]">
+            <span className="text-xs font-medium text-fg-muted">
               Ping {result.target_ip}
             </span>
             <Badge variant={result.received > 0 ? "success" : "error"}>
@@ -119,26 +119,26 @@ export function PingPanel({ sessionId, onTraceUpdate }: PingPanelProps) {
                 {r.success ? (
                   <CheckCircle2
                     size={12}
-                    className="text-[var(--status-success)]"
+                    className="text-ok"
                     aria-hidden="true"
                   />
                 ) : (
                   <XCircle
                     size={12}
-                    className="text-[var(--status-error)]"
+                    className="text-danger"
                     aria-hidden="true"
                   />
                 )}
-                <span className="text-[var(--text-secondary)]">
+                <span className="text-fg-muted">
                   seq={r.sequence}
                 </span>
                 {r.success && r.rtt_ticks !== null && (
-                  <span className="text-[var(--text-muted)]">
+                  <span className="text-fg-subtle">
                     rtt={r.rtt_ticks} ticks
                   </span>
                 )}
                 {r.drop_reason && (
-                  <span className="text-[var(--status-error)]">
+                  <span className="text-danger">
                     {r.drop_reason}
                   </span>
                 )}

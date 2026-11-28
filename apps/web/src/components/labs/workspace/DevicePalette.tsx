@@ -3,13 +3,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
-import type { DeviceCatalogEntry } from "@/lib/deviceTypes";
 import { DeviceTile, type DeviceKind } from "@/components/labs/FlowNodes";
-
-function DeviceIcon({ entry }: { entry: DeviceCatalogEntry }) {
-  // Same tile as on the canvas, smaller.
-  return <DeviceTile kind={entry.icon as DeviceKind} size={26} />;
-}
 
 const CATEGORIES = [
   { label: "End Devices", ids: ["cisco-pc", "cisco-laptop", "cisco-server"] },
@@ -17,21 +11,17 @@ const CATEGORIES = [
   { label: "Routers",     ids: ["cisco-2911"] },
 ];
 
+/** Left-hand device list; devices are dragged from here onto the canvas. */
 export function DevicePalette() {
   const [collapsed, setCollapsed] = useState(false);
-  const [expanded,  setExpanded]  = useState<Record<string, boolean>>({
-    "End Devices": true, Switches: true, Routers: true,
-  });
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [dragging, setDragging] = useState<string | null>(null);
 
   if (collapsed) {
     return (
-      <div style={{ width: 36, background: "#ffffff", borderRight: "1px solid #d0d7de",
-        display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 8, flexShrink: 0 }}>
-        <button onClick={() => setCollapsed(false)} title="Expand"
-          style={{ padding: 6, borderRadius: 4, border: "none", background: "transparent", cursor: "pointer", color: "#656d76" }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = "#f0f2f4"; }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}>
+      <div className="flex w-9 shrink-0 flex-col items-center border-r border-line bg-panel pt-2">
+        <button onClick={() => setCollapsed(false)} title="Show devices" aria-label="Show devices"
+          className="rounded p-1.5 text-fg-muted hover:bg-overlay">
           <ChevronRight size={13} />
         </button>
       </div>
@@ -39,50 +29,35 @@ export function DevicePalette() {
   }
 
   return (
-    <div style={{ width: 192, background: "#ffffff", borderRight: "1px solid #d0d7de",
-      display: "flex", flexDirection: "column", flexShrink: 0, userSelect: "none" }}>
-      {/* Header */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
-        padding: "0 12px", height: 36, borderBottom: "1px solid #d0d7de" }}>
-        <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.1em",
-          textTransform: "uppercase", color: "#656d76" }}>Devices</span>
-        <button onClick={() => setCollapsed(true)} title="Collapse"
-          style={{ padding: 4, borderRadius: 4, border: "none", background: "transparent", cursor: "pointer", color: "#656d76" }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = "#f0f2f4"; }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}>
+    <div className="flex w-48 shrink-0 select-none flex-col border-r border-line bg-panel">
+      <div className="flex h-9 items-center justify-between border-b border-line px-3">
+        <span className="text-[10px] font-bold uppercase tracking-widest text-fg-muted">Devices</span>
+        <button onClick={() => setCollapsed(true)} title="Hide devices" aria-label="Hide devices"
+          className="rounded p-1 text-fg-muted hover:bg-overlay">
           <ChevronLeft size={12} />
         </button>
       </div>
 
-      {/* Hint */}
-      <div style={{ padding: "6px 12px", borderBottom: "1px solid #d0d7de" }}>
-        <p style={{ fontSize: 10, color: "#9198a1", fontFamily: "monospace", lineHeight: 1.5, margin: 0 }}>
-          Drag onto canvas to place
-        </p>
-      </div>
+      <p className="m-0 border-b border-line px-3 py-1.5 font-mono text-[10px] text-fg-subtle">
+        Drag onto canvas to place
+      </p>
 
-      {/* Categories */}
-      <div style={{ flex: 1, overflowY: "auto", paddingBottom: 8 }}>
+      <div className="flex-1 overflow-y-auto pb-2">
         {CATEGORIES.map((cat) => {
+          const open = !closed[cat.label];
           const devices = DEFAULT_DEVICE_CATALOG.filter((d) => cat.ids.includes(d.id));
-          const open    = expanded[cat.label] !== false;
           return (
             <div key={cat.label}>
-              <button
-                onClick={() => setExpanded((p) => ({ ...p, [cat.label]: !open }))}
-                style={{ width: "100%", display: "flex", alignItems: "center", gap: 5,
-                  padding: "5px 12px", border: "none", background: "transparent", cursor: "pointer",
-                  fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#656d76" }}
-              >
-                <ChevronRight size={10} style={{ transform: open ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
+              <button onClick={() => setClosed((p) => ({ ...p, [cat.label]: open }))} aria-expanded={open}
+                className="flex w-full items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-fg-muted">
+                <ChevronRight size={10} className={"transition-transform " + (open ? "rotate-90" : "")} />
                 {cat.label}
               </button>
 
               {open && devices.map((device) => {
                 const isDragging = dragging === device.id;
                 return (
-                  <div
-                    key={device.id}
+                  <div key={device.id}
                     draggable={device.simulated}
                     onDragStart={(e) => {
                       e.dataTransfer.setData("application/netlab-device", device.id);
@@ -91,32 +66,14 @@ export function DevicePalette() {
                     }}
                     onDragEnd={() => setDragging(null)}
                     title={device.simulated ? device.description : "Coming soon"}
-                    style={{
-                      display: "flex", alignItems: "center", gap: 10,
-                      padding: "6px 16px",
-                      cursor: device.simulated ? "grab" : "not-allowed",
-                      opacity: device.simulated ? 1 : 0.4,
-                      background: isDragging ? "#ddf4ff" : "transparent",
-                      borderLeft: `2px solid ${isDragging ? "#0969da" : "transparent"}`,
-                      transition: "background 0.1s",
-                    }}
-                    onMouseEnter={(e) => {
-                      if (device.simulated && !isDragging) {
-                        e.currentTarget.style.background = "#f6f8fa";
-                      }
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!isDragging) e.currentTarget.style.background = "transparent";
-                    }}
-                  >
-                    <DeviceIcon entry={device} />
+                    className={"flex items-center gap-2.5 border-l-2 px-4 py-1.5 transition-colors " +
+                      (!device.simulated ? "cursor-not-allowed border-transparent opacity-40"
+                        : isDragging ? "cursor-grabbing border-accent bg-accent-subtle"
+                        : "cursor-grab border-transparent hover:bg-surface")}>
+                    <DeviceTile kind={device.icon as DeviceKind} size={26} />
                     <div>
-                      <div style={{ fontSize: 11, fontWeight: 600, color: "#1f2328", fontFamily: "monospace" }}>
-                        {device.label}
-                      </div>
-                      {!device.simulated && (
-                        <div style={{ fontSize: 9, color: "#d1242f", fontFamily: "monospace" }}>soon</div>
-                      )}
+                      <div className="font-mono text-[11px] font-semibold text-fg">{device.label}</div>
+                      {!device.simulated && <div className="font-mono text-[9px] text-danger">soon</div>}
                     </div>
                   </div>
                 );

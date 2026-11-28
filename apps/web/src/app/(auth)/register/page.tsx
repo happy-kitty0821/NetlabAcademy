@@ -15,7 +15,7 @@ export default function RegisterPage() {
       footer={
         <>
           Already have an account?{" "}
-          <Link href="/login" className="text-[var(--accent-primary)] hover:underline">
+          <Link href="/login" className="text-accent hover:underline">
             Sign in
           </Link>
         </>
