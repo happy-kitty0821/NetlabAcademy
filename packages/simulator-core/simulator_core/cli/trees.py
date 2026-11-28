@@ -212,6 +212,12 @@ class CommandTrees:
                 children=[
                     Cmd("spanning-tree", "Spanning Tree Subsystem",
                         children=[
+                            Cmd("mode", "Spanning tree operating mode",
+                                handler=lambda s, t: s._cmd_no_stp_mode(t), children=[
+                                    Cmd(m, h, handler=lambda s, t: s._cmd_no_stp_mode(t))
+                                    for m, h in (("pvst", "Per-Vlan spanning tree mode"),
+                                                 ("rapid-pvst", "Per-Vlan rapid spanning tree mode"),
+                                                 ("mst", "Multiple spanning tree mode"))]),
                             _stp_global_vlan_tree(negate=True),
                             Cmd("portfast", "Spanning tree portfast options", children=[
                                 Cmd("default", "Disable portfast by default",

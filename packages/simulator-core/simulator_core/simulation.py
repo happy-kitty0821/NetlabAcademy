@@ -467,7 +467,7 @@ class Simulation:
         from simulator_core.naming import long_name
         current: dict[tuple[str, int, str], str] = {}
         for dev_id, switch in self._switches.items():
-            for inst in switch.stp.all_instances():
+            for inst in switch.stp.active_instances():
                 for name, port in inst.port_states.items():
                     if port.inconsistency:
                         current[(dev_id, inst.vlan_id, name)] = port.inconsistency
@@ -491,7 +491,8 @@ class Simulation:
         snap: dict = {}
         for dev_id, sw in sorted(self._switches.items()):
             snap[dev_id] = {}
-            for vlan_id, inst in sw.stp._instances.items():
+            for inst in sw.stp.active_instances():
+                vlan_id = inst.vlan_id
                 ports = {
                     pname: (ps.role, ps.state)
                     for pname, ps in inst.port_states.items()
@@ -727,7 +728,7 @@ class Simulation:
             device = self._topology.devices.get(dev_id)
             if device is None:
                 continue
-            for inst in sw.stp.all_instances():
+            for inst in sw.stp.active_instances():
                 if inst.bridge_id is None:
                     continue
                 for port_name, port_state in inst.port_states.items():
@@ -1090,7 +1091,7 @@ class Simulation:
         if device is None:
             return
 
-        for inst in sw.stp.all_instances():
+        for inst in sw.stp.active_instances():
             if inst.bridge_id is None:
                 continue
 

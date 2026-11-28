@@ -449,16 +449,16 @@ class Switch:
 
     def bpdu_guard_enabled(self, port: str) -> bool:
         """BPDU guard is on for *port* (interface setting or portfast default)."""
-        inst = self._stp.get_instance(1)
+        inst = self._stp.instance_settings(1)
         ps = inst.port_states.get(port) if inst is not None else None
         return bool(ps is not None
                     and self._stp.bpduguard_enabled(ps, self._device.interfaces.get(port)))
 
     def sends_bpdus(self, port: str) -> bool:
-        """Does this switch send BPDUs out of *port* (STP on, no BPDU filter)?"""
-        if not self._stp.enabled:
+        """Does this switch send BPDUs out of *port* (STP on for a VLAN it carries, no BPDU filter)?"""
+        if not any(self._stp.runs_on(v) and self._stp.carries(port, v) for v in self.vlans):
             return False
-        inst = self._stp.get_instance(1)
+        inst = self._stp.instance_settings(1)
         ps = inst.port_states.get(port) if inst is not None else None
         return not (ps is not None and ps.bpdufilter)
 
