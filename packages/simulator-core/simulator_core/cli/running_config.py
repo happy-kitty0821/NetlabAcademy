@@ -40,6 +40,8 @@ def _stp_global_lines(stp) -> list[str]:
         lines.append("spanning-tree portfast bpdufilter default")
     if getattr(stp, "_loopguard_default", False):
         lines.append("spanning-tree loopguard default")
+    if stp.disabled_vlans:
+        lines.append(f"no spanning-tree vlan {VlanCommands._format_vlan_list(stp.disabled_vlans)}")
     by_priority: dict[int, list[int]] = {}
     for vlan_id, priority in stp.configured_priorities().items():
         by_priority.setdefault(priority, []).append(vlan_id)

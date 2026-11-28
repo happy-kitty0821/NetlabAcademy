@@ -157,6 +157,19 @@ class StpCommands:
         switch.stp.mode = mode_map.get(mode_str, STPMode.RAPID_PVST)
         return ""
 
+    def _cmd_no_stp_mode(self, tokens: list[str]) -> str:
+        """no spanning-tree mode [pvst|rapid-pvst|mst] -- back to the default mode.
+
+        Spanning tree itself stays on; it is turned off per VLAN with
+        "no spanning-tree vlan <list>".
+        """
+        switch = self._get_switch()
+        if switch is None:
+            return "% spanning-tree mode is only available on switch devices."
+        from simulator_core.l2.stp import STPManager
+        switch.stp.mode = STPManager.DEFAULT_MODE
+        return ""
+
     _PRIORITY_ERROR = (
         "% Bridge Priority must be in increments of 4096.\n"
         "% Allowed values are: \n"
@@ -177,9 +190,10 @@ class StpCommands:
         if switch is None:
             return "% spanning-tree commands only on switch devices."
         vlans = _parse_vlan_ids(tokens[2])
-        if len(tokens) == 3:
-            return ""          # STP already runs on every VLAN
         stp = switch.stp
+        if len(tokens) == 3:
+            stp.set_vlans_enabled(vlans, True)
+            return ""
         sub = _match(tokens[3], ["priority", "root", "hello-time", "forward-time", "max-age"])[0]
         errors: list[str] = []
         with stp.deferred_changes():
@@ -208,7 +222,7 @@ class StpCommands:
                 attr = {"hello-time": "hello_time", "forward-time": "forward_delay",
                         "max-age": "max_age"}[sub]
                 for vlan_id in vlans:
-                    inst = stp.get_instance(vlan_id)
+                    inst = stp.instance_settings(vlan_id)
                     if inst is not None:
                         setattr(inst.timers, attr, value)
         return "\n".join(errors)
@@ -223,9 +237,12 @@ class StpCommands:
         if switch is None:
             return "% spanning-tree commands only on switch devices."
         vlans = _parse_vlan_ids(tokens[3])
-        if len(tokens) == 4:
-            return "% Disabling spanning tree for a VLAN is not supported by the simulator."
         stp = switch.stp
+        if len(tokens) == 4:
+            # Spanning tree off for these VLANs: every port forwards, no
+            # BPDUs are sent and a redundant link becomes a bridging loop.
+            stp.set_vlans_enabled(vlans, False)
+            return ""
         sub = _match(tokens[4], ["priority", "root", "hello-time", "forward-time", "max-age"])[0]
         defaults = {"hello-time": ("hello_time", 2), "forward-time": ("forward_delay", 15),
                     "max-age": ("max_age", 20)}
@@ -234,7 +251,7 @@ class StpCommands:
                 if sub in ("priority", "root"):
                     stp.store_bridge_priority(vlan_id, 32768)
                 else:
-                    inst = stp.get_instance(vlan_id)
+                    inst = stp.instance_settings(vlan_id)
                     if inst is not None:
                         attr, value = defaults[sub]
                         setattr(inst.timers, attr, value)

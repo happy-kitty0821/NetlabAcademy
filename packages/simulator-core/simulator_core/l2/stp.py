@@ -302,10 +302,12 @@ class STPManager:
       through the simulator's topology object; we compute STP directly.
     """
 
+    DEFAULT_MODE = STPMode.RAPID_PVST
+
     def __init__(self, device_id: str, mac: str) -> None:
         self._device_id = device_id
         self._mac = mac
-        self._mode = STPMode.RAPID_PVST
+        self._mode = self.DEFAULT_MODE
         self._global_priority = 32768    # default bridge priority
         # Configured per-VLAN bridge priorities.  Kept apart from the
         # instances so "spanning-tree vlan 1-4094 priority N" does not build
@@ -321,6 +323,11 @@ class STPManager:
 
         # Feature flags
         self._stp_enabled: bool = True
+        # VLANs with spanning tree turned off ("no spanning-tree vlan <list>").
+        # Their instances are kept, so per-port settings survive and come
+        # back with "spanning-tree vlan <list>", but they take no part in
+        # the election, send no BPDUs and forward on every port.
+        self._disabled_vlans: set[int] = set()
         self._portfast_default: bool = False    # portfast default on access ports
         # Global defaults ("spanning-tree portfast bpduguard|bpdufilter
         # default", "spanning-tree loopguard default").
@@ -377,7 +384,7 @@ class STPManager:
             if not self._defer_depth and self._pending_change:
                 self._pending_change = False
                 if not self._changed():
-                    for inst in self._instances.values():
+                    for inst in self.active_instances():
                         self._recalculate_instance(inst)
 
     # ------------------------------------------------------------------
@@ -401,16 +408,41 @@ class STPManager:
     def enabled(self) -> bool:
         return self._stp_enabled
 
+    def runs_on(self, vlan_id: int) -> bool:
+        """Does this switch run spanning tree for *vlan_id*?"""
+        return self._stp_enabled and vlan_id not in self._disabled_vlans
+
+    @property
+    def disabled_vlans(self) -> list[int]:
+        return sorted(self._disabled_vlans)
+
+    def set_vlans_enabled(self, vlans, enabled: bool) -> None:
+        """[no] spanning-tree vlan <list>: turn spanning tree on or off."""
+        before = set(self._disabled_vlans)
+        if enabled:
+            self._disabled_vlans.difference_update(vlans)
+        else:
+            self._disabled_vlans.update(vlans)
+        toggled = before ^ self._disabled_vlans
+        if not toggled:
+            return
+        for vlan_id in toggled:
+            inst = self._instances.get(vlan_id)
+            if inst is not None:
+                # A tree that comes back starts from scratch: it believes it
+                # is the root until it hears better BPDUs.
+                inst.root_bridge_id = inst.bridge_id
+                inst.root_path_cost = 0
+                inst.root_port_name = None
+        self._changed()
+
     def disable_stp(self, vlan_id: Optional[int] = None) -> None:
         """Globally or per-VLAN disable STP."""
         if vlan_id is None:
             self._stp_enabled = False
+            self._changed()
         else:
-            inst = self._instances.get(vlan_id)
-            if inst:
-                for port in inst.port_states.values():
-                    port.state = PortState.FORWARDING
-                    port.role  = PortRole.DESIGNATED
+            self.set_vlans_enabled([vlan_id], False)
 
     def set_bridge_priority(self, vlan_id: int, priority: int) -> None:
         """Set bridge priority for a VLAN. Must be a multiple of 4096."""
@@ -544,9 +576,7 @@ class STPManager:
 
     def get_port_state(self, iface_name: str, vlan_id: int = 1) -> PortState:
         """Return the STP state for a port in a given VLAN."""
-        if not self._stp_enabled:
-            return PortState.FORWARDING
-        inst = self._instances.get(vlan_id)
+        inst = self.get_instance(vlan_id)
         if inst is None:
             return PortState.FORWARDING
         port = inst.port_states.get(iface_name)
@@ -577,10 +607,20 @@ class STPManager:
         )
 
     def get_instance(self, vlan_id: int) -> Optional[STPInstance]:
+        """The running tree for *vlan_id*; None if there is none or it is disabled."""
+        return self._instances.get(vlan_id) if self.runs_on(vlan_id) else None
+
+    def instance_settings(self, vlan_id: int) -> Optional[STPInstance]:
+        """The instance for *vlan_id* even while disabled (its port settings)."""
         return self._instances.get(vlan_id)
 
     def all_instances(self) -> list[STPInstance]:
+        """Every instance, running or disabled (for configuration)."""
         return list(self._instances.values())
+
+    def active_instances(self) -> list[STPInstance]:
+        """Instances whose VLAN runs spanning tree, in VLAN order."""
+        return [i for _, i in sorted(self._instances.items()) if self.runs_on(i.vlan_id)]
 
     # ------------------------------------------------------------------
     # Recalculation
@@ -600,8 +640,7 @@ class STPManager:
         4. Assign Designated / Alternate roles to remaining ports.
         5. Set port states accordingly.
         """
-        for vlan_id in list(self._instances.keys()):
-            inst = self._instances[vlan_id]
+        for inst in self.active_instances():
             self._recalculate_instance_with_peers(inst, topology, all_switches)
 
     def recalculate_from_bpdus(self, inst: "STPInstance") -> list[str]:
@@ -946,6 +985,10 @@ class STPManager:
         if cache is not None and key in cache:
             return cache[key]
         peer = self._vlan_peer(port_name, vlan_id, topology, all_switches)
+        if peer is not None and not all_switches[peer[0]].runs_on(vlan_id):
+            # A switch without spanning tree on this VLAN floods BPDUs like
+            # any other multicast: the port hears the bridges beyond it.
+            peer = self._heard_through(peer[0], vlan_id, topology, all_switches)
         if peer is not None:
             own = self.get_instance(vlan_id)
             own_port = own.port_states.get(port_name) if own else None
@@ -958,6 +1001,35 @@ class STPManager:
         if cache is not None:
             cache[key] = peer
         return peer
+
+    def _heard_through(self, start: str, vlan_id: int, topology,
+                       all_switches: dict[str, "STPManager"]) -> Optional[tuple[str, str]]:
+        """
+        The bridge whose BPDUs reach us across switches that do not run
+        spanning tree on *vlan_id* (starting at *start*), or None.  When
+        several do, the one with the lowest bridge ID is taken as the
+        segment's designated bridge.
+        """
+        seen = {start}
+        queue = [start]
+        best: Optional[tuple[BridgeID, tuple[str, str]]] = None
+        while queue:
+            mgr = all_switches[queue.pop()]
+            device = topology.devices.get(mgr._device_id)
+            for name in (device.interfaces if device is not None else {}):
+                nxt = mgr._vlan_peer(name, vlan_id, topology, all_switches)
+                if nxt is None or nxt[0] == self._device_id:
+                    continue
+                other = all_switches[nxt[0]]
+                if other.runs_on(vlan_id):
+                    inst = other.get_instance(vlan_id)
+                    if inst is not None and inst.bridge_id is not None and (
+                            best is None or inst.bridge_id < best[0]):
+                        best = (inst.bridge_id, nxt)
+                elif nxt[0] not in seen:
+                    seen.add(nxt[0])
+                    queue.append(nxt[0])
+        return best[1] if best is not None else None
 
     def _upstream_switches(self, topology, all_switches: dict[str, "STPManager"],
                            vlan_id: int) -> set[str]:
@@ -1230,10 +1302,10 @@ class STPManager:
         (IOS lists only ports whose line protocol is up).
         """
         if vlan_id is not None:
-            inst = self._instances.get(vlan_id)
+            inst = self.get_instance(vlan_id)
             instances = [inst] if inst is not None else []
         else:
-            instances = sorted(self._instances.values(), key=lambda i: i.vlan_id)
+            instances = self.active_instances()
 
         # Like IOS, a VLAN's instance is shown only while at least one up
         # port carries that VLAN.
@@ -1266,7 +1338,7 @@ class STPManager:
             return [p for n, p in inst.port_states.items() if ports is None or n in ports]
 
         # Only VLANs with at least one up port carrying them are listed.
-        instances = [i for i in sorted(self._instances.values(), key=lambda i: i.vlan_id)
+        instances = [i for i in self.active_instances()
                      if active_ports is None or counted(i)]
         root_for = [f"VLAN{i.vlan_id:04d}" for i in instances if i.is_root]
         portfast = "enabled" if self._portfast_default else "disabled"
@@ -1307,7 +1379,7 @@ class STPManager:
     def show_spanning_tree_detail(self, iface_name: str) -> str:
         """Generate 'show spanning-tree interface <name> detail'."""
         lines = []
-        for inst in sorted(self._instances.values(), key=lambda i: i.vlan_id):
+        for inst in self.active_instances():
             port = inst.port_states.get(iface_name)
             if port is None:
                 continue
@@ -1324,7 +1396,7 @@ class STPManager:
         """``show spanning-tree inconsistentports``."""
         from simulator_core.naming import long_name
         rows = []
-        for inst in sorted(self._instances.values(), key=lambda i: i.vlan_id):
+        for inst in self.active_instances():
             for name, port in sorted(inst.port_states.items(), key=lambda kv: _port_sort_key(kv[0])):
                 if port.inconsistency and (active_ports is None or name in active_ports):
                     kind = "Root Inconsistent" if port.inconsistency == "root" else "Loop Inconsistent"
@@ -1343,7 +1415,7 @@ class STPManager:
         from simulator_core.naming import long_name
         proto = {STPMode.PVST: "ieee", STPMode.RAPID_PVST: "rstp", STPMode.MST: "mstp"}[self._mode]
         out: list[str] = []
-        for inst in sorted(self._instances.values(), key=lambda i: i.vlan_id):
+        for inst in self.active_instances():
             ports = self._vlan_ports(inst.vlan_id, active_ports)
             if ports is not None and not ports:
                 continue
