@@ -47,40 +47,64 @@
   --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
 }
 
+/* Theme colours as Tailwind utilities: bg-surface, border-line, text-fg,
+   text-fg-muted, text-accent, bg-accent-subtle, text-danger, ...
+   Components use these instead of hard-coded hex values. */
+@theme inline {
+  --color-surface:       var(--surface-base);
+  --color-panel:         var(--surface-raised);
+  --color-overlay:       var(--surface-overlay);
+  --color-line:          var(--surface-border);
+  --color-fg:            var(--text-primary);
+  --color-fg-muted:      var(--text-secondary);
+  --color-fg-subtle:     var(--text-muted);
+  --color-accent:        var(--accent-primary);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-ok:            var(--status-success);
+  --color-warn:          var(--status-warning);
+  --color-danger:        var(--status-error);
+  --color-terminal:      #010409;
+}
+
 /* ── Base reset ─────────────────────────────────────────────────── */
 
-*, *::before, *::after { box-sizing: border-box; }
+/* Element defaults live in the base layer so Tailwind utilities on the
+   same elements (text-sm on an <h2>, text-white on an <a>) win. */
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
 
-html {
-  color-scheme: light;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  html {
+    color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--surface-base);
+    color:            var(--text-primary);
+    font-family:      var(--font-sans);
+    font-size:        14px;
+    line-height:      1.6;
+    margin:           0;
+    padding:          0;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-weight:    600;
+    letter-spacing: -0.01em;
+    color:          var(--text-primary);
+    margin:         0;
+  }
+  h1 { font-size: 1.75rem; line-height: 1.25; }
+  h2 { font-size: 1.375rem; line-height: 1.3; }
+  h3 { font-size: 1.125rem; line-height: 1.4; }
+
+  a { color: var(--accent-primary); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  code, kbd, pre, .mono { font-family: var(--font-mono); font-size: 0.875em; }
 }
-
-body {
-  background-color: var(--surface-base);
-  color:            var(--text-primary);
-  font-family:      var(--font-sans);
-  font-size:        14px;
-  line-height:      1.6;
-  margin:           0;
-  padding:          0;
-}
-
-h1, h2, h3, h4, h5, h6 {
-  font-weight:    600;
-  letter-spacing: -0.01em;
-  color:          var(--text-primary);
-  margin:         0;
-}
-h1 { font-size: 1.75rem; line-height: 1.25; }
-h2 { font-size: 1.375rem; line-height: 1.3; }
-h3 { font-size: 1.125rem; line-height: 1.4; }
-
-a { color: var(--accent-primary); text-decoration: none; }
-a:hover { text-decoration: underline; }
-
-code, kbd, pre, .mono { font-family: var(--font-mono); font-size: 0.875em; }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }

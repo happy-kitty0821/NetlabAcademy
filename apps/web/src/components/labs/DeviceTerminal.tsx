@@ -1,25 +1,14 @@
 "use client";
 
 /**
- * DeviceTerminal
- * ──────────────
- * xterm.js terminal connected to the simulation CLI API.
- *
- * Features:
- *  - Tab completion (sends to API, replaces input if changed)
- *  - ? inline help (sends to API, displays help text, keeps input)
- *  - Command history (Up/Down arrow keys)
- *  - Ctrl+C clears the current input line
- *  - Cisco-style welcome banner on open
- *  - Coloured output: prompt in cyan, errors in red, success in green
- *  - Backspace, arrow keys for line editing
- *  - Device syslog (%LINK-3-UPDOWN, %LINEPROTO-5-UPDOWN, ...) printed as
- *    it happens: returned with each command and polled while open, then
- *    the prompt and the line being typed are redrawn (IOS "logging
- *    synchronous" behaviour)
+ * xterm.js console for one simulated device, talking to the CLI API: Tab
+ * completion, ? help, history (Up/Down), Ctrl+C / Ctrl+Z, password prompts
+ * without echo.  Device messages (%LINK-3-UPDOWN, ...) are printed as they
+ * happen and the line being typed is redrawn ("logging synchronous").
+ * The terminal fills its parent and refits whenever the parent resizes.
  */
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useCallback } from "react";
 import type { TopologyNode } from "@/lib/simulation-api";
 import {
   sendCLICommand,
@@ -27,7 +16,6 @@ import {
   getCLIHelp,
 } from "@/lib/cli-api";
 import { getConsoleMessages } from "@/lib/simulation-api";
-import { X } from "lucide-react";
 
 /** How often an open console checks for new device messages. */
 const CONSOLE_POLL_MS = 1500;
@@ -69,10 +57,6 @@ function colorOutput(text: string): string {
         .map((ch) => (ch === "!" ? `${C.green}!${C.reset}` : `${C.red}.${C.reset}`))
         .join("");
     }
-    // Help lines: keyword + description
-    if (line.match(/^\s{2}\S/) && line.includes("  ")) {
-      // Don't colour general help lines — leave them default
-    }
     return line;
   });
   return lines.join("\n");
@@ -83,14 +67,9 @@ function colorOutput(text: string): string {
 interface DeviceTerminalProps {
   sessionId: string;
   device: TopologyNode;
-  onClose: () => void;
 }
 
-export function DeviceTerminal({
-  sessionId,
-  device,
-  onClose,
-}: DeviceTerminalProps) {
+export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
 
@@ -105,8 +84,6 @@ export function DeviceTerminal({
   const histIdxRef = useRef<number>(-1);
   const loadingRef = useRef<boolean>(false);
 
-  // Also keep prompt in React state for the render side
-  const [, setPromptState] = useState(promptRef.current);
 
   // ── Write helpers ─────────────────────────────────────────────────────────
 
@@ -161,7 +138,6 @@ export function DeviceTerminal({
         awaitingRef.current = Boolean(res.awaiting_input);
         hiddenRef.current = Boolean(res.input_hidden);
         promptRef.current = res.prompt;
-        setPromptState(res.prompt);
         write(colorPrompt(promptRef.current));
       } catch {
         writeLine(`${C.red}% Connection error — is the simulation server running?${C.reset}`);
@@ -171,6 +147,24 @@ export function DeviceTerminal({
       }
     },
     [device.id, sessionId, write, writeLine],
+  );
+
+  // ── Pasted text ──────────────────────────────────────────────────────────────
+  // Text that arrives without a keystroke (clipboard paste, IME): every
+  // complete line is run in order, like pasting config into a real console;
+  // whatever follows the last newline stays on the input line.
+
+  const pasteText = useCallback(
+    async (text: string) => {
+      const lines = text.replace(/\r\n?/g, "\n").replace(/\t/g, " ").split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        const chunk = lines[i].replace(/[\x00-\x1f\x7f]/g, "");
+        inputRef.current += chunk;
+        if (!hiddenRef.current) termRef.current?.write(chunk);
+        if (i < lines.length - 1) await submitCommand(inputRef.current);
+      }
+    },
+    [submitCommand],
   );
 
   // ── Tab completion ──────────────────────────────────────────────────────────
@@ -292,7 +286,7 @@ export function DeviceTerminal({
       const fit = new FitAddon();
       live.loadAddon(fit);
       live.open(containerRef.current!);
-      fit.fit();
+      if (containerRef.current!.clientWidth > 0 && containerRef.current!.clientHeight > 0) fit.fit();
 
       termRef.current = term;
 
@@ -305,7 +299,27 @@ export function DeviceTerminal({
 
       // ── Key handler ─────────────────────────────────────────────────────────
 
+      // Ctrl/Cmd+V pastes and Ctrl/Cmd+C copies a selection, as in any
+      // terminal app; xterm would otherwise send them as ^V / ^C.
+      live.attachCustomKeyEventHandler((ev) => {
+        if (ev.type !== "keydown" || !(ev.ctrlKey || ev.metaKey)) return true;
+        const k = ev.key.toLowerCase();
+        if (k === "v") return false;
+        if (k === "c" && live.hasSelection()) return false;
+        return true;
+      });
+
+      // xterm reports a keystroke through onKey and then again through
+      // onData; only data without a keystroke (paste, IME) goes to pasteText.
+      let fromKey = false;
+      live.onData((data) => {
+        if (fromKey) { fromKey = false; return; }
+        void pasteText(data);
+      });
+
       live.onKey(({ key, domEvent }) => {
+        fromKey = true;
+        queueMicrotask(() => { fromKey = false; });
         const ev = domEvent;
 
         // Enter — submit command
@@ -397,8 +411,20 @@ export function DeviceTerminal({
         }
       });
 
-      // Resize observer
-      ro = new ResizeObserver(() => fit.fit());
+      // Follow the size of the panel: refit rows/columns whenever the
+      // container changes (panel dragged, window resized, tab shown again).
+      // A hidden console has no size; fitting it then would squash the
+      // terminal to one column, so it waits until it is visible.
+      let frame = 0;
+      ro = new ResizeObserver(() => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          const el = containerRef.current;
+          if (disposed || !el || el.clientWidth === 0 || el.clientHeight === 0) return;
+          fit.fit();
+          live.scrollToBottom();
+        });
+      });
       ro.observe(containerRef.current!);
     })();
 
@@ -411,31 +437,10 @@ export function DeviceTerminal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Fills its parent; the parent (the console pane) sets the height.
   return (
-    <div
-      className="flex flex-col rounded-lg overflow-hidden border border-[#30363d]"
-      style={{ background: "#010409" }}
-    >
-      {/* Title bar */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#161b22] border-b border-[#30363d]">
-        <div className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#f85149]" />
-          <span className="w-3 h-3 rounded-full bg-[#d29922]" />
-          <span className="w-3 h-3 rounded-full bg-[#3fb950]" />
-          <span className="ml-2 text-xs font-mono text-[#8b949e]">
-            {device.hostname ?? device.id} — {device.model}
-          </span>
-        </div>
-        <button
-          onClick={onClose}
-          className="text-[#8b949e] hover:text-[#e6edf3] transition-colors"
-          aria-label="Close terminal"
-        >
-          <X size={14} />
-        </button>
-      </div>
-      {/* Terminal canvas */}
-      <div ref={containerRef} style={{ height: 340, padding: "4px 2px" }} />
+    <div className="h-full min-h-0 bg-[#010409] px-1.5 py-1" onClick={() => termRef.current?.focus()}>
+      <div ref={containerRef} className="h-full w-full" />
     </div>
   );
 }

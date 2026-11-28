@@ -6,11 +6,19 @@ import {
 } from "lucide-react";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
 
-const BADGE: Record<SimState, { label: string; color: string; bg: string }> = {
-  stopped:  { label: "STOPPED",  color: "#656d76", bg: "#f6f8fa"  },
-  starting: { label: "STARTING", color: "#9a6700", bg: "#fff8c5"  },
-  running:  { label: "ACTIVE",   color: "#1a7f37", bg: "#dafbe1"  },
-  stopping: { label: "STOPPING", color: "#d1242f", bg: "#ffebe9"  },
+const BADGE: Record<SimState, { label: string; tone: string; dot: string }> = {
+  stopped:  { label: "STOPPED",  tone: "border-line bg-surface text-fg-muted",   dot: "bg-fg-muted" },
+  starting: { label: "STARTING", tone: "border-warn/30 bg-warn/10 text-warn",    dot: "bg-warn" },
+  running:  { label: "ACTIVE",   tone: "border-ok/30 bg-ok/10 text-ok",          dot: "bg-ok" },
+  stopping: { label: "STOPPING", tone: "border-danger/30 bg-danger/10 text-danger", dot: "bg-danger" },
+};
+
+type Tone = "accent" | "neutral" | "ok" | "danger";
+const TONES: Record<Tone, string> = {
+  accent:  "border-accent/30 bg-accent-subtle text-accent",
+  neutral: "border-line bg-surface text-fg-muted hover:text-fg",
+  ok:      "border-ok/30 bg-ok/10 text-ok",
+  danger:  "border-danger/30 bg-danger/10 text-danger",
 };
 
 interface WorkspaceToolbarProps {
@@ -44,128 +52,83 @@ export function WorkspaceToolbar({
   const isRunning = simState === "running";
   const isBusy    = simState === "starting" || simState === "stopping";
   const canStart  = !isRunning && !isBusy && nodeCount > 0;
-  const pulse     = isRunning || isBusy;
 
   return (
-    <div style={{
-      display: "flex", alignItems: "center", gap: 10,
-      padding: "0 12px", height: 44, minWidth: 0, overflowX: "auto",
-      background: "#ffffff", borderBottom: "1px solid #d0d7de",
-      flexShrink: 0, userSelect: "none",
-    }}>
+    <div className="flex h-11 min-w-0 shrink-0 select-none items-center gap-2.5 overflow-x-auto border-b border-line bg-panel px-3">
       {/* Lab name */}
-      <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-        <Network size={14} color="#0969da" />
-        <span
-          title={labName ? `Saved lab: ${labName}` : "Not saved yet"}
-          style={{ fontSize: 13, fontWeight: 700, fontFamily: "ui-monospace,monospace", color: "#1f2328",
-            maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+      <div className="flex items-center gap-1.5">
+        <Network size={14} className="text-accent" aria-hidden="true" />
+        <span title={labName ? `Saved lab: ${labName}` : "Not saved yet"}
+          className="max-w-40 truncate font-mono text-[13px] font-bold text-fg">
           {labName ?? "Untitled Lab"}
         </span>
-        {dirty && (
-          <span title="Unsaved changes" aria-label="Unsaved changes"
-            style={{ width: 7, height: 7, borderRadius: "50%", background: "#9a6700" }} />
-        )}
+        {dirty && <span title="Unsaved changes" aria-label="Unsaved changes" className="size-1.5 rounded-full bg-warn" />}
       </div>
 
       {/* Lab file actions */}
-      <div style={{ display: "flex", gap: 4 }}>
-        <Btn onClick={onSave} disabled={saving || nodeCount === 0} color="#0969da" bg="#ddf4ff" border="#b6e3ff"
+      <div className="flex gap-1">
+        <Btn onClick={onSave} disabled={saving || nodeCount === 0} tone="accent"
           title={labName ? "Save changes (Ctrl+S)" : "Save as a new lab (Ctrl+S)"}
           icon={<Save size={12} />} label={saving ? "Saving…" : "Save"} />
-        <Btn onClick={onSaveAs} disabled={saving || nodeCount === 0} color="#656d76" bg="#f6f8fa" border="#d0d7de"
+        <Btn onClick={onSaveAs} disabled={saving || nodeCount === 0} tone="neutral"
           title="Save a copy as a new lab" icon={<CopyPlus size={12} />} label="Save as" />
-        <Btn onClick={onOpen} disabled={false} color="#656d76" bg="#f6f8fa" border="#d0d7de"
-          title="Open a saved lab" icon={<FolderOpen size={12} />} label="Open" />
-        <Btn onClick={onNew} disabled={false} color="#656d76" bg="#f6f8fa" border="#d0d7de"
-          title="Start a new, empty lab" icon={<FilePlus2 size={12} />} label="New" />
+        <Btn onClick={onOpen} tone="neutral" title="Open a saved lab" icon={<FolderOpen size={12} />} label="Open" />
+        <Btn onClick={onNew} tone="neutral" title="Start a new, empty lab" icon={<FilePlus2 size={12} />} label="New" />
       </div>
 
-      <div style={{ width: 1, height: 20, background: "#d0d7de" }} />
+      <span className="h-5 w-px shrink-0 bg-line" />
 
-      {/* Controls */}
-      <div style={{ display: "flex", gap: 4 }}>
-        <Btn onClick={onStart} disabled={!canStart} color="#1a7f37" bg="#dafbe1" border="#b4f1be"
+      {/* Simulation controls */}
+      <div className="flex gap-1">
+        <Btn onClick={onStart} disabled={!canStart} tone="ok"
           title={nodeCount === 0 ? "Add devices first" : "Start simulation"}
           icon={<Play size={12} />} label="Start" />
-        <Btn onClick={onStop} disabled={!isRunning} color="#d1242f" bg="#ffebe9" border="#ffd7d5"
+        <Btn onClick={onStop} disabled={!isRunning} tone="danger"
           title="Stop simulation" icon={<Square size={12} />} label="Stop" />
-        <Btn onClick={onWipe} disabled={!isRunning && !sessionId} color="#656d76" bg="#f6f8fa" border="#d0d7de"
+        <Btn onClick={onWipe} disabled={!isRunning && !sessionId} tone="neutral"
           title="Reset simulation" icon={<RotateCcw size={12} />} label="Wipe" />
       </div>
 
-      <div style={{ width: 1, height: 20, background: "#d0d7de" }} />
+      <span className="h-5 w-px shrink-0 bg-line" />
 
-      <button
-        onClick={onClear}
-        title="Clear canvas"
-        style={{ display: "flex", alignItems: "center", gap: 5, padding: "5px 8px",
-          borderRadius: 5, fontSize: 11, fontFamily: "ui-monospace,monospace",
-          color: "#656d76", background: "transparent", border: "1px solid transparent", cursor: "pointer" }}
-        onMouseEnter={(e) => { e.currentTarget.style.color = "#d1242f"; e.currentTarget.style.background = "#ffebe9"; e.currentTarget.style.borderColor = "#ffd7d5"; }}
-        onMouseLeave={(e) => { e.currentTarget.style.color = "#656d76"; e.currentTarget.style.background = "transparent"; e.currentTarget.style.borderColor = "transparent"; }}
-      >
-        <Trash2 size={11} />
-        Clear
+      <button onClick={onClear} title="Clear canvas"
+        className="flex shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 py-1 font-mono text-[11px] text-fg-muted transition-colors hover:border-danger/30 hover:bg-danger/10 hover:text-danger">
+        <Trash2 size={11} aria-hidden="true" /> Clear
       </button>
 
-      <div style={{ flex: 1 }} />
+      <div className="flex-1" />
 
       {notice && !error && (
-        <div role="status" style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11,
-          fontFamily: "ui-monospace,monospace", color: "#1a7f37" }}>
-          <CheckCircle2 size={11} />
-          {notice}
+        <div role="status" className="flex items-center gap-1.5 font-mono text-[11px] text-ok">
+          <CheckCircle2 size={11} aria-hidden="true" /> {notice}
         </div>
       )}
 
       {error && (
-        <div role="alert" style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11,
-          fontFamily: "ui-monospace,monospace", color: "#d1242f",
-          maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          <AlertTriangle size={11} />
-          {error}
+        <div role="alert" className="flex max-w-80 items-center gap-1.5 truncate font-mono text-[11px] text-danger">
+          <AlertTriangle size={11} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{error}</span>
         </div>
       )}
 
-      {sessionId && (
-        <span style={{ fontSize: 10, fontFamily: "monospace", color: "#9198a1" }}>
-          {sessionId.slice(0, 8)}
-        </span>
-      )}
+      {sessionId && <span className="font-mono text-[10px] text-fg-subtle">{sessionId.slice(0, 8)}</span>}
 
-      <div style={{
-        display: "flex", alignItems: "center", gap: 6, flexShrink: 0,
-        padding: "3px 10px", borderRadius: 20, fontSize: 11,
-        fontFamily: "ui-monospace,monospace", fontWeight: 700,
-        color: badge.color, background: badge.bg,
-        border: `1px solid ${badge.color}40`,
-      }}>
-        <span style={{
-          width: 6, height: 6, borderRadius: "50%", background: badge.color,
-          animation: pulse ? "tbPulse 1.4s ease-in-out infinite" : "none",
-        }} />
+      <div className={"flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-bold " + badge.tone}>
+        <span className={"size-1.5 rounded-full " + badge.dot + (isRunning || isBusy ? " animate-pulse" : "")} />
         {badge.label}
       </div>
-
-      <style>{`@keyframes tbPulse { 0%,100%{opacity:1} 50%{opacity:0.25} }`}</style>
     </div>
   );
 }
 
-function Btn({ onClick, disabled, color, bg, border, title, icon, label }: {
-  onClick: () => void; disabled: boolean; color: string; bg: string; border: string;
+function Btn({ onClick, disabled = false, tone, title, icon, label }: {
+  onClick: () => void; disabled?: boolean; tone: Tone;
   title: string; icon: React.ReactNode; label: string;
 }) {
   return (
     <button onClick={onClick} disabled={disabled} title={title}
-      style={{ display: "flex", alignItems: "center", gap: 5, whiteSpace: "nowrap", flexShrink: 0,
-        padding: "5px 8px", borderRadius: 6, fontSize: 11,
-        fontFamily: "ui-monospace,monospace", fontWeight: 600,
-        color, background: disabled ? "#f6f8fa" : bg,
-        border: `1px solid ${disabled ? "#d0d7de" : border}`,
-        opacity: disabled ? 0.5 : 1, cursor: disabled ? "not-allowed" : "pointer",
-        transition: "opacity 0.15s" }}>
+      className={"flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-1 font-mono text-[11px] font-semibold transition-opacity " +
+        (disabled ? "cursor-not-allowed border-line bg-surface text-fg-muted opacity-50" : TONES[tone])}>
       {icon}{label}
     </button>
   );

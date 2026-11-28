@@ -43,23 +43,23 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "flex flex-col shrink-0 h-screen sticky top-0 bg-white border-r border-[#d0d7de] transition-all duration-200",
+        "flex flex-col shrink-0 h-screen sticky top-0 bg-white border-r border-line transition-all duration-200",
         collapsed ? "w-12" : "w-56"
       )}
     >
       {/* Logo / collapse button */}
-      <div className="h-14 flex items-center justify-between px-3 border-b border-[#d0d7de] overflow-hidden">
+      <div className="h-14 flex items-center justify-between px-3 border-b border-line overflow-hidden">
         {!collapsed && (
-          <span className="flex items-center gap-2 font-semibold text-[#1f2328] text-sm truncate">
-            <Network size={16} className="text-[#0969da] shrink-0" />
-            NetLab<span className="text-[#0969da]">Academy</span>
+          <span className="flex items-center gap-2 font-semibold text-fg text-sm truncate">
+            <Network size={16} className="text-accent shrink-0" />
+            NetLab<span className="text-accent">Academy</span>
           </span>
         )}
-        {collapsed && <Network size={16} className="text-[#0969da] mx-auto" />}
+        {collapsed && <Network size={16} className="text-accent mx-auto" />}
         <button
           onClick={() => setCollapsed((v) => !v)}
           className={cn(
-            "p-1.5 rounded-md text-[#656d76] hover:text-[#1f2328] hover:bg-[#f0f2f4] transition-colors shrink-0",
+            "p-1.5 rounded-md text-fg-muted hover:text-fg hover:bg-overlay transition-colors shrink-0",
             collapsed && "mx-auto"
           )}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -81,7 +81,7 @@ export function Sidebar() {
       </nav>
 
       {/* Bottom nav */}
-      <div className="border-t border-[#d0d7de] py-3 px-2">
+      <div className="border-t border-line py-3 px-2">
         <ul role="list" className="space-y-0.5">
           {BOTTOM_NAV.filter(visible).map((item) => (
             <li key={item.href}>
@@ -115,8 +115,8 @@ function NavLink({
         "flex items-center gap-3 px-2 py-2 text-sm rounded-md transition-colors duration-100",
         collapsed ? "justify-center" : "",
         active
-          ? "bg-[#ddf4ff] text-[#0969da] font-medium"
-          : "text-[#656d76] hover:text-[#1f2328] hover:bg-[#f0f2f4]"
+          ? "bg-accent-subtle text-accent font-medium"
+          : "text-fg-muted hover:text-fg hover:bg-overlay"
       )}
     >
       <Icon size={15} aria-hidden="true" className="shrink-0" />

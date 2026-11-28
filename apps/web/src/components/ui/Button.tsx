@@ -23,17 +23,17 @@ type ButtonProps = (ButtonAsButton | ButtonAsAnchor) & {
 
 const variantStyles: Record<ButtonVariant, string> = {
   primary:
-    "bg-[var(--accent-primary)] text-[var(--text-inverse)] hover:bg-[var(--accent-strong)] " +
+    "bg-accent text-[var(--text-inverse)] hover:bg-accent-strong " +
     "font-semibold border border-transparent",
   secondary:
-    "bg-transparent text-[var(--text-primary)] border border-[var(--surface-border)] " +
-    "hover:bg-[var(--surface-overlay)] hover:border-[var(--accent-primary)]",
+    "bg-transparent text-fg border border-line " +
+    "hover:bg-overlay hover:border-accent",
   ghost:
-    "bg-transparent text-[var(--text-secondary)] border border-transparent " +
-    "hover:text-[var(--text-primary)] hover:bg-[var(--surface-overlay)]",
+    "bg-transparent text-fg-muted border border-transparent " +
+    "hover:text-fg hover:bg-overlay",
   danger:
-    "bg-transparent text-[var(--status-error)] border border-[var(--status-error)] " +
-    "hover:bg-[var(--status-error)] hover:text-white",
+    "bg-transparent text-danger border border-danger " +
+    "hover:bg-danger hover:text-white",
 };
 
 const sizeStyles: Record<ButtonSize, string> = {
@@ -47,7 +47,7 @@ const baseStyles = [
   "transition-colors duration-150",
   "cursor-pointer select-none no-underline",
   "disabled:opacity-50 disabled:cursor-not-allowed",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
 ].join(" ");
 
 export function Button(props: ButtonProps) {

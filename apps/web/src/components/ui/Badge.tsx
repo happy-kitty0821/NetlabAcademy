@@ -9,14 +9,14 @@ interface BadgeProps {
 }
 
 const variantStyles: Record<BadgeVariant, string> = {
-  default:     "bg-[var(--surface-overlay)] text-[var(--text-secondary)] border-[var(--surface-border)]",
-  success:     "bg-[#1a3a1f] text-[var(--status-success)] border-[#2a5a2f]",
-  warning:     "bg-[#3a2a10] text-[var(--status-warning)] border-[#5a4010]",
-  error:       "bg-[#3a1a1a] text-[var(--status-error)] border-[#5a2a2a]",
-  info:        "bg-[var(--accent-subtle)] text-[var(--accent-primary)] border-[#2d4f7a]",
-  admin:       "bg-[#2d1f4a] text-[#bf96ff] border-[#4a3270]",
-  instructor:  "bg-[var(--accent-subtle)] text-[var(--accent-primary)] border-[#1f4a7a]",
-  student:     "bg-[var(--surface-overlay)] text-[var(--text-secondary)] border-[var(--surface-border)]",
+  default:     "bg-overlay text-fg-muted border-line",
+  success:     "bg-ok/10 text-ok border-ok/25",
+  warning:     "bg-warn/10 text-warn border-warn/25",
+  error:       "bg-danger/10 text-danger border-danger/25",
+  info:        "bg-accent-subtle text-accent border-accent/25",
+  admin:       "bg-violet-50 text-violet-700 border-violet-200",
+  instructor:  "bg-accent-subtle text-accent border-accent/25",
+  student:     "bg-overlay text-fg-muted border-line",
 };
 
 export function Badge({ variant = "default", children, className }: BadgeProps) {

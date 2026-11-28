@@ -134,10 +134,6 @@ export async function runPing(
   });
 }
 
-export async function getTrace(sessionId: string): Promise<{ trace: TraceEvent[] }> {
-  return apiFetch<{ trace: TraceEvent[] }>(`/labs/simulations/${sessionId}/trace/`);
-}
-
 export async function getDeviceState(
   sessionId: string,
   deviceId: string
@@ -147,60 +143,7 @@ export async function getDeviceState(
   );
 }
 
-export async function resetSimulation(
-  sessionId: string
-): Promise<{ clock: number; trace: TraceEvent[] }> {
-  return apiFetch<{ clock: number; trace: TraceEvent[] }>(
-    `/labs/simulations/${sessionId}/reset/`,
-    { method: "POST" }
-  );
-}
-
-// ── Default topology ───────────────────────────────────────────────────────────
-
-export const DEFAULT_TOPOLOGY: TopologyDocument = {
-  nodes: [
-    {
-      id: "host-a",
-      model: "host",
-      hostname: "PC-A",
-      interfaces: [{ name: "eth0", mac_seed: 10, ip: "192.168.1.1/24" }],
-    },
-    {
-      id: "host-b",
-      model: "host",
-      hostname: "PC-B",
-      interfaces: [{ name: "eth0", mac_seed: 11, ip: "192.168.1.2/24" }],
-    },
-    {
-      id: "switch-1",
-      model: "switch",
-      hostname: "SW1",
-      interfaces: [
-        { name: "Gi0/0", mac_seed: 20 },
-        { name: "Gi0/1", mac_seed: 21 },
-      ],
-    },
-  ],
-  links: [
-    {
-      id: "l1",
-      device_a: "host-a",
-      interface_a: "eth0",
-      device_b: "switch-1",
-      interface_b: "Gi0/0",
-    },
-    {
-      id: "l2",
-      device_a: "host-b",
-      interface_a: "eth0",
-      device_b: "switch-1",
-      interface_b: "Gi0/1",
-    },
-  ],
-};
-
-// ── Live cabling and logs ─────────────────────────────────────────────────────
+/// ── Live cabling and logs ─────────────────────────────────────────────────────
 
 /** One IOS-style syslog message from a device in the running lab. */
 export interface SyslogEntry {

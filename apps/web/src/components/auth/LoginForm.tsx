@@ -7,12 +7,12 @@ import { useAuth } from "@/lib/auth-context";
 import type { APIError } from "@/types/api";
 
 const fieldClass =
-  "w-full h-10 pl-9 pr-3 text-sm rounded-md bg-[var(--surface-raised)] text-[var(--text-primary)] " +
-  "border border-[var(--surface-border)] placeholder:text-[var(--text-muted)] " +
+  "w-full h-10 pl-9 pr-3 text-sm rounded-md bg-panel text-fg " +
+  "border border-line placeholder:text-fg-subtle " +
   "transition-[border-color,box-shadow] duration-150 " +
-  "focus:outline-none focus:border-[var(--accent-primary)] focus:shadow-[0_0_0_3px_rgba(9,105,218,0.15)]";
+  "focus:outline-none focus:border-accent focus:shadow-[0_0_0_3px_rgba(9,105,218,0.15)]";
 
-const labelClass = "block mb-1.5 text-sm font-medium text-[var(--text-primary)]";
+const labelClass = "block mb-1.5 text-sm font-medium text-fg";
 
 export function LoginForm() {
   const router = useRouter();
@@ -50,7 +50,7 @@ export function LoginForm() {
       {error && (
         <div
           role="alert"
-          className="auth-alert rounded-md border border-[#ffcecb] bg-[#ffebe9] px-3 py-2.5 text-sm text-[var(--status-error)]"
+          className="auth-alert rounded-md border border-danger/25 bg-danger/10 px-3 py-2.5 text-sm text-danger"
         >
           {error}
         </div>
@@ -60,7 +60,7 @@ export function LoginForm() {
         <label htmlFor="email" className={labelClass}>Email</label>
         <div className="relative">
           <Mail size={15} aria-hidden="true"
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" />
           <input
             id="email" type="email" autoComplete="email" inputMode="email" required
             value={email} onChange={(e) => setEmail(e.target.value)}
@@ -73,7 +73,7 @@ export function LoginForm() {
         <label htmlFor="password" className={labelClass}>Password</label>
         <div className="relative">
           <Lock size={15} aria-hidden="true"
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" />
           <input
             id="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required
             value={password} onChange={(e) => setPassword(e.target.value)}
@@ -84,12 +84,12 @@ export function LoginForm() {
             onClick={() => setShowPassword((v) => !v)}
             aria-label={showPassword ? "Hide password" : "Show password"}
             aria-pressed={showPassword}
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded text-fg-subtle hover:text-fg transition-colors"
           >
             {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
           </button>
         </div>
-        <p className="mt-1.5 text-xs text-[var(--text-muted)]">
+        <p className="mt-1.5 text-xs text-fg-subtle">
           Forgot your password? Ask an administrator to reset it.
         </p>
       </div>
@@ -98,7 +98,7 @@ export function LoginForm() {
         type="submit"
         disabled={loading}
         className="group w-full h-10 inline-flex items-center justify-center gap-2 rounded-md text-sm font-semibold text-white
-          bg-[var(--accent-primary)] hover:bg-[var(--accent-strong)] active:translate-y-px
+          bg-accent hover:bg-accent-strong active:translate-y-px
           transition-[background-color,transform] duration-150 disabled:opacity-70 disabled:cursor-wait"
       >
         {loading ? (

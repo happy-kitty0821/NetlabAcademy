@@ -16,7 +16,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label
             htmlFor={inputId}
-            className="text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wide"
+            className="text-xs font-medium text-fg-muted uppercase tracking-wide"
           >
             {label}
           </label>
@@ -26,12 +26,12 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           id={inputId}
           className={cn(
             "w-full px-3 py-2 text-sm rounded-md",
-            "bg-[var(--surface-overlay)] text-[var(--text-primary)]",
-            "border border-[var(--surface-border)]",
-            "placeholder:text-[var(--text-muted)]",
+            "bg-overlay text-fg",
+            "border border-line",
+            "placeholder:text-fg-subtle",
             "transition-colors duration-150",
-            "focus:outline-none focus:border-[var(--accent-primary)] focus:ring-1 focus:ring-[var(--accent-primary)]",
-            error && "border-[var(--status-error)] focus:border-[var(--status-error)] focus:ring-[var(--status-error)]",
+            "focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent",
+            error && "border-danger focus:border-danger focus:ring-danger",
             className
           )}
           aria-describedby={
@@ -41,7 +41,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           {...props}
         />
         {hint && !error && (
-          <p id={`${inputId}-hint`} className="text-xs text-[var(--text-muted)]">
+          <p id={`${inputId}-hint`} className="text-xs text-fg-subtle">
             {hint}
           </p>
         )}
@@ -49,7 +49,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           <p
             id={`${inputId}-error`}
             role="alert"
-            className="text-xs text-[var(--status-error)]"
+            className="text-xs text-danger"
           >
             {error}
           </p>

@@ -41,7 +41,7 @@ export function InspectorPanel(props: InspectorProps) {
   const edge = selection.kind === "edge" ? edges.find((e) => e.id === selection.id) : undefined;
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-[#d0d7de] bg-white text-[#1f2328]">
+    <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-line bg-white text-fg">
       {node ? <NodeView {...props} node={node} />
         : edge ? <EdgeView {...props} edge={edge} />
         : <LabView {...props} />}
@@ -70,27 +70,27 @@ function useDeviceStates(ids: string[], sessionId: string | null, running: boole
 function linkState(state: DeviceState | undefined, port: string | undefined, cabled = true) {
   const iface = port ? state?.interfaces[port] : undefined;
   if (!iface) return null;
-  if (iface.admin_state === "DOWN") return { label: "admin down", color: "#9a6700" };
-  if (iface.oper_state === "UP") return { label: "up", color: "#1a7f37" };
+  if (iface.admin_state === "DOWN") return { label: "admin down", color: "text-warn" };
+  if (iface.oper_state === "UP") return { label: "up", color: "text-ok" };
   // An unplugged port is not a fault (IOS calls it "notconnect").
-  return cabled ? { label: "down", color: "#d1242f" } : { label: "notconnect", color: "#9198a1" };
+  return cabled ? { label: "down", color: "text-danger" } : { label: "notconnect", color: "text-fg-subtle" };
 }
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
 function Header({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
-    <div className="border-b border-[#d0d7de] px-4 py-3">
+    <div className="border-b border-line px-4 py-3">
       <h2 className="truncate text-sm font-semibold">{title}</h2>
-      {subtitle && <p className="mt-0.5 text-xs text-[#656d76]">{subtitle}</p>}
+      {subtitle && <p className="mt-0.5 text-xs text-fg-muted">{subtitle}</p>}
     </div>
   );
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="border-b border-[#eaeef2] px-4 py-3">
-      <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#656d76]">{title}</h3>
+    <section className="border-b border-overlay px-4 py-3">
+      <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">{title}</h3>
       {children}
     </section>
   );
@@ -102,7 +102,7 @@ function ActionButton({ onClick, disabled, icon: Icon, children, danger }: {
   return (
     <button onClick={onClick} disabled={disabled}
       className={"flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 " +
-        (danger ? "border-[#ffcecb] text-[#d1242f] hover:bg-[#ffebe9]" : "border-[#d0d7de] text-[#1f2328] hover:bg-[#f6f8fa]")}>
+        (danger ? "border-danger/25 text-danger hover:bg-danger/10" : "border-line text-fg hover:bg-surface")}>
       <Icon size={12} aria-hidden="true" /> {children}
     </button>
   );
@@ -115,15 +115,15 @@ function LabView({ nodes, edges, labName, simState, onSelect }: InspectorProps) 
       <Header title={labName ?? "Untitled lab"} subtitle={`${nodes.length} devices · ${edges.length} links · ${simState === "running" ? "Started" : "Stopped"}`} />
       <Section title="Devices">
         {nodes.length === 0 ? (
-          <p className="text-xs text-[#656d76]">Drag devices from the left panel onto the canvas.</p>
+          <p className="text-xs text-fg-muted">Drag devices from the left panel onto the canvas.</p>
         ) : (
           <ul className="-mx-2">
             {nodes.map((n) => (
               <li key={n.id}>
                 <button onClick={() => onSelect({ kind: "node", id: n.id })}
-                  className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs hover:bg-[#f6f8fa]">
+                  className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs hover:bg-surface">
                   <span className="font-medium">{n.data.hostname}</span>
-                  <span className="flex items-center gap-1 text-[#9198a1]">{modelName(n)} <ChevronRight size={11} /></span>
+                  <span className="flex items-center gap-1 text-fg-subtle">{modelName(n)} <ChevronRight size={11} /></span>
                 </button>
               </li>
             ))}
@@ -132,7 +132,7 @@ function LabView({ nodes, edges, labName, simState, onSelect }: InspectorProps) 
       </Section>
       <Section title="Links">
         {edges.length === 0 ? (
-          <p className="text-xs leading-relaxed text-[#656d76]">
+          <p className="text-xs leading-relaxed text-fg-muted">
             To cable two devices, drag from a blue dot on one device to another device,
             then choose the interface at each end.
           </p>
@@ -141,7 +141,7 @@ function LabView({ nodes, edges, labName, simState, onSelect }: InspectorProps) 
             {edges.map((e) => (
               <li key={e.id}>
                 <button onClick={() => onSelect({ kind: "edge", id: e.id })}
-                  className="w-full rounded px-2 py-1 text-left font-mono text-[11px] hover:bg-[#f6f8fa]">
+                  className="w-full rounded px-2 py-1 text-left font-mono text-[11px] hover:bg-surface">
                   {byId.get(e.source)?.data.hostname} {portOn(e, e.source)} ↔ {byId.get(e.target)?.data.hostname} {portOn(e, e.target)}
                 </button>
               </li>
@@ -164,14 +164,14 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, onOpenC
   return (
     <>
       <Header title={String(node.data.hostname)} subtitle={modelName(node)} />
-      <div className="flex gap-2 border-b border-[#eaeef2] px-4 py-2.5">
+      <div className="flex gap-2 border-b border-overlay px-4 py-2.5">
         <ActionButton onClick={() => onOpenConsole(node.id)} icon={Terminal}>Console</ActionButton>
         <ActionButton onClick={() => onEditNode(node)} icon={Pencil}>Edit</ActionButton>
       </div>
       {node.data.ip && (
         <Section title="Addressing">
           <p className="font-mono text-xs">{node.data.ip}</p>
-          {node.data.gateway && <p className="mt-0.5 font-mono text-xs text-[#656d76]">gateway {node.data.gateway}</p>}
+          {node.data.gateway && <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {node.data.gateway}</p>}
         </Section>
       )}
       <Section title={`Interfaces · ${used.size} of ${ports.length} connected`}>
@@ -181,12 +181,12 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, onOpenC
               const peer = used.get(port);
               const st = linkState(states[node.id], port, !!peer);
               return (
-                <tr key={port} className="border-b border-[#f6f8fa] last:border-0">
+                <tr key={port} className="border-b border-surface last:border-0">
                   <td className="py-1 pr-2 font-mono">{port}</td>
-                  <td className="truncate py-1 pr-2 text-[#656d76]">{peer ?? <span className="text-[#d0d7de]">—</span>}</td>
+                  <td className="truncate py-1 pr-2 text-fg-muted">{peer ?? <span className="text-line">—</span>}</td>
                   <td className="py-1 text-right">
-                    {running && st ? <span style={{ color: st.color }} className="font-medium">{st.label}</span>
-                      : <span className="text-[#9198a1]">{peer ? "cabled" : ""}</span>}
+                    {running && st ? <span className={"font-medium " + st.color}>{st.label}</span>
+                      : <span className="text-fg-subtle">{peer ? "cabled" : ""}</span>}
                   </td>
                 </tr>
               );
@@ -215,9 +215,9 @@ function EdgeView({ edge, nodes, simState, sessionId, refreshKey, onDeleteEdge, 
           const st = node ? linkState(states[node.id], port) : null;
           return (
             <button key={i} onClick={() => node && onSelect({ kind: "node", id: node.id })}
-              className="-mx-2 flex w-[calc(100%+16px)] items-center justify-between rounded px-2 py-1.5 text-left text-xs hover:bg-[#f6f8fa]">
-              <span><span className="font-medium">{node?.data.hostname}</span> <span className="font-mono text-[#656d76]">{port}</span></span>
-              {running && st ? <span style={{ color: st.color }}>{st.label}</span> : null}
+              className="-mx-2 flex w-[calc(100%+16px)] items-center justify-between rounded px-2 py-1.5 text-left text-xs hover:bg-surface">
+              <span><span className="font-medium">{node?.data.hostname}</span> <span className="font-mono text-fg-muted">{port}</span></span>
+              {running && st ? <span className={st.color}>{st.label}</span> : null}
             </button>
           );
         })}
@@ -226,7 +226,7 @@ function EdgeView({ edge, nodes, simState, sessionId, refreshKey, onDeleteEdge, 
         <ActionButton onClick={() => onDeleteEdge(edge.id)} icon={Trash2} danger>Unplug</ActionButton>
       </div>
       {!running && (
-        <p className="flex items-start gap-1.5 px-4 text-xs text-[#656d76]">
+        <p className="flex items-start gap-1.5 px-4 text-xs text-fg-muted">
           <Cable size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
           Start the lab to see whether this link is up.
         </p>
