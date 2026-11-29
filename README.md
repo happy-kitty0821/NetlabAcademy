@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-28.1k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-29.2k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -206,17 +206,17 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 132 | 21,352 | 5,691 | 4,219 | `███████████████░░░░░` 76.0% |
-| TSX | 40 | 4,595 | 297 | 498 | `███░░░░░░░░░░░░░░░░░` 16.3% |
-| Markdown | 5 | 975 | 0 | 287 | `█░░░░░░░░░░░░░░░░░░░` 3.5% |
-| TypeScript | 11 | 867 | 176 | 127 | `█░░░░░░░░░░░░░░░░░░░` 3.1% |
+| Python | 135 | 22,439 | 5,804 | 4,401 | `███████████████░░░░░` 76.8% |
+| TSX | 40 | 4,596 | 297 | 498 | `███░░░░░░░░░░░░░░░░░` 15.7% |
+| Markdown | 5 | 975 | 0 | 287 | `█░░░░░░░░░░░░░░░░░░░` 3.3% |
+| TypeScript | 11 | 867 | 176 | 127 | `█░░░░░░░░░░░░░░░░░░░` 3.0% |
 | CSS | 1 | 182 | 33 | 33 | `░░░░░░░░░░░░░░░░░░░░` 0.6% |
 | JSON | 2 | 59 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.2% |
 | YAML | 1 | 36 | 3 | 8 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **196** | **28,112** | **6,200** | **5,183** | |
+| **Total** | **199** | **29,200** | **6,313** | **5,365** | |
 <sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-11-29.</sub>
 <!-- LOC:END -->
 
