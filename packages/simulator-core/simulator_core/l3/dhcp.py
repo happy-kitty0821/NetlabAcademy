@@ -33,14 +33,14 @@ DEFAULT_LEASE = 86400
 _ZERO = IPv4Address("0.0.0.0")
 
 #: The IOS clock starts at midnight on 1 March 1993.
-_EPOCH = datetime(1993, 3, 1)
+LAB_EPOCH = datetime(1993, 3, 1)
 
 
 def lab_clock(seconds: Optional[float]) -> str:
     """Lab time as an IOS date, e.g. ``Mar 02 1993 12:00 AM``."""
     if seconds is None:
         return "Infinite"
-    return (_EPOCH + timedelta(seconds=int(seconds))).strftime("%b %d %Y %I:%M %p")
+    return (LAB_EPOCH + timedelta(seconds=int(seconds))).strftime("%b %d %Y %I:%M %p")
 
 
 def client_id(mac: str) -> str:
@@ -92,6 +92,9 @@ class DHCPServer:
         #: "service dhcp" (on by default).  Off stops both the server and
         #: the relay agent.
         self.enabled: bool = True
+        #: "ip dhcp relay information trust-all": accept option 82 with a
+        #: zero giaddr on every interface.
+        self.relay_trust_all: bool = False
         self.pools: dict[str, DHCPPool] = {}
         #: "ip dhcp excluded-address <low> [<high>]", in configuration order.
         self.excluded: list[tuple[IPv4Address, IPv4Address]] = []
@@ -292,6 +295,6 @@ class DHCPServer:
 
 
 __all__ = [
-    "DEFAULT_LEASE", "DHCPBinding", "DHCPConflict", "DHCPPool", "DHCPServer",
+    "DEFAULT_LEASE", "DHCPBinding", "DHCPConflict", "DHCPPool", "DHCPServer", "LAB_EPOCH",
     "client_id", "lab_clock",
 ]

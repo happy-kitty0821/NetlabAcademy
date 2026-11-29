@@ -18,7 +18,8 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
     supported: [
       "VLANs and 802.1Q trunks", "DTP", "Per-VLAN spanning tree (PVST+, Rapid PVST+)",
       "BPDU guard, root guard, loop guard", "EtherChannel (LACP, PAgP, static)",
-      "Port security", "Err-disable recovery", "MAC address table", "Management SVI", "CDP",
+      "Port security", "DHCP snooping", "Dynamic ARP inspection", "Err-disable recovery",
+      "MAC address table", "Management SVI", "CDP",
     ],
     planned: ["Spanning-tree timers", "VTP", "LLDP", "MST"],
   },

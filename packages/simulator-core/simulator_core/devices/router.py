@@ -57,6 +57,11 @@ if TYPE_CHECKING:
 
 _ZERO_IP = IPv4Address("0.0.0.0")
 
+# Reason recorded when the DHCP server or relay refuses option 82 from a
+# client message that no relay agent forwarded.
+DROP_OPTION82_UNTRUSTED = ("DHCP option 82 with giaddr 0.0.0.0 on an untrusted interface "
+                           "(ip dhcp relay information trusted)")
+
 # ICMP identifier for router-originated echoes (distinct from hosts' 0xACAD).
 _ROUTER_ICMP_IDENTIFIER: int = 0x1051
 
@@ -653,6 +658,18 @@ class Router:
                 out = self._iface_with_ip(msg.giaddr)
                 if out is not None:
                     self._send_dhcp_broadcast(out, msg)
+            return
+        if (msg.giaddr == _ZERO_IP and msg.relay_info is not None
+                and not (iface.dhcp_relay_trusted or self.dhcp.relay_trust_all)):
+            # IOS drops relay information (option 82) that no relay agent
+            # added: a DHCP snooping switch inserted it.  "ip dhcp relay
+            # information trusted" (or "no ip dhcp snooping information
+            # option" on the switch) lets it through.
+            self._sim._record(FrameDropped(
+                time=event.time, seq=self._sim.next_seq(), device_id=self.device_id,
+                interface_name=event.interface_name, frame=event.frame,
+                reason=DROP_OPTION82_UNTRUSTED,
+            ))
             return
         if msg.giaddr == _ZERO_IP:
             # From a client on this interface's subnet.  With no local pool

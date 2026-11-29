@@ -107,7 +107,7 @@ def _port_security_lines(ps) -> list[str]:
     return lines
 
 
-def _iface_config_lines(device, name: str, iface, stp=None, psec=None) -> list[str]:
+def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=None) -> list[str]:
     """
     Running-configuration block for one interface, in IOS order.
 
@@ -133,6 +133,8 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None) -> list[s
     elif not is_switchport and device.model != DeviceModel.HOST:
         lines.append(" no ip address")
     lines += [f" ip helper-address {h}" for h in getattr(iface, "helper_addresses", [])]
+    if getattr(iface, "dhcp_relay_trusted", False):
+        lines.append(" ip dhcp relay information trusted")
     if is_switchport:
         mode = iface.switchport_mode
         if iface.vlan != 1 and mode != "trunk":
@@ -154,10 +156,16 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None) -> list[s
             lines.append(" switchport nonegotiate")
     if is_switchport and psec is not None:
         lines += _port_security_lines(psec)
+    if switch is not None:
+        from simulator_core.cli.dhcp_snooping import dai_iface_lines
+        lines += dai_iface_lines(switch, name)
     if is_switchport and iface.channel_group is not None:
         lines.append(f" channel-group {iface.channel_group} mode {iface.channel_mode}")
     if is_switchport and stp is not None:
         lines += _stp_iface_lines(stp, name)
+    if switch is not None:
+        from simulator_core.cli.dhcp_snooping import snooping_iface_lines
+        lines += snooping_iface_lines(switch, name)
     if iface.admin_state == InterfaceState.DOWN:
         lines.append(" shutdown")
     lines.append("!")

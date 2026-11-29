@@ -467,6 +467,8 @@ class SystemCommands:
         if switch is not None:
             lines += _stp_global_lines(switch.stp)
             lines += _switch_global_lines(switch)
+            from simulator_core.cli.dhcp_snooping import snooping_global_lines
+            lines += snooping_global_lines(switch)
             lines.append("!")
         router = self._get_router()
         if router is not None:
@@ -482,7 +484,8 @@ class SystemCommands:
                 continue
             lines.append("!")
             lines += _iface_config_lines(device, name, iface, switch.stp if switch else None,
-                                         switch.port_security_config(name) if switch else None)
+                                         switch.port_security_config(name) if switch else None,
+                                         switch=switch)
         if router is not None and router.routing_table.static_routes:
             lines.append("!")
             for r in router.routing_table.static_routes:
@@ -518,7 +521,8 @@ class SystemCommands:
         ]
         switch = self._get_switch()
         lines += _iface_config_lines(device, matches[0], iface, switch.stp if switch else None,
-                                     switch.port_security_config(matches[0]) if switch else None)
+                                     switch.port_security_config(matches[0]) if switch else None,
+                                     switch=switch)
         lines += ["end"]
         return "\n".join(lines)
 
