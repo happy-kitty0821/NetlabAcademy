@@ -79,6 +79,9 @@ class Interface:
     dot1q_native: bool = False
     # "ip helper-address <ip>": DHCP relay targets of a router interface.
     helper_addresses: list = field(default_factory=list)
+    # "ip dhcp relay information trusted": accept DHCP option 82 with a
+    # zero giaddr (as inserted by a DHCP snooping switch) on this interface.
+    dhcp_relay_trusted: bool = False
     # Configured speed in Kbps (auto-detected from port_type, overridable).
     # None means auto (use port_type default).
     speed_kbps: Optional[int] = None

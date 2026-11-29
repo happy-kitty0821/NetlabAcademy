@@ -10,6 +10,7 @@ from __future__ import annotations
 from ipaddress import IPv4Address, IPv4Network
 from typing import Optional
 
+from simulator_core.cli.dhcp_snooping import _relay_global_tree, _snooping_global_tree
 from simulator_core.cli.engine import CLIMode, Cmd, _invalid_at
 from simulator_core.cli.helpers import _cisco_mac, _mask_prefix
 from simulator_core.l3.dhcp import DHCPPool, client_id, lab_clock
@@ -24,10 +25,6 @@ def _ip(tok: str) -> Optional[IPv4Address]:
         return None
 
 
-def _is_ip(tok: str) -> bool:
-    return _ip(tok) is not None
-
-
 def _ip_dhcp_global_tree(negate: bool) -> Cmd:
     """``[no] ip dhcp pool|excluded-address`` (global configuration)."""
     if negate:
@@ -37,6 +34,8 @@ def _ip_dhcp_global_tree(negate: bool) -> Cmd:
             Cmd("excluded-address", "Prevent DHCP from assigning certain addresses",
                 args_hint="<low-address> [<high-address>]",
                 handler=lambda s, t: s._cmd_dhcp_excluded(t, negate=True)),
+            _relay_global_tree(negate=True),
+            _snooping_global_tree(negate=True),
         ])
     return Cmd("dhcp", "Configure DHCP server and relay parameters", children=[
         Cmd("pool", "Configure DHCP address pools", args_hint="WORD",
@@ -44,6 +43,8 @@ def _ip_dhcp_global_tree(negate: bool) -> Cmd:
         Cmd("excluded-address", "Prevent DHCP from assigning certain addresses",
             args_hint="<low-address> [<high-address>]",
             handler=lambda s, t: s._cmd_dhcp_excluded(t, negate=False)),
+        _relay_global_tree(negate=False),
+        _snooping_global_tree(negate=False),
     ])
 
 
@@ -59,7 +60,9 @@ def _helper_cmd(negate: bool) -> Cmd:
 
 
 def _show_ip_dhcp_tree() -> Cmd:
+    from simulator_core.cli.dhcp_snooping import _show_snooping_tree
     return Cmd("dhcp", "Show items in the DHCP database", children=[
+        _show_snooping_tree(),
         Cmd("binding", "DHCP address bindings",
             handler=lambda s, t: s._cmd_show_dhcp_binding(t)),
         Cmd("pool", "DHCP pools information", args_hint="[WORD]",
@@ -74,7 +77,9 @@ def _show_ip_dhcp_tree() -> Cmd:
 
 
 def _clear_ip_dhcp_tree() -> Cmd:
+    from simulator_core.cli.dhcp_snooping import _clear_snooping_tree
     return Cmd("dhcp", "Delete items from the DHCP database", children=[
+        _clear_snooping_tree(),
         Cmd("binding", "DHCP address bindings", args_hint="{* | <A.B.C.D>}",
             handler=lambda s, t: s._cmd_clear_dhcp(t, "binding")),
         Cmd("conflict", "DHCP address conflicts", args_hint="{* | <A.B.C.D>}",
@@ -477,6 +482,8 @@ def dhcp_running_config(router) -> list[str]:
     lines: list[str] = []
     if not server.enabled:
         lines.append("no service dhcp")
+    if server.relay_trust_all:
+        lines.append("ip dhcp relay information trust-all")
     for low, high in server.excluded:
         lines.append(f"ip dhcp excluded-address {low}" + (f" {high}" if high != low else ""))
     if lines:

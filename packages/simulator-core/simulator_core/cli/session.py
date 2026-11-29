@@ -25,6 +25,7 @@ from typing import Optional, TYPE_CHECKING
 
 from simulator_core.cli.cdp import CdpCommands
 from simulator_core.cli.dhcp import DhcpCommands
+from simulator_core.cli.dhcp_snooping import DhcpSnoopingCommands
 from simulator_core.cli.engine import (
     _ambiguous,
     CLIMode,
@@ -64,6 +65,7 @@ class CLISession(
     CdpCommands,
     RoutingCommands,
     DhcpCommands,
+    DhcpSnoopingCommands,
 ):
     """
     Active terminal session on one simulated device.

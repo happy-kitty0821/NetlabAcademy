@@ -34,8 +34,12 @@ from simulator_core.events import (
     MACTableLearned,
     DROP_PORT_DOWN,
 )
-from simulator_core.frames import EthernetFrame
+from ipaddress import IPv4Address
+
+from simulator_core.frames import ARPMessage, DHCPMessage, EthernetFrame, IPv4Packet
+from simulator_core.l2.dhcp_snooping import ArpInspection, DHCPSnooping, SnoopingBinding, ios_time
 from simulator_core.l2.stp import STPManager, STPMode, PortState
+from simulator_core.naming import short_name
 from simulator_core.topology import Device
 from simulator_core.types import DEFAULT_VLAN, InterfaceState
 from simulator_core.l2.cdp import CDPManager
@@ -54,6 +58,16 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # Switch
 # ---------------------------------------------------------------------------
+
+_ZERO_IP = IPv4Address("0.0.0.0")
+_BROADCAST_IP = IPv4Address("255.255.255.255")
+
+
+def _dotted(mac: str) -> str:
+    """aa:bb:cc:dd:ee:ff -> aabb.ccdd.eeff (IOS log format)."""
+    digits = mac.replace(":", "").lower()
+    return f"{digits[0:4]}.{digits[4:8]}.{digits[8:12]}"
+
 
 # A frame reaching the same switch more often than this is circling a loop.
 LOOP_FRAME_LIMIT = 3
@@ -95,6 +109,13 @@ class Switch:
 
         # switchport port-security, per port (created on first use).
         self._psec: dict[str, PortSecurity] = {}
+
+        # DHCP snooping and dynamic ARP inspection.
+        self.snooping = DHCPSnooping()
+        self.dai = ArpInspection()
+        # Base MAC (option 82 remote-id).
+        self._base_mac: str = (list(device.interfaces.values())[0].mac.value
+                               if device.interfaces else "00:00:00:00:00:01")
 
         # Loop safety: how often each frame has reached this switch (a frame
         # that keeps coming back is circling a switching loop) and how often
@@ -925,6 +946,18 @@ class Switch:
                 self._learn(arrive_time, frame.src_mac.value, ingress_iface, vlan)
             return
 
+        # DHCP snooping and dynamic ARP inspection.
+        if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet)
+                and frame.payload.dhcp is not None and self.snooping.active(vlan)):
+            snooped = self._snoop_dhcp(arrive_time, frame, ingress_iface, vlan)
+            if snooped is None:
+                return
+            frame = snooped
+        elif (frame.ethertype == EthernetFrame.ETHERTYPE_ARP and self.dai.active(vlan)
+              and not self._inspect_arp(arrive_time, frame, ingress_iface, vlan)):
+            return
+
         # Learn source MAC (only in forwarding state, already checked above)
         self._learn(arrive_time, frame.src_mac.value, ingress_iface, vlan)
 
@@ -951,6 +984,151 @@ class Switch:
                 pass  # Same-port drop
             else:
                 self._flood_in_vlan(arrive_time, frame, ingress_iface, vlan)
+
+    # ------------------------------------------------------------------
+    # DHCP snooping and dynamic ARP inspection
+    # ------------------------------------------------------------------
+
+    def _security_drop(self, time: int, frame: EthernetFrame, port: str, reason: str) -> None:
+        self._sim._record(FrameDropped(
+            time=time, seq=self._sim.next_seq(), device_id=self.device_id,
+            interface_name=port, frame=frame, reason=reason,
+        ))
+
+    def _rate_errdisable(self, port: str, cause: str) -> None:
+        if self._sim.err_disable(self.device_id, port, cause):
+            self._sim.refresh_interface_states()
+
+    def _option82(self, vlan: int, port: str) -> str:
+        """Relay agent information this switch inserts (circuit-id, remote-id)."""
+        return f"circuit-id vlan{vlan}-{short_name(port)} remote-id {_dotted(self._base_mac)}"
+
+    def _snoop_dhcp(self, time: int, frame: EthernetFrame, port: str,
+                    vlan: int) -> Optional[EthernetFrame]:
+        """
+        Apply DHCP snooping to a DHCP frame received on *port*.  Returns the
+        frame to forward (option 82 added or removed), or None when it is
+        dropped.
+        """
+        sn = self.snooping
+        pkt = frame.payload
+        msg = pkt.dhcp
+        now = self._sim.lab_time
+        count = sn.over_rate(port, now)
+        if count is not None:
+            self._sim.log_event(self.device_id, "DHCP_SNOOPING", 4, "DHCP_SNOOPING_ERRDISABLE_WARNING",
+                                f"DHCP Snooping received {count} DHCP packets on interface "
+                                f"{short_name(port)}")
+            self._security_drop(time, frame, port, "DHCP snooping: rate limit exceeded")
+            self._rate_errdisable(port, "dhcp-rate-limit")
+            return None
+        sa = _dotted(frame.src_mac.value)
+        if sn.is_trusted(port):
+            if msg.from_client:
+                return frame
+            ours = f"remote-id {_dotted(self._base_mac)}"
+            if msg.relay_info is not None and msg.relay_info.endswith(ours):
+                msg = replace(msg, relay_info=None)
+                frame = replace(frame, payload=replace(pkt, payload=msg))
+            key = (msg.client_mac.value, vlan)
+            if msg.msg_type == DHCPMessage.ACK:
+                client_port = self.mac_lookup(msg.client_mac.value, vlan)
+                if client_port is not None and not sn.is_trusted(client_port):
+                    sn.bindings[key] = SnoopingBinding(
+                        mac=msg.client_mac.value, ip=msg.yiaddr, vlan=vlan, port=client_port,
+                        expires=None if msg.lease_time is None else now + msg.lease_time)
+            elif msg.msg_type == DHCPMessage.NAK:
+                sn.bindings.pop(key, None)
+            return frame
+        # Untrusted port.
+        if not msg.from_client:
+            self._sim.log_event(self.device_id, "DHCP_SNOOPING", 5, "DHCP_SNOOPING_UNTRUSTED_PORT",
+                                f"DHCP_SNOOPING drop message on untrusted port, message type: "
+                                f"{msg.name}, MAC sa: {sa}")
+            self._security_drop(time, frame, port, "DHCP snooping: server message on an untrusted port")
+            return None
+        if sn.verify_mac and msg.client_mac != frame.src_mac:
+            self._sim.log_event(self.device_id, "DHCP_SNOOPING", 5, "DHCP_SNOOPING_MATCH_MAC_FAIL",
+                                f"DHCP_SNOOPING drop message because the chaddr doesn't match source "
+                                f"mac, message type: {msg.name}, chaddr: {_dotted(msg.client_mac.value)}, "
+                                f"MAC sa: {sa}")
+            self._security_drop(time, frame, port, "DHCP snooping: chaddr does not match the source MAC")
+            return None
+        if (msg.giaddr != _ZERO_IP or msg.relay_info is not None) and not sn.allow_untrusted:
+            self._sim.log_event(self.device_id, "DHCP_SNOOPING", 5, "DHCP_SNOOPING_UNTRUSTED_PORT",
+                                f"DHCP_SNOOPING drop message with non-zero giaddr or option82 value "
+                                f"on untrusted port, message type: {msg.name}, MAC sa: {sa}")
+            self._security_drop(time, frame, port,
+                                "DHCP snooping: relay information (option 82) on an untrusted port")
+            return None
+        if msg.msg_type in (DHCPMessage.RELEASE, DHCPMessage.DECLINE):
+            key = (msg.client_mac.value, vlan)
+            bound = sn.bindings.get(key)
+            if bound is not None and bound.port != port:
+                self._security_drop(time, frame, port,
+                                    "DHCP snooping: release from a port other than the binding's")
+                return None
+            sn.bindings.pop(key, None)
+        if sn.option82 and msg.relay_info is None:
+            msg = replace(msg, relay_info=self._option82(vlan, port))
+            frame = replace(frame, payload=replace(pkt, payload=msg))
+        return frame
+
+    def _inspect_arp(self, time: int, frame: EthernetFrame, port: str, vlan: int) -> bool:
+        """Dynamic ARP inspection of an ARP frame on *port*; False = dropped."""
+        dai = self.dai
+        stats = dai.stats_for(vlan)
+        if dai.is_trusted(port):
+            stats.forwarded += 1
+            return True
+        now = self._sim.lab_time
+        count = dai.over_rate(port, now)
+        if count is not None:
+            self._sim.log_event(self.device_id, "SW_DAI", 4, "PACKET_RATE_EXCEEDED",
+                                f"{count} packets received in 1000 milliseconds on {short_name(port)}.")
+            stats.dropped += 1
+            self._security_drop(time, frame, port, "dynamic ARP inspection: rate limit exceeded")
+            self._rate_errdisable(port, "arp-inspection")
+            return False
+        arp = frame.payload
+        kind = "Req" if arp.operation == ARPMessage.ARP_REQUEST else "Res"
+        detail = (f"([{_dotted(arp.sender_mac.value)}/{arp.sender_ip}/"
+                  f"{_dotted(arp.target_mac.value)}/{arp.target_ip}/{ios_time(now)}])")
+        failure = self._dai_validate(frame, arp)
+        if failure is not None:
+            stats.dropped += 1
+            setattr(stats, f"{failure.replace('-', '_')}_failures", getattr(
+                stats, f"{failure.replace('-', '_')}_failures") + 1)
+            self._sim.log_event(self.device_id, "SW_DAI", 4, "INVALID_ARP",
+                                f"1 Invalid ARPs ({kind}) on {short_name(port)}, vlan {vlan}.{detail}")
+            self._security_drop(time, frame, port, f"dynamic ARP inspection: {failure} validation failed")
+            return False
+        binding = self.snooping.binding_for_ip(arp.sender_ip, vlan, now)
+        if binding is not None and binding.mac == arp.sender_mac.value:
+            stats.dhcp_permits += 1
+            stats.forwarded += 1
+            return True
+        stats.dropped += 1
+        stats.dhcp_drops += 1
+        self._sim.log_event(self.device_id, "SW_DAI", 4, "DHCP_SNOOPING_DENY",
+                            f"1 Invalid ARPs ({kind}) on {short_name(port)}, vlan {vlan}.{detail}")
+        self._security_drop(time, frame, port,
+                            "dynamic ARP inspection: no DHCP snooping binding for the sender")
+        return False
+
+    def _dai_validate(self, frame: EthernetFrame, arp: ARPMessage) -> Optional[str]:
+        """The "ip arp inspection validate" check the packet fails, if any."""
+        checks = self.dai.validate
+        reply = arp.operation == ARPMessage.ARP_REPLY
+        if "src-mac" in checks and frame.src_mac != arp.sender_mac:
+            return "src-mac"
+        if "dst-mac" in checks and reply and frame.dst_mac != arp.target_mac:
+            return "dst-mac"
+        if "ip" in checks:
+            bad = lambda ip: ip.is_unspecified or ip.is_multicast or ip == _BROADCAST_IP  # noqa: E731
+            if bad(arp.sender_ip) or (reply and bad(arp.target_ip)):
+                return "ip"
+        return None
 
     # ------------------------------------------------------------------
     # Port VLAN membership check
