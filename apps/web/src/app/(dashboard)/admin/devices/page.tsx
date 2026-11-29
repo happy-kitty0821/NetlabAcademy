@@ -25,13 +25,13 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
   "cisco-2911": {
     supported: [
       "Interfaces and subinterfaces (router-on-a-stick)", "Connected and static routes",
-      "ARP", "ICMP ping", "CDP",
+      "ARP", "ICMP ping", "DHCP server and relay (ip helper-address)", "CDP",
     ],
-    planned: ["OSPF", "DHCP", "NAT", "Access lists"],
+    planned: ["OSPF", "NAT", "Access lists"],
   },
   host: {
-    supported: ["IPv4 address and default gateway", "ipconfig", "ARP", "ICMP ping"],
-    planned: ["DHCP client"],
+    supported: ["IPv4 address and default gateway", "ipconfig", "DHCP client (ipconfig /renew)", "ARP", "ICMP ping"],
+    planned: [],
   },
 };
 

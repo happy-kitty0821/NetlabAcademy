@@ -132,6 +132,7 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None) -> list[s
         lines.append(f" ip address {iface.ip_config.address} {mask}")
     elif not is_switchport and device.model != DeviceModel.HOST:
         lines.append(" no ip address")
+    lines += [f" ip helper-address {h}" for h in getattr(iface, "helper_addresses", [])]
     if is_switchport:
         mode = iface.switchport_mode
         if iface.vlan != 1 and mode != "trunk":

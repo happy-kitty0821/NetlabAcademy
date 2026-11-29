@@ -33,6 +33,11 @@ class RoutingCommands:
                       if not (i.is_loopback or i.is_svi or i.is_subinterface)), None)
         if iface is None:
             return "% This device has no network interface."
+        if len(tokens) > 1 and tokens[1].startswith("/"):
+            option = tokens[1].lower()
+            if option not in ("/all", "/renew", "/release"):
+                return _invalid_at(" ".join(tokens[:2]), tokens[1])
+            return self._cmd_ipconfig_dhcp(option, iface)
         if len(tokens) == 1:
             cfg = iface.ip_config
             addr = str(cfg.address) if cfg else "0.0.0.0"
@@ -77,6 +82,7 @@ class RoutingCommands:
         iface.set_ip(f"{ip}/{prefix}")
         if gateway:
             iface.set_gateway(gateway)
+        self.simulation.get_host(self.device_id).use_static_address()
         self._refresh_l3()
         return ""
 
