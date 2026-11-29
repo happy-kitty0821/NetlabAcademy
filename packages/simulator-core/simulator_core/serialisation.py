@@ -38,7 +38,7 @@ from simulator_core.events import (
     SimulationEvent,
     TraceLimitReached,
 )
-from simulator_core.frames import ARPMessage, EthernetFrame, ICMPMessage, IPv4Packet
+from simulator_core.frames import ARPMessage, DHCPMessage, EthernetFrame, ICMPMessage, IPv4Packet
 
 
 # ---------------------------------------------------------------------------
@@ -102,23 +102,74 @@ def _icmp_from_dict(d: dict[str, Any]) -> ICMPMessage:
     )
 
 
+def _opt_ip(ip) -> Any:
+    return None if ip is None else _ip_to_str(ip)
+
+
+def _opt_ip_from(s) -> Any:
+    return None if s is None else _ip_from_str(s)
+
+
+def _dhcp_to_dict(m: DHCPMessage) -> dict[str, Any]:
+    return {
+        "msg_type": m.msg_type,
+        "name": m.name,
+        "xid": m.xid,
+        "client_mac": _mac_to_str(m.client_mac),
+        "ciaddr": _ip_to_str(m.ciaddr),
+        "yiaddr": _ip_to_str(m.yiaddr),
+        "giaddr": _ip_to_str(m.giaddr),
+        "server_id": _opt_ip(m.server_id),
+        "requested_ip": _opt_ip(m.requested_ip),
+        "subnet_mask": _opt_ip(m.subnet_mask),
+        "routers": [_ip_to_str(r) for r in m.routers],
+        "dns_servers": [_ip_to_str(r) for r in m.dns_servers],
+        "domain_name": m.domain_name,
+        "lease_time": m.lease_time,
+        "relay_info": m.relay_info,
+    }
+
+
+def _dhcp_from_dict(d: dict[str, Any]) -> DHCPMessage:
+    return DHCPMessage(
+        msg_type=d["msg_type"], xid=d["xid"],
+        client_mac=_mac_from_str(d["client_mac"]),
+        ciaddr=_ip_from_str(d["ciaddr"]), yiaddr=_ip_from_str(d["yiaddr"]),
+        giaddr=_ip_from_str(d["giaddr"]),
+        server_id=_opt_ip_from(d.get("server_id")),
+        requested_ip=_opt_ip_from(d.get("requested_ip")),
+        subnet_mask=_opt_ip_from(d.get("subnet_mask")),
+        routers=tuple(_ip_from_str(r) for r in d.get("routers", [])),
+        dns_servers=tuple(_ip_from_str(r) for r in d.get("dns_servers", [])),
+        domain_name=d.get("domain_name", ""),
+        lease_time=d.get("lease_time"),
+        relay_info=d.get("relay_info"),
+    )
+
+
 def _ipv4_packet_to_dict(pkt: IPv4Packet) -> dict[str, Any]:
+    dhcp = pkt.dhcp
     return {
         "src": _ip_to_str(pkt.src),
         "dst": _ip_to_str(pkt.dst),
         "protocol": pkt.protocol,
         "ttl": pkt.ttl,
-        "payload": _icmp_to_dict(pkt.payload),  # only ICMP in PoC
+        "payload_type": "dhcp" if dhcp is not None else "icmp",
+        "payload": _dhcp_to_dict(dhcp) if dhcp is not None else _icmp_to_dict(pkt.payload),
     }
 
 
 def _ipv4_packet_from_dict(d: dict[str, Any]) -> IPv4Packet:
+    if d.get("payload_type") == "dhcp":
+        payload: Any = _dhcp_from_dict(d["payload"])
+    else:
+        payload = _icmp_from_dict(d["payload"])
     return IPv4Packet(
         src=_ip_from_str(d["src"]),
         dst=_ip_from_str(d["dst"]),
         protocol=d["protocol"],
         ttl=d["ttl"],
-        payload=_icmp_from_dict(d["payload"]),
+        payload=payload,
     )
 
 

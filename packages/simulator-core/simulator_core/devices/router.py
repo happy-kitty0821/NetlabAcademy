@@ -13,6 +13,7 @@ Responsibilities:
 - 802.1Q subinterfaces (router-on-a-stick): ``Gi0/0.10`` with
   ``encapsulation dot1Q 10`` sends and receives VLAN-10-tagged frames on
   its physical parent; a ``native`` subinterface uses untagged frames.
+- DHCP server (ip dhcp pool) and relay agent (ip helper-address).
 - CLI: ip route, show ip route.
 
 No host I/O, no sockets, no subprocess.
@@ -36,11 +37,14 @@ from simulator_core.events import (
     DROP_TTL_EXCEEDED,
 )
 from simulator_core.frames import (
+    LIMITED_BROADCAST,
     ARPMessage,
+    DHCPMessage,
     EthernetFrame,
     ICMPMessage,
     IPv4Packet,
 )
+from simulator_core.l3.dhcp import DHCPServer
 from simulator_core.l3.routing import RoutingTable, RouteSource
 from simulator_core.topology import Device
 from simulator_core.types import InterfaceState
@@ -50,6 +54,8 @@ if TYPE_CHECKING:
     from simulator_core.simulation import Simulation
     from simulator_core.devices.host import PingResult
 
+
+_ZERO_IP = IPv4Address("0.0.0.0")
 
 # ICMP identifier for router-originated echoes (distinct from hosts' 0xACAD).
 _ROUTER_ICMP_IDENTIFIER: int = 0x1051
@@ -93,6 +99,9 @@ class Router:
         ] = {}
         # Echo requests in flight: (sequence, identifier) → (send_tick, result)
         self._pending_echo: dict[tuple[int, int], tuple[int, "PingResult"]] = {}
+
+        # DHCP server ("ip dhcp pool ...") and relay ("ip helper-address").
+        self.dhcp = DHCPServer()
 
         # CDP manager
         hostname = device.hostname if hasattr(device, "hostname") else device.id
@@ -326,6 +335,13 @@ class Router:
 
     def _handle_ipv4(self, event: FrameArrival, pkt: IPv4Packet) -> None:
         """Process an IPv4 packet — forward or drop."""
+        own_ips = self._own_ips()
+        if pkt.dst == LIMITED_BROADCAST or pkt.dst in own_ips:
+            if pkt.dhcp is not None:
+                self._handle_dhcp(event, pkt, pkt.dhcp)
+                return
+        if pkt.dst == LIMITED_BROADCAST:
+            return  # a limited broadcast is never routed
 
         # Check if the packet is destined for us (one of our interface IPs)
         for iface in self._device.interfaces.values():
@@ -604,6 +620,102 @@ class Router:
             rtt_ticks=arrive_time - send_tick,
             drop_reason=None,
         ))
+
+    # ------------------------------------------------------------------
+    # DHCP server and relay agent
+    # ------------------------------------------------------------------
+
+    def _own_ips(self) -> set[IPv4Address]:
+        return {i.ip_config.address for i in self._device.interfaces.values()
+                if i.ip_config is not None}
+
+    def _addresses_in_use(self, client_mac: MACAddress) -> frozenset:
+        """
+        Addresses configured anywhere in the lab, apart from the client's
+        own: what the IOS ping check before an offer would find in use.
+        """
+        used = set()
+        for device in self._sim.topology.devices.values():
+            for iface in device.interfaces.values():
+                if iface.ip_config is not None and iface.mac != client_mac:
+                    used.add(iface.ip_config.address)
+        return frozenset(used)
+
+    def _handle_dhcp(self, event: FrameArrival, pkt: IPv4Packet, msg: DHCPMessage) -> None:
+        iface = self._device.interfaces.get(event.interface_name)
+        if iface is None or iface.ip_config is None or not self.dhcp.enabled:
+            return
+        own = iface.ip_config.address
+        if not msg.from_client:
+            # A server's answer to a request we relayed: hand it to the
+            # client on the interface named by giaddr.
+            if msg.giaddr != _ZERO_IP:
+                out = self._iface_with_ip(msg.giaddr)
+                if out is not None:
+                    self._send_dhcp_broadcast(out, msg)
+            return
+        if msg.giaddr == _ZERO_IP:
+            # From a client on this interface's subnet.  With no local pool
+            # for it, a helper address relays the message to a server.
+            if self.dhcp.pool_for(own) is None and iface.helper_addresses:
+                relayed = replace(msg, giaddr=own)
+                for helper in iface.helper_addresses:
+                    self._send_dhcp_unicast(IPv4Address(helper), relayed)
+                return
+            segment, server_id = own, own
+        else:
+            # Relayed to us: the relay's address picks the pool.
+            segment, server_id = msg.giaddr, pkt.dst
+        if msg.msg_type == DHCPMessage.RELEASE and msg.ciaddr != _ZERO_IP:
+            segment = msg.ciaddr
+        reply = self.dhcp.handle(msg, segment, server_id, self._own_ips(),
+                                 self._addresses_in_use(msg.client_mac), self._sim.lab_time)
+        if reply is None:
+            return
+        if msg.giaddr == _ZERO_IP:
+            self._send_dhcp_broadcast(event.interface_name, reply)
+        else:
+            self._send_dhcp_unicast(msg.giaddr, reply, src=server_id)
+
+    def _iface_with_ip(self, ip: IPv4Address) -> Optional[str]:
+        for name, i in self._device.interfaces.items():
+            if i.ip_config is not None and i.ip_config.address == ip:
+                return name
+        return None
+
+    def _send_dhcp_broadcast(self, iface_name: str, msg: DHCPMessage) -> None:
+        """Send *msg* to 255.255.255.255 out of *iface_name*."""
+        iface = self._device.interfaces.get(iface_name)
+        if iface is None or iface.ip_config is None:
+            return
+        pkt = IPv4Packet(src=iface.ip_config.address, dst=LIMITED_BROADCAST,
+                         protocol=IPv4Packet.PROTOCOL_UDP, ttl=255, payload=msg)
+        frame = EthernetFrame(src_mac=iface.mac, dst_mac=BROADCAST_MAC,
+                              ethertype=EthernetFrame.ETHERTYPE_IPV4,
+                              payload=pkt, frame_id=str(uuid.uuid4()))
+        self._schedule_tx(FrameTransmit(time=self._sim.clock + 1, seq=self._sim.next_seq(),
+                                        device_id=self.device_id,
+                                        interface_name=iface_name, frame=frame))
+
+    def _send_dhcp_unicast(self, dst: IPv4Address, msg: DHCPMessage,
+                           src: Optional[IPv4Address] = None) -> None:
+        """Route *msg* to *dst* (a helper address, or a relay's giaddr)."""
+        route = self._routing_table.lookup(dst)
+        if route is None or route.outgoing_interface is None:
+            return
+        egress = self._device.interfaces.get(route.outgoing_interface)
+        if (egress is None or egress.ip_config is None
+                or egress.admin_state == InterfaceState.DOWN):
+            return
+        pkt = IPv4Packet(src=src or egress.ip_config.address, dst=dst,
+                         protocol=IPv4Packet.PROTOCOL_UDP, ttl=255, payload=msg)
+        next_hop = route.next_hop if route.next_hop is not None else dst
+        mac = self._arp_cache.get(next_hop)
+        if mac is not None:
+            self._forward_packet(pkt, mac, route.outgoing_interface)
+        else:
+            self._pending_arp.setdefault(next_hop, []).append((pkt, route.outgoing_interface))
+            self._send_arp_request(next_hop, route.outgoing_interface)
 
     # ------------------------------------------------------------------
     # 802.1Q subinterfaces

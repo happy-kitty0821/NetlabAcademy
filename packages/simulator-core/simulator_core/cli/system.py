@@ -468,6 +468,10 @@ class SystemCommands:
             lines += _stp_global_lines(switch.stp)
             lines += _switch_global_lines(switch)
             lines.append("!")
+        router = self._get_router()
+        if router is not None:
+            from simulator_core.cli.dhcp import dhcp_running_config
+            lines += dhcp_running_config(router)
         # IOS lists port-channel interfaces before the physical ports.
         ordered = sorted(device.interfaces.items(), key=lambda kv: not kv[1].is_port_channel)
         for name, iface in ordered:
@@ -479,7 +483,6 @@ class SystemCommands:
             lines.append("!")
             lines += _iface_config_lines(device, name, iface, switch.stp if switch else None,
                                          switch.port_security_config(name) if switch else None)
-        router = self._get_router()
         if router is not None and router.routing_table.static_routes:
             lines.append("!")
             for r in router.routing_table.static_routes:

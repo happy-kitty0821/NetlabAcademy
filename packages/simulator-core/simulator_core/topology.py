@@ -77,6 +77,8 @@ class Interface:
     # frames travel untagged.
     dot1q_vlan: Optional[int] = None
     dot1q_native: bool = False
+    # "ip helper-address <ip>": DHCP relay targets of a router interface.
+    helper_addresses: list = field(default_factory=list)
     # Configured speed in Kbps (auto-detected from port_type, overridable).
     # None means auto (use port_type default).
     speed_kbps: Optional[int] = None

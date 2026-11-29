@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from ipaddress import IPv4Address
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, ClassVar, Optional, Union
 
 from simulator_core.addresses import MACAddress
 
@@ -111,12 +111,84 @@ class ICMPMessage:
 
 
 # ---------------------------------------------------------------------------
+# DHCP (RFC 2131 subset) -- carried in UDP 67/68
+# ---------------------------------------------------------------------------
+
+_ZERO_IP = IPv4Address("0.0.0.0")
+
+
+@dataclass(frozen=True)
+class DHCPMessage:
+    """
+    A DHCP message.  The UDP header is implied: client messages go to port
+    67 (server), server messages to port 68 (client).
+
+    Attributes
+    ----------
+    msg_type:
+        Option 53: DISCOVER, OFFER, REQUEST, DECLINE, ACK, NAK or RELEASE.
+    xid:
+        Transaction ID chosen by the client; replies echo it.
+    client_mac:
+        ``chaddr``: the client's hardware address.
+    ciaddr / yiaddr / giaddr:
+        Client's current address, "your" (offered) address and the relay
+        agent's address (0.0.0.0 when no relay forwarded the message).
+    server_id / requested_ip:
+        Options 54 and 50.
+    subnet_mask / routers / dns_servers / domain_name / lease_time:
+        Options 1, 3, 6, 15 and 51 (``lease_time`` None = infinite).
+    relay_info:
+        Option 82 (relay agent information) as inserted by a DHCP snooping
+        switch, or None.
+    """
+
+    msg_type: int
+    xid: int
+    client_mac: MACAddress
+    ciaddr: IPv4Address = _ZERO_IP
+    yiaddr: IPv4Address = _ZERO_IP
+    giaddr: IPv4Address = _ZERO_IP
+    server_id: Optional[IPv4Address] = None
+    requested_ip: Optional[IPv4Address] = None
+    subnet_mask: Optional[IPv4Address] = None
+    routers: tuple[IPv4Address, ...] = ()
+    dns_servers: tuple[IPv4Address, ...] = ()
+    domain_name: str = ""
+    lease_time: Optional[int] = None
+    relay_info: Optional[str] = None
+
+    DISCOVER: ClassVar[int] = 1
+    OFFER: ClassVar[int] = 2
+    REQUEST: ClassVar[int] = 3
+    DECLINE: ClassVar[int] = 4
+    ACK: ClassVar[int] = 5
+    NAK: ClassVar[int] = 6
+    RELEASE: ClassVar[int] = 7
+
+    NAMES: ClassVar[dict[int, str]] = {1: "DHCPDISCOVER", 2: "DHCPOFFER", 3: "DHCPREQUEST", 4: "DHCPDECLINE",
+             5: "DHCPACK", 6: "DHCPNAK", 7: "DHCPRELEASE"}
+
+    @property
+    def name(self) -> str:
+        return self.NAMES.get(self.msg_type, f"DHCP({self.msg_type})")
+
+    @property
+    def from_client(self) -> bool:
+        """Sent by a client (to port 67) rather than by a server."""
+        return self.msg_type in (self.DISCOVER, self.REQUEST, self.DECLINE, self.RELEASE)
+
+
+# ---------------------------------------------------------------------------
 # IPv4 packet (RFC 791 minimal subset)
 # ---------------------------------------------------------------------------
 
-# Type alias for payloads carried inside an IPv4 packet.
-# Extend this union when adding UDP/TCP support.
-IPv4Payload = ICMPMessage
+#: The limited broadcast address (never routed).
+LIMITED_BROADCAST = IPv4Address("255.255.255.255")
+
+# Type alias for payloads carried inside an IPv4 packet.  A DHCPMessage
+# stands for a UDP datagram carrying DHCP.
+IPv4Payload = Union[ICMPMessage, DHCPMessage]
 
 
 @dataclass(frozen=True)
@@ -147,6 +219,12 @@ class IPv4Packet:
     payload: IPv4Payload
 
     PROTOCOL_ICMP: int = 1
+    PROTOCOL_UDP: int = 17
+
+    @property
+    def dhcp(self) -> Optional[DHCPMessage]:
+        """The DHCP message this packet carries, if any."""
+        return self.payload if isinstance(self.payload, DHCPMessage) else None
 
 
 # ---------------------------------------------------------------------------

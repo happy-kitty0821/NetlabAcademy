@@ -37,7 +37,9 @@ from simulator_core.events import (
 )
 from simulator_core.exceptions import ConfigurationError
 from simulator_core.frames import (
+    LIMITED_BROADCAST,
     ARPMessage,
+    DHCPMessage,
     EthernetFrame,
     ICMPMessage,
     IPv4Packet,
@@ -80,6 +82,29 @@ class PingResult:
 # Host protocol object
 # ---------------------------------------------------------------------------
 
+@dataclass
+class DHCPLease:
+    """What the PC's DHCP client obtained (``ipconfig /all``)."""
+
+    server: IPv4Address
+    dns_servers: tuple[IPv4Address, ...]
+    domain_name: str
+    obtained: float                 # lab time
+    lease_time: Optional[int]       # seconds; None = infinite
+
+
+@dataclass
+class DHCPExchange:
+    """One DISCOVER-OFFER-REQUEST-ACK exchange started by ``ipconfig /renew``."""
+
+    xid: int
+    state: str = "selecting"        # selecting, requesting, bound, refused
+    offer: Optional[DHCPMessage] = None
+
+
+# First DHCP transaction ID; each exchange uses the next one (deterministic).
+_DHCP_XID_BASE: int = 0x3903F326
+
 # Identifier used for all ICMP echo messages from a given Host instance.
 # Using a fixed constant keeps the simulation deterministic.
 _ICMP_IDENTIFIER: int = 0xACAD  # "ACAD" — NetLab Academy marker
@@ -108,6 +133,13 @@ class Host:
         # Pending echo requests awaiting reply:
         # (sequence, identifier) → (send_tick, ping_result)
         self._pending_echo: dict[tuple[int, int], tuple[int, PingResult]] = {}
+
+        # DHCP client: True once the PC takes its address from DHCP
+        # ("ipconfig /renew"); a static "ipconfig <ip> <mask>" turns it off.
+        self.dhcp_enabled: bool = False
+        self.dhcp_lease: Optional[DHCPLease] = None
+        self._dhcp: Optional[DHCPExchange] = None
+        self._dhcp_count: int = 0
 
         # CDP manager
         hostname = device.hostname if hasattr(device, "hostname") else device.id
@@ -289,6 +321,9 @@ class Host:
 
     def _handle_ipv4(self, event: FrameArrival, pkt: IPv4Packet) -> None:
         """Process an arriving IPv4 packet."""
+        if pkt.dhcp is not None:
+            self._handle_dhcp(pkt.dhcp)
+            return
         own_ip = self._own_ip()
         if own_ip is None or pkt.dst != own_ip:
             return  # not addressed to us
@@ -300,6 +335,116 @@ class Host:
                 self._schedule_icmp_reply(event, pkt, icmp)
             elif icmp.type == ICMPMessage.ECHO_REPLY:
                 self._complete_echo(event.time, icmp)
+
+    # ------------------------------------------------------------------
+    # DHCP client
+    # ------------------------------------------------------------------
+
+    def dhcp_renew(self) -> DHCPExchange:
+        """
+        Start obtaining an address by DHCP (``ipconfig /renew``): broadcast
+        a DISCOVER.  Run the simulation, then read the exchange's state:
+        "bound" once an ACK arrived.
+        """
+        self.dhcp_enabled = True
+        self._dhcp_count += 1
+        exchange = DHCPExchange(xid=_DHCP_XID_BASE + self._dhcp_count)
+        self._dhcp = exchange
+        self._send_dhcp(DHCPMessage(
+            msg_type=DHCPMessage.DISCOVER, xid=exchange.xid,
+            client_mac=self._own_mac(), requested_ip=self._own_ip(),
+        ))
+        return exchange
+
+    def dhcp_release(self) -> bool:
+        """
+        Give the address back (``ipconfig /release``): send a RELEASE to
+        the server and clear the address.  False if the PC has no lease.
+        """
+        if not self.dhcp_enabled or self.dhcp_lease is None:
+            return False
+        own = self._own_ip()
+        if own is not None:
+            self._send_dhcp(DHCPMessage(
+                msg_type=DHCPMessage.RELEASE, xid=_DHCP_XID_BASE + self._dhcp_count,
+                client_mac=self._own_mac(), ciaddr=own,
+                server_id=self.dhcp_lease.server,
+            ), dst=self.dhcp_lease.server)
+        self._clear_address()
+        self.dhcp_lease = None
+        self._dhcp = None
+        return True
+
+    def use_static_address(self) -> None:
+        """A static address was configured: stop using DHCP."""
+        self.dhcp_enabled = False
+        self.dhcp_lease = None
+        self._dhcp = None
+
+    def _clear_address(self) -> None:
+        iface = self._primary_interface()
+        iface.ip_config = None
+        iface.default_gateway = None
+        self._arp_cache.clear()
+
+    def _handle_dhcp(self, msg: DHCPMessage) -> None:
+        exchange = self._dhcp
+        if (exchange is None or msg.from_client or msg.xid != exchange.xid
+                or msg.client_mac != self._own_mac()):
+            return
+        if msg.msg_type == DHCPMessage.OFFER and exchange.state == "selecting":
+            # Take the first offer and ask for it.
+            exchange.state = "requesting"
+            exchange.offer = msg
+            self._send_dhcp(DHCPMessage(
+                msg_type=DHCPMessage.REQUEST, xid=exchange.xid,
+                client_mac=self._own_mac(), server_id=msg.server_id,
+                requested_ip=msg.yiaddr,
+            ))
+        elif msg.msg_type == DHCPMessage.ACK and exchange.state == "requesting":
+            self._apply_lease(msg)
+            exchange.state = "bound"
+        elif msg.msg_type == DHCPMessage.NAK and exchange.state == "requesting":
+            exchange.state = "refused"
+
+    def _apply_lease(self, ack: DHCPMessage) -> None:
+        from ipaddress import IPv4Network
+        iface = self._primary_interface()
+        mask = ack.subnet_mask or IPv4Address("255.255.255.0")
+        prefix = IPv4Network(f"0.0.0.0/{mask}").prefixlen
+        if iface.ip_config is None or iface.ip_config.address != ack.yiaddr:
+            self._arp_cache.clear()
+        iface.set_ip(f"{ack.yiaddr}/{prefix}")
+        iface.default_gateway = str(ack.routers[0]) if ack.routers else None
+        self.dhcp_lease = DHCPLease(
+            server=ack.server_id or IPv4Address("0.0.0.0"),
+            dns_servers=ack.dns_servers, domain_name=ack.domain_name,
+            obtained=self._sim.lab_time, lease_time=ack.lease_time,
+        )
+
+    def _send_dhcp(self, msg: DHCPMessage, dst: IPv4Address = LIMITED_BROADCAST) -> None:
+        """Send a DHCP message from the client port (UDP 68)."""
+        own = self._own_ip() if msg.msg_type == DHCPMessage.RELEASE else None
+        dst_mac = BROADCAST_MAC
+        if dst != LIMITED_BROADCAST:
+            # Unicast to the server: its MAC, or the gateway's when the
+            # server is on another subnet (broadcast if neither is known).
+            iface = self._primary_interface()
+            hop = dst
+            if (iface.ip_config is not None and dst not in iface.ip_config.network
+                    and iface.default_gateway):
+                hop = IPv4Address(iface.default_gateway)
+            dst_mac = self._arp_cache.get(hop, BROADCAST_MAC)
+        pkt = IPv4Packet(src=own or IPv4Address("0.0.0.0"), dst=dst,
+                         protocol=IPv4Packet.PROTOCOL_UDP, ttl=64, payload=msg)
+        frame = EthernetFrame(src_mac=self._own_mac(), dst_mac=dst_mac,
+                              ethertype=EthernetFrame.ETHERTYPE_IPV4,
+                              payload=pkt, frame_id=str(uuid.uuid4()))
+        self._sim.schedule(FrameTransmit(
+            time=self._sim.clock + 1, seq=self._sim.next_seq(),
+            device_id=self.device_id, interface_name=self._own_iface_name(),
+            frame=frame,
+        ))
 
     # ------------------------------------------------------------------
     # ARP scheduling helpers

@@ -10,6 +10,13 @@ from simulator_core.cli.etherchannel import (
     _load_balance_tree,
     _no_interface_tree,
 )
+from simulator_core.cli.dhcp import (
+    _clear_ip_dhcp_tree,
+    _helper_cmd,
+    _ip_dhcp_global_tree,
+    _service_dhcp_cmd,
+    _show_ip_dhcp_tree,
+)
 from simulator_core.cli.engine import Cmd, _PRIVILEGED_SHOW, _vlan_arg
 from simulator_core.cli.stp import _stp_global_vlan_tree, _stp_iface_vlan_tree
 from simulator_core.cli.switching import _errdisable_tree, _mac_table_tree, _port_security_tree
@@ -118,6 +125,7 @@ class CommandTrees:
                         handler=lambda s, t: s._cmd_clear_port_security(t)),
                     Cmd("arp",  "Delete entries from the ARP table",
                         handler=lambda s, t: ""),
+                    Cmd("ip",   "IP", children=[_clear_ip_dhcp_tree()]),
                     Cmd("mac",  "MAC forwarding table",
                         children=[
                             Cmd("address-table", "MAC forwarding table",
@@ -249,7 +257,10 @@ class CommandTrees:
                                 handler=lambda s, t: s._cmd_no_ip_default_gateway(t)),
                             Cmd("domain-lookup", "Disable DNS lookups",
                                 handler=lambda s, t: s._cmd_no_ip_domain_lookup(t)),
+                            _ip_dhcp_global_tree(negate=True),
                         ]),
+                    Cmd("service", "Modify use of network based services",
+                        children=[_service_dhcp_cmd(False)]),
                     Cmd("hostname", "Reset hostname",
                         handler=lambda s, t: s._cmd_hostname(["hostname", "Router"])),
                     Cmd("enable", "Remove enable password",
@@ -286,6 +297,7 @@ class CommandTrees:
                     Cmd("domain-name", "Define the default domain name",
                         args_hint="<name>",
                         handler=lambda s, t: s._cmd_ip_domain_name(t)),
+                    _ip_dhcp_global_tree(negate=False),
                 ]),
             Cmd("logging",    "Modify message logging facilities",
                 args_hint="[buffered|console|host|on|synchronous] ...",
@@ -296,6 +308,7 @@ class CommandTrees:
                         handler=lambda s, t: s._cmd_service_password_encryption(t)),
                     Cmd("timestamps",          "Timestamp debug/log messages",
                         handler=lambda s, t: ""),
+                    _service_dhcp_cmd(True),
                 ]),
             Cmd("cdp",        "Configure CDP",
                 children=[
@@ -327,6 +340,7 @@ class CommandTrees:
                     Cmd("address",   "Set the IP address of an interface",
                         args_hint="<ip-address> <subnet-mask>",
                         handler=lambda s, t: s._cmd_ip_address(t)),
+                    _helper_cmd(negate=False),
                 ]),
             Cmd("no",          "Negate or reset to default",
                 children=[
@@ -334,6 +348,7 @@ class CommandTrees:
                         children=[
                             Cmd("address", "Remove IP address",
                                 handler=lambda s, t: s._cmd_no_ip_address(t)),
+                            _helper_cmd(negate=True),
                         ]),
                     Cmd("shutdown",  "Enable interface",
                         handler=lambda s, t: s._cmd_no_shutdown(t)),
@@ -592,6 +607,7 @@ class CommandTrees:
                         handler=lambda s, t: s._cmd_show_ip_route(t)),
                     Cmd("arp",       "IP ARP table",
                         handler=lambda s, t: s._cmd_show_arp(t)),
+                    _show_ip_dhcp_tree(),
                 ]),
             Cmd("arp",         "ARP table",
                 handler=lambda s, t: s._cmd_show_arp(t)),
