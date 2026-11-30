@@ -143,6 +143,8 @@ class Simulation:
         # Generation counter per device for CDPHelloEvent cancellation.
         # Mirrors the BPDU generation guard pattern.
         self._cdp_generation: dict[str, int] = {}
+        # CDP on lab time (run_cdp): lab second each port last advertised.
+        self._cdp_last_tx: dict[tuple[str, str], float] = {}
         # Guard flag: _trigger_stp is a no-op until _init_devices finishes
         # building all Switch objects and running the initial STP election.
         self._stp_initialized: bool = False
@@ -184,6 +186,7 @@ class Simulation:
             switch.age_mac_table(self._lab_time)
             switch.age_port_security(self._lab_time)
         self._recover_err_disabled()
+        self.run_cdp()
 
     # ------------------------------------------------------------------
     # Err-disable
@@ -284,6 +287,7 @@ class Simulation:
         # Increment CDP generations so queued CDPHelloEvents become stale.
         for dev_id in list(self._cdp_generation):
             self._cdp_generation[dev_id] += 1
+        self._cdp_last_tx.clear()
         self._stp_initialized = False
         self._syslog.clear()
         self._iface_states.clear()
@@ -1339,9 +1343,8 @@ class Simulation:
         """
         import uuid as _uuid
         from simulator_core.frames import EthernetFrame, CDP_MULTICAST_MAC, ETHERTYPE_CDP
-        from simulator_core.l2.cdp import CDPEntry
         from simulator_core.addresses import MACAddress
-        from simulator_core.types import DeviceModel, InterfaceState
+        from simulator_core.types import InterfaceState
 
         cdp_manager = self._get_cdp_manager(device_id)
         if cdp_manager is None or not cdp_manager.is_enabled:
@@ -1350,23 +1353,6 @@ class Simulation:
         device = self._topology.devices.get(device_id)
         if device is None:
             return
-
-        # Collect all configured IP addresses on this device
-        ip_addresses: list[str] = []
-        for iface in device.interfaces.values():
-            if iface.ip_config is not None:
-                ip_addresses.append(str(iface.ip_config.address))
-
-        # Determine capabilities and platform from device model
-        if device.model == DeviceModel.SWITCH:
-            capabilities = "Switch"
-            platform = "Cisco Catalyst 2960"
-        elif device.model == DeviceModel.ROUTER:
-            capabilities = "Router"
-            platform = "Cisco ISR 2911"
-        else:
-            capabilities = "Host"
-            platform = "Generic Host"
 
         for iface_name, iface in device.interfaces.items():
             # Skip logical interfaces
@@ -1380,19 +1366,7 @@ class Simulation:
             if peer is None:
                 continue
 
-            entry = CDPEntry(
-                device_id=cdp_manager.hostname,
-                local_interface=iface_name,
-                holdtime=cdp_manager.holdtime,
-                capabilities=capabilities,
-                platform=platform,
-                software_version="NetLab Academy Simulator 1.0",
-                ip_addresses=tuple(ip_addresses),
-                native_vlan=getattr(iface, "trunk_native_vlan", 1) or 1,
-                duplex="full",
-                vtp_domain="",
-                advertisement_version=2,
-            )
+            entry = self._cdp_entry(device, iface_name, iface, cdp_manager)
 
             src_mac = iface.mac
             dst_mac = MACAddress(CDP_MULTICAST_MAC)
@@ -1413,6 +1387,89 @@ class Simulation:
                 ))
             except Exception:
                 pass  # tick exceeds max_ticks
+
+    @staticmethod
+    def _cdp_entry(device, iface_name: str, iface, cdp_manager):
+        """The CDP advertisement *device* sends out of *iface_name*."""
+        from simulator_core.l2.cdp import CDPEntry
+        from simulator_core.types import DeviceModel
+        if device.model == DeviceModel.SWITCH:
+            capabilities, platform = "Switch", "WS-C2960-24TT-L"
+        elif device.model == DeviceModel.ROUTER:
+            capabilities, platform = "Router", "CISCO2911/K9"
+        else:
+            capabilities, platform = "Host", "Generic Host"
+        ip_addresses = tuple(str(i.ip_config.address) for i in device.interfaces.values()
+                             if i.ip_config is not None)
+        return CDPEntry(
+            device_id=device.hostname,
+            local_interface=iface_name,
+            holdtime=cdp_manager.holdtime,
+            capabilities=capabilities,
+            platform=platform,
+            software_version="NetLab Academy Simulator 1.0",
+            ip_addresses=ip_addresses,
+            native_vlan=getattr(iface, "trunk_native_vlan", 1) or 1,
+            duplex="full",
+            vtp_domain="",
+            advertisement_version=2,
+        )
+
+    def run_cdp(self) -> None:
+        """
+        CDP on lab time, which is how the app runs it: every switch and
+        router port that is up advertises when it comes up and then every
+        ``cdp timer`` seconds; the device on the other end of the cable
+        stores the entry, and entries not refreshed within their holdtime
+        expire.  CDP is link-local, so each advertisement goes straight to
+        the directly connected port (it is never forwarded, and STP does not
+        block it).  PCs and servers don't run CDP.
+
+        A port that goes down forgets its neighbour at once and advertises
+        again as soon as it comes back up.  ``no cdp run`` / ``no cdp
+        enable`` stop both sending and receiving.
+        """
+        from simulator_core.types import InterfaceState
+        now = self._lab_time
+        speakers = {**self._switches, **self._routers}
+
+        def cdp_port(dev_id: str, name: str):
+            """The interface if it is a physical, up, CDP-enabled port."""
+            device = self._topology.devices.get(dev_id)
+            iface = device.interfaces.get(name) if device is not None else None
+            if (iface is None or iface.is_svi or iface.is_loopback
+                    or iface.is_subinterface or iface.is_port_channel
+                    or iface.oper_state != InterfaceState.UP
+                    or not getattr(iface, "_cdp_enabled", True)):
+                return None
+            return iface
+
+        for dev_id in sorted(speakers):
+            device = self._topology.devices.get(dev_id)
+            if device is None:
+                continue
+            mgr = speakers[dev_id].cdp_manager
+            for name in sorted(device.interfaces):
+                iface = cdp_port(dev_id, name)
+                key = (dev_id, name)
+                if iface is None or not mgr.is_enabled:
+                    self._cdp_last_tx.pop(key, None)
+                    mgr.forget_neighbor(name)
+                    continue
+                last = self._cdp_last_tx.get(key)
+                if last is not None and now - last < mgr.hello_interval:
+                    continue
+                self._cdp_last_tx[key] = now
+                peer = self._topology.neighbours(dev_id, name)
+                if peer is None or peer[0] not in speakers:
+                    continue
+                peer_mgr = speakers[peer[0]].cdp_manager
+                if not peer_mgr.is_enabled or cdp_port(*peer) is None:
+                    continue
+                peer_mgr.update_neighbor(peer[1], self._cdp_entry(device, name, iface, mgr),
+                                         current_tick=now)
+        for dev in speakers.values():
+            dev.cdp_manager.expire_neighbors(now)
 
     def _check_cdp_expiry(self, device_id: str, tick: int) -> None:
         """Expire stale CDP neighbor entries on all devices."""

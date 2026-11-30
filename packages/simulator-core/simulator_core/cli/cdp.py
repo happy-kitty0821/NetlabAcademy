@@ -4,6 +4,15 @@ CDP configuration and ``show cdp``.
 
 from __future__ import annotations
 
+import re
+
+from simulator_core.naming import long_name
+
+
+def _cdp_port(name: str) -> str:
+    """Port as ``show cdp neighbors`` prints it: ``Gi0/1`` → ``Gig 0/1``."""
+    m = re.match(r"^([A-Za-z-]+)(\d.*)$", long_name(name))
+    return f"{m.group(1)[:3]} {m.group(2)}" if m else name
 
 
 class CdpCommands:
@@ -58,11 +67,14 @@ class CdpCommands:
             lines.append("")
             lines.append("Total cdp entries displayed : 0")
             return "\n".join(lines)
+        now = self.simulation.lab_time
         for local_iface, entry in sorted(neighbors):
-            # Capability abbreviation
-            cap_abbr = {"Switch": "S", "Router": "R", "Host": "H"}.get(entry.capabilities, "?")
+            # Capability abbreviation (a Catalyst switch also does IGMP snooping)
+            cap_abbr = {"Switch": "S I", "Router": "R", "Host": "H"}.get(entry.capabilities, "?")
+            hold = mgr.remaining_holdtime(local_iface, now)
             lines.append(
-                f"{entry.device_id:<16} {local_iface:<17} {entry.holdtime:<10} {cap_abbr:<11} {entry.platform:<18} {entry.local_interface}"
+                f"{entry.device_id:<16} {_cdp_port(local_iface):<17} {hold:<10} {cap_abbr:<11} "
+                f"{entry.platform:<18} {_cdp_port(entry.local_interface)}"
             )
         lines.append("")
         lines.append(f"Total cdp entries displayed : {len(neighbors)}")
@@ -88,7 +100,7 @@ class CdpCommands:
                 f"  IP address: {ip_str}\n"
                 f"Platform: {entry.platform},  Capabilities: {entry.capabilities}\n"
                 f"Interface: {local_iface},  Port ID (outgoing port): {entry.local_interface}\n"
-                f"Holdtime : {entry.holdtime} sec\n"
+                f"Holdtime : {mgr.remaining_holdtime(local_iface, self.simulation.lab_time)} sec\n"
                 f"\n"
                 f"Version :\n"
                 f"{entry.software_version}\n"
@@ -131,6 +143,8 @@ class CdpCommands:
         if mgr is None:
             return "% CDP is not available on this device."
         mgr.is_enabled = enabled
+        if not enabled:
+            mgr.clear()          # IOS drops the neighbour table with "no cdp run"
         return ""
 
     def _cmd_cdp_timer(self, tokens: list[str]) -> str:
