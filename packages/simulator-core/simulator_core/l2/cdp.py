@@ -145,6 +145,19 @@ class CDPManager:
             del self._last_seen[iface]
         return expired
 
+    def forget_neighbor(self, local_interface: str) -> None:
+        """Drop the neighbour learned on *local_interface* (port went down)."""
+        self._neighbors.pop(local_interface, None)
+        self._last_seen.pop(local_interface, None)
+
+    def remaining_holdtime(self, local_interface: str, now: float) -> int:
+        """Seconds left before the entry on *local_interface* expires."""
+        entry = self._neighbors.get(local_interface)
+        if entry is None:
+            return 0
+        age = max(0.0, now - self._last_seen.get(local_interface, now))
+        return max(0, int(entry.holdtime - age))
+
     def get_neighbors(self) -> list[tuple[str, CDPEntry]]:
         """Return all current neighbors as (local_interface, CDPEntry) pairs."""
         return list(self._neighbors.items())

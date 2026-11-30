@@ -196,9 +196,11 @@ class DeviceConfig:
     console_line: LineConfig = field(
         default_factory=lambda: LineConfig(LineType.CONSOLE, 0)
     )
+    # vty 0 15 (2960/2911).  IOS ships vty lines with "login" (and no
+    # password), so remote logins are refused until a password is set.
     vty_lines: list[LineConfig] = field(
         default_factory=lambda: [
-            LineConfig(LineType.VTY, i) for i in range(16)  # vty 0 15 (2960/2911)
+            LineConfig(LineType.VTY, i, login=True) for i in range(16)
         ]
     )
     aux_line: LineConfig = field(
@@ -339,41 +341,56 @@ class DeviceConfig:
 
         lines.append("!")
 
-        # console line
-        lines += self._render_line(self.console_line)
-        # vty lines (grouped by identical config)
-        lines += self._render_vty_lines()
-        # aux line
-        lines += self._render_line(self.aux_line)
-
         return lines
 
-    def _render_line(self, line: LineConfig) -> list[str]:
-        out = [f"line {line.label}"]
+    def line_config_lines(self, has_aux: bool) -> list[str]:
+        """
+        The ``line`` blocks that close the running-config, in IOS order:
+        ``line con 0``, ``line aux 0`` (routers only; a Catalyst 2960 has no
+        AUX port), then the vty lines.
+        """
+        out = self._render_line("con 0", self.console_line)
+        if has_aux:
+            out += self._render_line("aux 0", self.aux_line)
+        out += self._render_vty_lines()
+        return out
+
+    @staticmethod
+    def _line_body(line: LineConfig) -> list[str]:
+        """Line sub-commands in the order IOS prints them."""
+        out: list[str] = []
         if line.exec_timeout != 600:
             m, s = divmod(line.exec_timeout, 60)
             out.append(f" exec-timeout {m} {s}")
-        if line.login_local:
-            out.append(" login local")
-        elif line.login and line.password_hash:
-            out.append(f" password 7 {line.password_hash[:14]}")
-            out.append(" login")
+        if line.privilege != 1:
+            out.append(f" privilege level {line.privilege}")
+        if line.password_hash:
+            out.append(f" password 7 {line.password_hash[:14].upper()}")
         if line.logging_synchronous:
             out.append(" logging synchronous")
+        if line.login_local:
+            out.append(" login local")
+        elif line.login:
+            out.append(" login")
         if line.transport_input != ["all"]:
             out.append(f" transport input {' '.join(line.transport_input)}")
-        out.append("!")
         return out
+
+    def _render_line(self, header: str, line: LineConfig) -> list[str]:
+        return [f"line {header}"] + self._line_body(line)
 
     def _render_vty_lines(self) -> list[str]:
         """
-        Render VTY lines as IOS does: consecutive lines with identical
-        settings collapse into one range ("line vty 0 4", "line vty 5 15").
+        Render VTY lines as IOS does: the default blocks are "line vty 0 4"
+        and "line vty 5 15"; within each, consecutive lines with identical
+        settings collapse into one range.
         """
         groups: list[tuple[int, int, list[str]]] = []
         for vty in self.vty_lines:
-            body = self._render_line(vty)[1:]   # drop the "line ..." header
-            if groups and groups[-1][2] == body and groups[-1][1] == vty.line_num - 1:
+            body = self._line_body(vty)
+            same_block = (vty.line_num <= 4) == (groups[-1][1] <= 4) if groups else False
+            if (groups and same_block and groups[-1][2] == body
+                    and groups[-1][1] == vty.line_num - 1):
                 first, _, _ = groups[-1]
                 groups[-1] = (first, vty.line_num, body)
             else:

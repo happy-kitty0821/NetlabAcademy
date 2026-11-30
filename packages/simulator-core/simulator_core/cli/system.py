@@ -156,6 +156,11 @@ class SystemCommands:
         if len(kinds) != 1:
             return _invalid_at(" ".join(tokens[:2]), tokens[1])
         kind = kinds[0]
+        from simulator_core.types import DeviceModel
+        device = self.simulation.topology.devices.get(self.device_id)
+        if kind == "aux" and device is not None and device.model != DeviceModel.ROUTER:
+            # A Catalyst 2960 has a console port but no AUX port.
+            return _invalid_at(" ".join(tokens[:2]), tokens[1])
         if not tokens[2].isdigit() or (len(tokens) > 3 and not tokens[3].isdigit()):
             return _invalid_at(" ".join(tokens), tokens[2])
         first = int(tokens[2])
@@ -456,7 +461,8 @@ class SystemCommands:
             "version 0.1 (educational)",
             "!",
         ]
-        # Device-level config lines (users, lines, logging, etc.)
+        # Device-level config lines (users, logging, banner, etc.); the
+        # line blocks come last, just before "end", as on IOS.
         lines += device.config.show_running_config_lines()
         lines += [
             "!",
@@ -496,7 +502,12 @@ class SystemCommands:
                     ) if part
                 )
                 lines.append(f"ip route {r.network.network_address} {r.network.netmask} {target}")
+        from simulator_core.types import DeviceModel
+        lines.append("!")
+        lines += device.config.line_config_lines(has_aux=device.model == DeviceModel.ROUTER)
         lines += ["!", "end"]
+        # Blocks each open and close with "!"; IOS never prints two in a row.
+        lines = [l for i, l in enumerate(lines) if not (l == "!" and lines[i - 1] == "!")]
         return "\n".join(lines)
 
     def _cmd_show_running_iface(self, tokens: list[str], iface_name: str) -> str:

@@ -245,7 +245,7 @@ def test_show_cdp_neighbors_output_contains_device_id() -> None:
     output = sess.execute("show cdp neighbors")
 
     assert "SW2" in output
-    assert "Gi0/0" in output
+    assert "Gig 0/0" in output      # IOS prints ports as "Gig 0/0"
 
 
 # ===========================================================================
