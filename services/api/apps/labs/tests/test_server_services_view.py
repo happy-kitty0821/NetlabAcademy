@@ -1,0 +1,100 @@
+"""
+apps.labs.tests.test_server_services_view
+-----------------------------------------
+The Server appliance's Services endpoint: read and replace the DHCP, DNS
+and syslog configuration, clear the syslog, and the PC's DNS server from
+the lab document.
+"""
+
+from __future__ import annotations
+
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from apps.accounts.models import User
+
+
+TOPOLOGY = {
+    "nodes": [
+        {"id": "sw1", "model": "switch", "hostname": "SW1", "catalogId": "cisco-2960",
+         "interfaces": []},
+        {"id": "srv1", "model": "host", "hostname": "SRV1", "catalogId": "cisco-server",
+         "interfaces": [{"name": "eth0", "ip": "192.168.1.100/24"}]},
+        {"id": "pc1", "model": "host", "hostname": "PC1", "catalogId": "cisco-pc",
+         "interfaces": [{"name": "eth0", "ip": "192.168.1.10/24", "dns": "192.168.1.100"}]},
+    ],
+    "links": [
+        {"id": "l1", "device_a": "srv1", "interface_a": "eth0", "device_b": "sw1", "interface_b": "Fa0/1"},
+        {"id": "l2", "device_a": "pc1", "interface_a": "eth0", "device_b": "sw1", "interface_b": "Fa0/2"},
+    ],
+}
+
+CONFIG = {
+    "dhcp": {"enabled": True, "pools": [{
+        "name": "LAN", "network": "192.168.1.0", "mask": "255.255.255.0",
+        "default_router": "192.168.1.1", "dns_server": "192.168.1.100",
+        "domain_name": "lab.local", "start": "192.168.1.50", "max_users": 20,
+    }]},
+    "dns": {"enabled": True, "records": [{"name": "www.lab.local", "address": "192.168.1.100"}]},
+    "syslog": {"enabled": True},
+}
+
+
+class ServerServicesViewTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user(
+            email="student@example.com", password="secret123",
+            first_name="Sam", last_name="Student",
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=user)
+        res = self.client.post("/api/v1/labs/simulations/", TOPOLOGY, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        self.base = f"/api/v1/labs/simulations/{res.json()['id']}"
+
+    def url(self, device: str = "srv1") -> str:
+        return f"{self.base}/devices/{device}/services/"
+
+    def test_a_new_server_runs_no_services(self):
+        res = self.client.get(self.url())
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertFalse(body["dhcp"]["enabled"])
+        self.assertEqual(body["dhcp"]["pools"], [])
+        self.assertFalse(body["dns"]["enabled"])
+        self.assertEqual(body["syslog"]["entries"], [])
+
+    def test_put_replaces_the_configuration(self):
+        res = self.client.put(self.url(), CONFIG, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        pool = res.json()["dhcp"]["pools"][0]
+        self.assertEqual(pool["start"], "192.168.1.50")
+        self.assertEqual(pool["max_users"], 20)
+        self.assertEqual(res.json()["dns"]["records"],
+                         [{"name": "www.lab.local", "address": "192.168.1.100"}])
+        self.assertEqual(self.client.get(self.url()).json()["dhcp"]["pools"][0]["name"], "LAN")
+
+    def test_bad_configuration_is_rejected_with_the_reason(self):
+        bad = {**CONFIG, "dns": {"enabled": True,
+                                 "records": [{"name": "www.lab.local", "address": "999.1.1.1"}]}}
+        res = self.client.put(self.url(), bad, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("not an IPv4 address", res.json()["error"]["message"])
+        self.assertFalse(self.client.get(self.url()).json()["dhcp"]["enabled"])
+
+    def test_only_servers_have_services(self):
+        self.assertEqual(self.client.get(self.url("pc1")).status_code, 404)
+        self.assertEqual(self.client.get(self.url("sw1")).status_code, 404)
+
+    def test_clear_syslog(self):
+        res = self.client.post(self.url(), {"action": "clear_syslog"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.client.post(self.url(), {"action": "nope"}, format="json").status_code, 400)
+
+    def test_pc_uses_the_dns_server_from_the_lab(self):
+        self.client.put(self.url(), CONFIG, format="json")
+        res = self.client.post(f"{self.base}/cli/",
+                               {"device_id": "pc1", "command": "nslookup www.lab.local"},
+                               format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIn("Address:  192.168.1.100", res.json()["output"])

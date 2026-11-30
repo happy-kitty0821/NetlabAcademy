@@ -186,9 +186,47 @@ class DHCPMessage:
 #: The limited broadcast address (never routed).
 LIMITED_BROADCAST = IPv4Address("255.255.255.255")
 
-# Type alias for payloads carried inside an IPv4 packet.  A DHCPMessage
-# stands for a UDP datagram carrying DHCP.
-IPv4Payload = Union[ICMPMessage, DHCPMessage]
+
+@dataclass(frozen=True)
+class DNSMessage:
+    """
+    A DNS query or response for one A record (UDP 53).
+
+    ``answer`` is set in a response that found the name; ``rcode`` is
+    "NOERROR" or "NXDOMAIN" (the name does not exist).
+    """
+
+    ident: int
+    name: str
+    is_response: bool = False
+    answer: Optional[IPv4Address] = None
+    rcode: str = "NOERROR"
+
+    @property
+    def summary(self) -> str:
+        if not self.is_response:
+            return f"DNS query A {self.name}"
+        if self.answer is not None:
+            return f"DNS response {self.name} A {self.answer}"
+        return f"DNS response {self.name} {self.rcode}"
+
+
+@dataclass(frozen=True)
+class SyslogMessage:
+    """
+    A syslog message a router or switch sends to a ``logging host`` (UDP 514).
+
+    ``text`` is the message as the console prints it ("%LINK-3-UPDOWN: ...").
+    """
+
+    hostname: str
+    severity: int
+    text: str
+
+
+# Type alias for payloads carried inside an IPv4 packet.  DHCP, DNS and
+# syslog messages each stand for a UDP datagram carrying them.
+IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage]
 
 
 @dataclass(frozen=True)
@@ -225,6 +263,16 @@ class IPv4Packet:
     def dhcp(self) -> Optional[DHCPMessage]:
         """The DHCP message this packet carries, if any."""
         return self.payload if isinstance(self.payload, DHCPMessage) else None
+
+    @property
+    def dns(self) -> Optional[DNSMessage]:
+        """The DNS message this packet carries, if any."""
+        return self.payload if isinstance(self.payload, DNSMessage) else None
+
+    @property
+    def syslog(self) -> Optional[SyslogMessage]:
+        """The syslog message this packet carries, if any."""
+        return self.payload if isinstance(self.payload, SyslogMessage) else None
 
 
 # ---------------------------------------------------------------------------

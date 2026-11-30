@@ -387,9 +387,14 @@ class CLISession(
         if self.mode in (CLIMode.USER_EXEC, CLIMode.PRIV_EXEC):
             tree = self._user_tree() if self.mode == CLIMode.USER_EXEC else self._priv_tree()
             if self._is_host():
-                tree = tree + [Cmd("ipconfig", "Show or set this PC's IP configuration",
-                                   args_hint="[/all | /renew | /release | <ip> <mask> [<gateway>]]",
-                                   handler=lambda s, t: s._cmd_ipconfig(t))]
+                tree = tree + [
+                    Cmd("ipconfig", "Show or set this PC's IP configuration",
+                        args_hint="[/all | /renew | /release | /dns <server> | <ip> <mask> [<gateway>]]",
+                        handler=lambda s, t: s._cmd_ipconfig(t)),
+                    Cmd("nslookup", "Look up a host name with the DNS server",
+                        args_hint="<host-name>",
+                        handler=lambda s, t: s._cmd_nslookup(t)),
+                ]
             return tree
         if self.mode == CLIMode.GLOBAL_CONFIG:
             return self._global_tree()

@@ -35,6 +35,8 @@ class RoutingCommands:
             return "% This device has no network interface."
         if len(tokens) > 1 and tokens[1].startswith("/"):
             option = tokens[1].lower()
+            if option == "/dns":
+                return self._ipconfig_dns(tokens, iface)
             if option not in ("/all", "/renew", "/release"):
                 return _invalid_at(" ".join(tokens[:2]), tokens[1])
             return self._cmd_ipconfig_dhcp(option, iface)
@@ -171,6 +173,47 @@ class RoutingCommands:
             config.ip_default_gateway = ""
         return ""
 
+    def _ipconfig_dns(self, tokens: list[str], iface) -> str:
+        """ipconfig /dns <ip> sets the PC's DNS server; ipconfig /dns none clears it."""
+        if len(tokens) < 3:
+            return "% Incomplete command.\nUsage: ipconfig /dns <dns-server> | none"
+        if tokens[2].lower() == "none":
+            iface.dns_server = None
+            return ""
+        try:
+            iface.dns_server = str(IPv4Address(tokens[2]))
+        except ValueError:
+            return _invalid_at(" ".join(tokens[:3]), tokens[2])
+        return ""
+
+    def _resolve(self, name: str):
+        """
+        Look *name* up with the PC's DNS server.  Returns (lookup, address);
+        address is None when the name did not resolve.
+        """
+        host = self.simulation.get_host(self.device_id)
+        lookup = host.dns_lookup(name)
+        if lookup.state == "pending":
+            self.simulation.run()
+        return lookup, (lookup.answer if lookup.state == "answered" else None)
+
+    def _cmd_nslookup(self, tokens: list[str]) -> str:
+        """nslookup <name>: ask the DNS server for a name's address."""
+        if len(tokens) < 2:
+            return "% Incomplete command.\nUsage: nslookup <host-name>"
+        name = tokens[1]
+        lookup, address = self._resolve(name)
+        if lookup.state == "no-server":
+            return ("*** Default servers are not available\n"
+                    "Set a DNS server with \"ipconfig /dns <address>\", or get one by DHCP.")
+        server = f"Server:  [{lookup.server}]\nAddress:  {lookup.server}\n"
+        if lookup.state != "answered":
+            return (f"{server}\nDNS request timed out.\n    timeout was 2 seconds.\n"
+                    f"*** Request to [{lookup.server}] timed-out")
+        if address is None:
+            return f"{server}\n*** [{lookup.server}] can't find {name}: Non-existent domain"
+        return f"{server}\nName:    {name}\nAddress:  {address}"
+
     def _cmd_ping(self, tokens: list[str]) -> str:
         if len(tokens) < 2:
             return "% Incomplete command.\nUsage: ping <ip-address> [repeat <count>]"
@@ -182,10 +225,18 @@ class RoutingCommands:
                     repeat = max(1, min(100, int(tokens[i + 1])))
                 except ValueError:
                     pass
+        translated = ""
         try:
             IPv4Address(target)
         except ValueError:
-            return "% Unrecognized host or address, or protocol not running."
+            if not self._is_host():
+                return "% Unrecognized host or address, or protocol not running."
+            # A PC resolves a name with its DNS server first.
+            lookup, address = self._resolve(target)
+            if address is None:
+                return "% Unrecognized host or address, or protocol not running."
+            translated = f'Translating "{target}"...domain server ({lookup.server}) [OK]\n'
+            target = str(address)
 
         from simulator_core.exceptions import ConfigurationError
         pinger = None
@@ -204,7 +255,7 @@ class RoutingCommands:
         # One character per echo, in sequence order: '!' reply, '.' timeout.
         replied = {r.sequence for r in result.results if r.success}
         lines = [
-            "\nType escape sequence to abort.",
+            f"{translated}\nType escape sequence to abort.",
             f"Sending {result.sent}, 100-byte ICMP Echos to {target}, timeout is 2 seconds:",
             "".join("!" if seq in replied else "." for seq in range(result.sent)),
         ]

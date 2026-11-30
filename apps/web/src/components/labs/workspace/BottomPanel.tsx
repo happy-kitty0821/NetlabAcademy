@@ -12,9 +12,10 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ChevronDown, ChevronUp, ScrollText, Terminal, X } from "lucide-react";
+import { Activity, ChevronDown, ChevronUp, ScrollText, Server, Terminal, X } from "lucide-react";
 import { DeviceTerminal } from "@/components/labs/DeviceTerminal";
 import { PingPanel } from "@/components/labs/PingPanel";
+import { ServerServicesPanel } from "@/components/labs/ServerServicesPanel";
 import type { DeviceNode } from "@/lib/deviceTypes";
 import type { SyslogEntry, TopologyNode, TraceEvent } from "@/lib/simulation-api";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
@@ -231,18 +232,45 @@ function ConsolePane({ node, sessionId, onTraceUpdate }: {
     hostname: String(node.data.hostname ?? node.id),
     interfaces: [],
   };
+  // A server opens on its Services; the console stays mounted (scrollback).
+  const isServer = node.data.catalogId === "cisco-server";
+  const [view, setView] = useState<"services" | "console">(isServer ? "services" : "console");
+  const showConsole = view === "console";
   return (
     <>
-      {node.data.model === "host" && (
+      {isServer && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2 py-1 text-xs">
+          <ViewButton active={!showConsole} onClick={() => setView("services")} icon={Server} label="Services" />
+          <ViewButton active={showConsole} onClick={() => setView("console")} icon={Terminal} label="Console" />
+        </div>
+      )}
+      {isServer && !showConsole && (
+        <div className="min-h-0 flex-1">
+          <ServerServicesPanel sessionId={sessionId} deviceId={node.id} />
+        </div>
+      )}
+      {node.data.model === "host" && showConsole && (
         <div className="shrink-0 border-b border-line bg-surface px-3 py-1.5">
           <PingPanel sessionId={sessionId} deviceId={node.id} hostname={String(node.data.hostname ?? node.id)}
             onTraceUpdate={onTraceUpdate} />
         </div>
       )}
-      <div className="min-h-0 flex-1">
+      <div className={"min-h-0 flex-1" + (showConsole ? "" : " hidden")}>
         <DeviceTerminal key={`${node.id}-${sessionId}`} sessionId={sessionId} device={topoNode} />
       </div>
     </>
+  );
+}
+
+function ViewButton({ active, onClick, icon: Icon, label }: {
+  active: boolean; onClick: () => void; icon: React.ElementType; label: string;
+}) {
+  return (
+    <button onClick={onClick} aria-pressed={active}
+      className={"flex items-center gap-1.5 rounded px-2.5 py-1 " +
+        (active ? "bg-panel font-semibold text-accent ring-1 ring-inset ring-line" : "text-fg-muted hover:text-fg")}>
+      <Icon size={12} aria-hidden="true" /> {label}
+    </button>
   );
 }
 

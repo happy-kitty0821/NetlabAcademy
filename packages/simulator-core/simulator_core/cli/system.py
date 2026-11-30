@@ -5,6 +5,8 @@ banners, saving the configuration, ``show version / running-config``.
 
 from __future__ import annotations
 
+from ipaddress import IPv4Address
+
 from simulator_core.cli.engine import CLIMode, _invalid_at
 from simulator_core.cli.helpers import _join_iface_tokens, _long_name, _match_iface
 from simulator_core.cli.running_config import (
@@ -329,8 +331,29 @@ class SystemCommands:
         if sub == "on":
             config.logging_enabled = True
             return ""
-        # Assume it's a host IP for syslog
-        config.logging_hosts.append(tokens[1])
+        if sub == "trap":
+            # logging trap <level>: what is sent to the syslog hosts
+            if len(tokens) < 3:
+                return "% Incomplete command."
+            try:
+                from simulator_core.device_config import LogSeverity
+                config.logging_trap_level = LogSeverity.from_name(tokens[2])
+            except ValueError:
+                return _invalid_at(" ".join(tokens[:3]), tokens[2])
+            return ""
+        # logging host <ip> | logging <ip>: send syslog to a server
+        if sub == "host":
+            if len(tokens) < 3:
+                return "% Incomplete command."
+            host_token, shown = tokens[2], " ".join(tokens[:3])
+        else:
+            host_token, shown = tokens[1], " ".join(tokens[:2])
+        try:
+            host = str(IPv4Address(host_token))
+        except ValueError:
+            return _invalid_at(shown, host_token)
+        if host not in config.logging_hosts:
+            config.logging_hosts.append(host)
         return ""
 
     def _cmd_no_logging(self, tokens: list[str]) -> str:
@@ -339,7 +362,11 @@ class SystemCommands:
             return "% Device not found."
         if len(tokens) < 3:
             return "% Incomplete command."
-        host = tokens[2]
+        if tokens[2].lower() == "trap":
+            from simulator_core.device_config import LogSeverity
+            config.logging_trap_level = LogSeverity.INFORMATIONAL
+            return ""
+        host = tokens[3] if tokens[2].lower() == "host" and len(tokens) > 3 else tokens[2]
         if host in config.logging_hosts:
             config.logging_hosts.remove(host)
         return ""

@@ -65,6 +65,8 @@ export interface DeviceNodeData extends Record<string, unknown> {
   catalogId: string;        // references DeviceCatalogEntry.id
   ip?: string;              // CIDR, e.g. "192.168.1.1/24" (hosts/routers)
   gateway?: string;
+  /** A host's DNS server (dotted decimal). */
+  dns?: string;
 }
 
 export type DeviceNode = Node<DeviceNodeData>;

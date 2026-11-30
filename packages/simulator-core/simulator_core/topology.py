@@ -66,6 +66,8 @@ class Interface:
     oper_state: InterfaceState = InterfaceState.UP
     ip_config: Optional[IPv4Interface] = None
     default_gateway: Optional[str] = None  # dotted-decimal IPv4 string
+    # A PC's DNS server (static setting; DHCP can supply one too).
+    dns_server: Optional[str] = None
 
     # ── Port media type & speed ───────────────────────────────────────────────
     # "ethernet" (10 Mbps), "fastethernet" (100 Mbps), "gigabitethernet" (1 Gbps),
@@ -289,6 +291,9 @@ class Device:
     # Factory spanning-tree mode for a switch ("pvst" on Catalyst 2960s);
     # None keeps the simulator default (rapid-pvst).
     stp_mode: Optional[str] = None
+    # A host that is the Server appliance: it can run DHCP, DNS and syslog
+    # services (l3/server.py).
+    is_server: bool = False
 
     def add_interface(self, interface: Interface) -> None:
         """

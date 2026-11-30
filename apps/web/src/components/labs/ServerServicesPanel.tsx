@@ -1,0 +1,367 @@
+"use client";
+
+/**
+ * ServerServicesPanel — the Server appliance's services: a DHCP server
+ * (pools and leases), a DNS server (A records) and a syslog server (the
+ * messages routers and switches send with "logging host").
+ *
+ * The form is a draft: nothing changes on the server until Save, which
+ * sends the whole configuration (the API rejects an invalid field with the
+ * reason, shown under the form).  Leases, query counts and syslog messages
+ * refresh on their own while the panel is open.
+ */
+
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import {
+  clearServerSyslog,
+  getServerServices,
+  saveServerServices,
+  type DHCPPoolData,
+  type DNSRecordData,
+  type ServerServices,
+} from "@/lib/simulation-api";
+
+type Tab = "dhcp" | "dns" | "syslog";
+
+const REFRESH_MS = 2500;
+const INPUT = "w-full min-w-0 rounded border border-line bg-panel px-1.5 py-1 font-mono text-[12px] text-fg " +
+  "outline-none focus:border-accent";
+const SEVERITY = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"];
+
+/** Lab seconds as the IOS clock prints them (the lab starts on 1 March 1993). */
+function labClock(seconds: number): string {
+  const d = new Date(Date.UTC(1993, 2, 1) + Math.floor(seconds) * 1000);
+  const mon = d.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${mon} ${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+}
+
+function duration(seconds: number | null): string {
+  if (seconds === null) return "infinite";
+  const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600),
+    m = Math.floor((seconds % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+
+/** The editable part of the state (what Save sends). */
+function draftOf(state: ServerServices): ServerServices {
+  return {
+    dhcp: {
+      enabled: state.dhcp.enabled,
+      pools: state.dhcp.pools.map((p) => ({
+        name: p.name, network: p.network, mask: p.mask, default_router: p.default_router,
+        dns_server: p.dns_server, domain_name: p.domain_name, start: p.start, max_users: p.max_users,
+      })),
+    },
+    dns: { enabled: state.dns.enabled, records: state.dns.records.map((r) => ({ ...r })) },
+    syslog: { enabled: state.syslog.enabled },
+  };
+}
+
+const NEW_POOL: DHCPPoolData = {
+  name: "", network: "", mask: "255.255.255.0", default_router: "", dns_server: "",
+  domain_name: "", start: "", max_users: null,
+};
+
+export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string; deviceId: string }) {
+  const [tab, setTab] = useState<Tab>("dhcp");
+  const [live, setLive] = useState<ServerServices | null>(null);
+  const [draft, setDraft] = useState<ServerServices | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+
+  const load = useCallback(async () => {
+    try {
+      const state = await getServerServices(sessionId, deviceId);
+      setLive(state);
+      if (!dirtyRef.current) setDraft(draftOf(state));
+    } catch {
+      /* the lab stopped or the server is busy restarting: try again next tick */
+    }
+  }, [sessionId, deviceId]);
+
+  useEffect(() => {
+    void load();
+    const id = window.setInterval(() => void load(), REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [load]);
+
+  function edit(update: (d: ServerServices) => ServerServices) {
+    setDraft((d) => (d ? update(d) : d));
+    setDirty(true);
+    setMessage(null);
+  }
+
+  async function save() {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const state = await saveServerServices(sessionId, deviceId, draft);
+      setLive(state);
+      setDraft(draftOf(state));
+      setDirty(false);
+      setMessage({ ok: true, text: "Saved. The services use the new settings now." });
+    } catch (err) {
+      const text = (err as { error?: { message?: string } })?.error?.message ?? "Could not save.";
+      setMessage({ ok: false, text });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function discard() {
+    if (live) setDraft(draftOf(live));
+    setDirty(false);
+    setMessage(null);
+  }
+
+  if (!draft || !live) {
+    return <p className="p-4 text-xs text-fg-subtle">Loading the server&apos;s services…</p>;
+  }
+
+  const tabs: { id: Tab; label: string; on: boolean }[] = [
+    { id: "dhcp", label: "DHCP", on: draft.dhcp.enabled },
+    { id: "dns", label: "DNS", on: draft.dns.enabled },
+    { id: "syslog", label: "Syslog", on: draft.syslog.enabled },
+  ];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-surface text-xs">
+      <div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1" role="tablist"
+        aria-label="Server services">
+        {tabs.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
+            className={"flex items-center gap-1.5 rounded px-2.5 py-1 " +
+              (tab === t.id ? "bg-panel font-semibold text-accent ring-1 ring-inset ring-line"
+                            : "text-fg-muted hover:text-fg")}>
+            {t.label}
+            <span className={"rounded px-1 text-[10px] font-semibold " +
+              (t.on ? "bg-ok/15 text-ok" : "bg-overlay text-fg-subtle")}>{t.on ? "On" : "Off"}</span>
+          </button>
+        ))}
+        <div className="ml-auto flex items-center gap-1.5">
+          {dirty && (
+            <button onClick={discard} className="rounded px-2 py-1 text-fg-muted hover:text-fg">Discard</button>
+          )}
+          <button onClick={() => void save()} disabled={!dirty || saving}
+            className="flex items-center gap-1 rounded border border-ok bg-ok px-2.5 py-1 font-semibold text-white disabled:opacity-40">
+            <Save size={12} aria-hidden="true" /> {saving ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </div>
+      {message && (
+        <p role={message.ok ? "status" : "alert"}
+          className={"shrink-0 border-b border-line px-3 py-1.5 " + (message.ok ? "text-ok" : "text-danger")}>
+          {message.text}
+        </p>
+      )}
+      <div className="min-h-0 flex-1 overflow-auto p-3">
+        {tab === "dhcp" && <DhcpTab draft={draft} live={live} edit={edit} />}
+        {tab === "dns" && <DnsTab draft={draft} live={live} edit={edit} />}
+        {tab === "syslog" && (
+          <SyslogTab draft={draft} live={live} edit={edit}
+            onClear={async () => setLive(await clearServerSyslog(sessionId, deviceId))}
+            onRefresh={() => void load()} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+type TabProps = {
+  draft: ServerServices;
+  live: ServerServices;
+  edit: (update: (d: ServerServices) => ServerServices) => void;
+};
+
+function ServiceToggle({ label, checked, onChange }: {
+  label: string; checked: boolean; onChange: (on: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <label htmlFor={id} className="mb-3 flex w-fit cursor-pointer items-center gap-2 font-semibold text-fg">
+      <input id={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)}
+        className="accent-accent" />
+      {label}
+    </label>
+  );
+}
+
+function DhcpTab({ draft, live, edit }: TabProps) {
+  const pools = draft.dhcp.pools;
+  const setPool = (i: number, patch: Partial<DHCPPoolData>) =>
+    edit((d) => ({ ...d, dhcp: { ...d.dhcp, pools: d.dhcp.pools.map((p, k) => (k === i ? { ...p, ...patch } : p)) } }));
+  const leased = new Map((live.dhcp.pools ?? []).map((p) => [p.name, p.leased ?? 0]));
+  const cols = ["Pool name", "Network", "Subnet mask", "Default gateway", "DNS server", "Domain name",
+    "Start address", "Max users", "Leased", ""];
+  return (
+    <>
+      <ServiceToggle label="DHCP service on" checked={draft.dhcp.enabled}
+        onChange={(on) => edit((d) => ({ ...d, dhcp: { ...d.dhcp, enabled: on } }))} />
+      <p className="mb-2 text-fg-subtle">
+        Clients on this server&apos;s subnet get an address by broadcast. For other subnets, point
+        the router at this server with <code className="font-mono">ip helper-address</code>; the
+        pool whose network holds the client&apos;s gateway answers.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[860px] border-separate border-spacing-x-1 border-spacing-y-1">
+          <thead>
+            <tr>{cols.map((c) => <th key={c} className="text-left text-[11px] font-semibold text-fg-muted">{c}</th>)}</tr>
+          </thead>
+          <tbody>
+            {pools.map((p, i) => (
+              <tr key={i}>
+                <td><input aria-label="Pool name" className={INPUT} value={p.name} placeholder="LAN"
+                  onChange={(e) => setPool(i, { name: e.target.value })} /></td>
+                <td><input aria-label="Network" className={INPUT} value={p.network} placeholder="192.168.1.0"
+                  onChange={(e) => setPool(i, { network: e.target.value })} /></td>
+                <td><input aria-label="Subnet mask" className={INPUT} value={p.mask}
+                  onChange={(e) => setPool(i, { mask: e.target.value })} /></td>
+                <td><input aria-label="Default gateway" className={INPUT} value={p.default_router} placeholder="192.168.1.1"
+                  onChange={(e) => setPool(i, { default_router: e.target.value })} /></td>
+                <td><input aria-label="DNS server" className={INPUT} value={p.dns_server}
+                  onChange={(e) => setPool(i, { dns_server: e.target.value })} /></td>
+                <td><input aria-label="Domain name" className={INPUT} value={p.domain_name} placeholder="lab.local"
+                  onChange={(e) => setPool(i, { domain_name: e.target.value })} /></td>
+                <td><input aria-label="Start address" className={INPUT} value={p.start} placeholder="first host"
+                  onChange={(e) => setPool(i, { start: e.target.value })} /></td>
+                <td><input aria-label="Maximum users" className={INPUT} inputMode="numeric"
+                  value={p.max_users ?? ""} placeholder="all"
+                  onChange={(e) => setPool(i, { max_users: e.target.value === "" ? null : Number(e.target.value) })} /></td>
+                <td className="px-1 font-mono text-fg-muted">{leased.get(p.name) ?? 0}</td>
+                <td>
+                  <button aria-label={`Remove pool ${p.name || i + 1}`} className="rounded p-1 text-fg-muted hover:text-danger"
+                    onClick={() => edit((d) => ({ ...d, dhcp: { ...d.dhcp, pools: d.dhcp.pools.filter((_, k) => k !== i) } }))}>
+                    <Trash2 size={13} aria-hidden="true" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <button className="mt-1 flex items-center gap-1 rounded px-1.5 py-1 text-accent hover:bg-overlay"
+        onClick={() => edit((d) => ({ ...d, dhcp: { ...d.dhcp, pools: [...d.dhcp.pools, { ...NEW_POOL }] } }))}>
+        <Plus size={12} aria-hidden="true" /> Add pool
+      </button>
+
+      <h3 className="mb-1 mt-4 font-semibold text-fg">Leases</h3>
+      {(live.dhcp.bindings ?? []).length === 0 ? (
+        <p className="text-fg-subtle">No leases yet. On a PC, run <code className="font-mono">ipconfig /renew</code>.</p>
+      ) : (
+        <table className="font-mono">
+          <thead><tr className="text-left text-fg-muted">
+            <th className="pr-6 font-semibold">IP address</th><th className="pr-6 font-semibold">Client MAC</th>
+            <th className="pr-6 font-semibold">Pool</th><th className="font-semibold">Expires in</th>
+          </tr></thead>
+          <tbody>
+            {(live.dhcp.bindings ?? []).map((b) => (
+              <tr key={b.ip}><td className="pr-6">{b.ip}</td><td className="pr-6">{b.mac}</td>
+                <td className="pr-6">{b.pool}</td><td>{duration(b.expires_in)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
+function DnsTab({ draft, live, edit }: TabProps) {
+  const records = draft.dns.records;
+  const setRecord = (i: number, patch: Partial<DNSRecordData>) =>
+    edit((d) => ({ ...d, dns: { ...d.dns, records: d.dns.records.map((r, k) => (k === i ? { ...r, ...patch } : r)) } }));
+  return (
+    <>
+      <ServiceToggle label="DNS service on" checked={draft.dns.enabled}
+        onChange={(on) => edit((d) => ({ ...d, dns: { ...d.dns, enabled: on } }))} />
+      <p className="mb-2 text-fg-subtle">
+        A records: a PC that uses this server (from DHCP, its Edit dialog or{" "}
+        <code className="font-mono">ipconfig /dns</code>) can run{" "}
+        <code className="font-mono">nslookup</code> and <code className="font-mono">ping</code> by name.
+        {typeof live.dns.queries === "number" && ` ${live.dns.queries} queries answered.`}
+      </p>
+      <table className="w-full max-w-xl border-separate border-spacing-x-1 border-spacing-y-1">
+        <thead><tr>
+          <th className="text-left text-[11px] font-semibold text-fg-muted">Name</th>
+          <th className="text-left text-[11px] font-semibold text-fg-muted">Address</th><th />
+        </tr></thead>
+        <tbody>
+          {records.map((r, i) => (
+            <tr key={i}>
+              <td><input aria-label="Host name" className={INPUT} value={r.name} placeholder="www.lab.local"
+                onChange={(e) => setRecord(i, { name: e.target.value })} /></td>
+              <td><input aria-label="Address" className={INPUT} value={r.address} placeholder="192.168.1.10"
+                onChange={(e) => setRecord(i, { address: e.target.value })} /></td>
+              <td className="w-8">
+                <button aria-label={`Remove record ${r.name || i + 1}`} className="rounded p-1 text-fg-muted hover:text-danger"
+                  onClick={() => edit((d) => ({ ...d, dns: { ...d.dns, records: d.dns.records.filter((_, k) => k !== i) } }))}>
+                  <Trash2 size={13} aria-hidden="true" />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button className="mt-1 flex items-center gap-1 rounded px-1.5 py-1 text-accent hover:bg-overlay"
+        onClick={() => edit((d) => ({ ...d, dns: { ...d.dns, records: [...d.dns.records, { name: "", address: "" }] } }))}>
+        <Plus size={12} aria-hidden="true" /> Add record
+      </button>
+    </>
+  );
+}
+
+function SyslogTab({ draft, live, edit, onClear, onRefresh }: TabProps & {
+  onClear: () => Promise<void>; onRefresh: () => void;
+}) {
+  const entries = live.syslog.entries ?? [];
+  const endRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "nearest" }); }, [entries.length]);
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <ServiceToggle label="Syslog service on" checked={draft.syslog.enabled}
+          onChange={(on) => edit((d) => ({ ...d, syslog: { enabled: on } }))} />
+        <div className="mb-3 ml-auto flex gap-1">
+          <button onClick={onRefresh} className="flex items-center gap-1 rounded px-2 py-1 text-fg-muted hover:bg-overlay hover:text-fg">
+            <RefreshCw size={12} aria-hidden="true" /> Refresh
+          </button>
+          <button onClick={() => void onClear()} disabled={entries.length === 0}
+            className="flex items-center gap-1 rounded px-2 py-1 text-fg-muted hover:bg-overlay hover:text-danger disabled:opacity-40">
+            <Trash2 size={12} aria-hidden="true" /> Clear
+          </button>
+        </div>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-fg-subtle">
+          No messages yet. On a router or switch: <code className="font-mono">logging host &lt;this server&apos;s address&gt;</code>
+          {" "}(a switch also needs a management interface and <code className="font-mono">ip default-gateway</code>).
+        </p>
+      ) : (
+        <table className="w-full font-mono">
+          <thead><tr className="text-left text-fg-muted">
+            <th className="pr-4 font-semibold">Time</th><th className="pr-4 font-semibold">From</th>
+            <th className="pr-4 font-semibold">Device</th><th className="pr-4 font-semibold">Level</th>
+            <th className="font-semibold">Message</th>
+          </tr></thead>
+          <tbody>
+            {entries.map((e, i) => (
+              <tr key={e.seq} ref={i === entries.length - 1 ? endRef : undefined} className="align-top">
+                <td className="whitespace-nowrap pr-4 text-fg-muted">{labClock(e.received)}</td>
+                <td className="pr-4">{e.source}</td>
+                <td className="pr-4">{e.hostname}</td>
+                <td className={"pr-4 " + (e.severity <= 3 ? "text-danger" : e.severity === 4 ? "text-warn" : "text-fg-muted")}>
+                  {SEVERITY[e.severity] ?? e.severity}
+                </td>
+                <td className="break-all">{e.text}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}

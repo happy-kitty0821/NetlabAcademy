@@ -165,6 +165,63 @@ class SimulationDeviceStateView(APIView):
         return Response(state)
 
 
+class SimulationServerServicesView(APIView):
+    """
+    The Server appliance's DHCP, DNS and syslog services.
+
+      GET  /api/v1/labs/simulations/<id>/devices/<device_id>/services/
+           configuration and state (pools and leases, DNS records, syslog)
+      PUT  same URL, body { "dhcp": {...}, "dns": {...}, "syslog": {...} }
+           replaces the configuration; 400 names a bad field
+      POST same URL, body { "action": "clear_syslog" }
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _run(self, session_id: str, device_id: str, op):
+        try:
+            session = adapter.get_session(session_id)
+        except KeyError:
+            return Response(
+                {"error": {"code": "not_found", "message": "Simulation session not found."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        try:
+            return Response(op(session))
+        except KeyError as exc:
+            return Response(
+                {"error": {"code": "not_found", "message": str(exc.args[0] if exc.args else exc)}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except ValueError as exc:
+            return Response(
+                {"error": {"code": "invalid", "message": str(exc)}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def get(self, request, session_id: str, device_id: str):
+        return self._run(session_id, device_id,
+                         lambda s: adapter.get_server_services(s, device_id))
+
+    def put(self, request, session_id: str, device_id: str):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"error": {"code": "invalid", "message": "Expected a JSON object."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return self._run(session_id, device_id,
+                         lambda s: adapter.configure_server_services(s, device_id, request.data))
+
+    def post(self, request, session_id: str, device_id: str):
+        if request.data.get("action") != "clear_syslog":
+            return Response(
+                {"error": {"code": "invalid", "message": "Unknown action."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return self._run(session_id, device_id,
+                         lambda s: adapter.clear_server_syslog(s, device_id))
+
+
 class SimulationResetView(APIView):
     """POST /api/v1/labs/simulations/<id>/reset/ — reset the simulation."""
 

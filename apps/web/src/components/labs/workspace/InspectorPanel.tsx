@@ -172,6 +172,7 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, onOpenC
         <Section title="Addressing">
           <p className="font-mono text-xs">{node.data.ip}</p>
           {node.data.gateway && <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {node.data.gateway}</p>}
+          {node.data.dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {node.data.dns}</p>}
         </Section>
       )}
       <Section title={`Interfaces · ${used.size} of ${ports.length} connected`}>

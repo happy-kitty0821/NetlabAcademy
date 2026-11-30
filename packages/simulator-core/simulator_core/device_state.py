@@ -46,7 +46,7 @@ NVRAM_FIELDS = ("saved_configs", "config_register", "next_config_register")
 # Protocol-object state learned at run time; a booting device starts empty.
 _RUNTIME_ATTRS = (
     "_mac_table", "_mac_seen", "_frames_seen", "_mac_moves", "_flap_logged",
-    "_mgmt_arp", "_mgmt_pending_arp", "_mgmt_pending_echo",
+    "_mgmt_arp", "_mgmt_pending_arp", "_mgmt_pending_echo", "_mgmt_pending_udp",
     "_arp_cache", "_pending_arp", "_pending_ping_arp", "_pending_echo",
 )
 

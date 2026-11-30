@@ -62,8 +62,8 @@ function generateInterfacesFromTemplate(
   node: DeviceNode,
   nodeIdx: number,
   portCount: number,
-): Array<{ name: string; mac_seed: number; ip?: string; gateway?: string }> {
-  const { catalogId, model, ip, gateway } = node.data;
+): Array<{ name: string; mac_seed: number; ip?: string; gateway?: string; dns?: string }> {
+  const { catalogId, model, ip, gateway, dns } = node.data;
   const entry = catalogId
     ? DEFAULT_DEVICE_CATALOG.find((e) => e.id === catalogId)
     : undefined;
@@ -74,12 +74,13 @@ function generateInterfacesFromTemplate(
     const count = Math.max(portCount, model === "host" ? 1 : 2);
     return Array.from({ length: count }, (_, i) => {
       const name = names[i] ?? `${t.prefix}${t.startIndex + i}`;
-      const iface: { name: string; mac_seed: number; ip?: string; gateway?: string } = {
+      const iface: { name: string; mac_seed: number; ip?: string; gateway?: string; dns?: string } = {
         name,
         mac_seed: nodeIdx * 10 + i,
       };
       if (i === 0 && ip?.includes("/")) iface.ip = ip.trim();
       if (i === 0 && gateway) iface.gateway = gateway.trim();
+      if (i === 0 && dns && model === "host") iface.dns = dns.trim();
       return iface;
     });
   }
@@ -88,12 +89,13 @@ function generateInterfacesFromTemplate(
   const count = Math.max(portCount, model === "host" ? 1 : 2);
   return Array.from({ length: count }, (_, i) => {
     const name = model === "host" ? "eth0" : `Gi0/${i}`;
-    const iface: { name: string; mac_seed: number; ip?: string; gateway?: string } = {
+    const iface: { name: string; mac_seed: number; ip?: string; gateway?: string; dns?: string } = {
       name,
       mac_seed: nodeIdx * 10 + i,
     };
     if (i === 0 && ip?.includes("/")) iface.ip = ip.trim();
     if (i === 0 && gateway) iface.gateway = gateway.trim();
+    if (i === 0 && dns && model === "host") iface.dns = dns.trim();
     return iface;
   });
 }

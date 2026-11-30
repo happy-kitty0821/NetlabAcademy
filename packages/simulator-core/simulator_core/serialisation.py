@@ -38,7 +38,9 @@ from simulator_core.events import (
     SimulationEvent,
     TraceLimitReached,
 )
-from simulator_core.frames import ARPMessage, DHCPMessage, EthernetFrame, ICMPMessage, IPv4Packet
+from simulator_core.frames import (
+    ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -147,21 +149,51 @@ def _dhcp_from_dict(d: dict[str, Any]) -> DHCPMessage:
     )
 
 
+def _dns_to_dict(m: DNSMessage) -> dict[str, Any]:
+    return {"ident": m.ident, "name": m.name, "is_response": m.is_response,
+            "answer": _opt_ip(m.answer), "rcode": m.rcode, "summary": m.summary}
+
+
+def _dns_from_dict(d: dict[str, Any]) -> DNSMessage:
+    return DNSMessage(ident=d["ident"], name=d["name"], is_response=d["is_response"],
+                      answer=_opt_ip_from(d.get("answer")), rcode=d.get("rcode", "NOERROR"))
+
+
+def _syslog_to_dict(m: SyslogMessage) -> dict[str, Any]:
+    return {"hostname": m.hostname, "severity": m.severity, "text": m.text}
+
+
+def _syslog_from_dict(d: dict[str, Any]) -> SyslogMessage:
+    return SyslogMessage(hostname=d["hostname"], severity=d["severity"], text=d["text"])
+
+
+# payload_type → (payload class, to_dict, from_dict); ICMP is the default.
+_IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
+    "dhcp": (DHCPMessage, _dhcp_to_dict, _dhcp_from_dict),
+    "dns": (DNSMessage, _dns_to_dict, _dns_from_dict),
+    "syslog": (SyslogMessage, _syslog_to_dict, _syslog_from_dict),
+}
+
+
 def _ipv4_packet_to_dict(pkt: IPv4Packet) -> dict[str, Any]:
-    dhcp = pkt.dhcp
+    payload_type, payload = "icmp", None
+    for name, (cls, to_dict, _) in _IPV4_PAYLOADS.items():
+        if isinstance(pkt.payload, cls):
+            payload_type, payload = name, to_dict(pkt.payload)
     return {
         "src": _ip_to_str(pkt.src),
         "dst": _ip_to_str(pkt.dst),
         "protocol": pkt.protocol,
         "ttl": pkt.ttl,
-        "payload_type": "dhcp" if dhcp is not None else "icmp",
-        "payload": _dhcp_to_dict(dhcp) if dhcp is not None else _icmp_to_dict(pkt.payload),
+        "payload_type": payload_type,
+        "payload": payload if payload is not None else _icmp_to_dict(pkt.payload),
     }
 
 
 def _ipv4_packet_from_dict(d: dict[str, Any]) -> IPv4Packet:
-    if d.get("payload_type") == "dhcp":
-        payload: Any = _dhcp_from_dict(d["payload"])
+    entry = _IPV4_PAYLOADS.get(d.get("payload_type", "icmp"))
+    if entry is not None:
+        payload: Any = entry[2](d["payload"])
     else:
         payload = _icmp_from_dict(d["payload"])
     return IPv4Packet(

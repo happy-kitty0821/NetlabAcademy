@@ -4,6 +4,13 @@ import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, X } from "lucide-react";
 import type { DeviceNode, DeviceNodeData } from "@/lib/deviceTypes";
 
+function validateAddress(ip: string): string {
+  if (!ip.trim()) return "";
+  const octets = ip.trim().split(".");
+  if (octets.length !== 4 || octets.some((o) => o === "" || isNaN(Number(o)) || Number(o) > 255)) return "Invalid IP";
+  return "";
+}
+
 function validateIp(ip: string): string {
   if (!ip) return "";
   const parts = ip.trim().split("/");
@@ -17,7 +24,7 @@ function validateIp(ip: string): string {
 
 const INPUT = "w-full rounded-md border bg-panel px-2.5 py-1.5 font-mono text-[13px] text-fg outline-none focus:border-accent";
 
-/** Hostname (and, for PCs, address and gateway) of a device placed on the canvas. */
+/** Hostname (and, for PCs and servers, address, gateway and DNS server) of a device placed on the canvas. */
 export function NodeConfigPopup({ node, onSave, onClose }: {
   node: DeviceNode;
   onSave: (id: string, patch: Partial<DeviceNodeData>) => void;
@@ -26,6 +33,8 @@ export function NodeConfigPopup({ node, onSave, onClose }: {
   const [hostname, setHostname] = useState(String(node.data.hostname ?? ""));
   const [ip,       setIp]       = useState(String(node.data.ip ?? ""));
   const [gateway,  setGateway]  = useState(String(node.data.gateway ?? ""));
+  const [dns,      setDns]      = useState(String(node.data.dns ?? ""));
+  const dnsErr = validateAddress(dns);
   const [ipErr,    setIpErr]    = useState("");
   const isHost = node.data.model === "host";
   const first  = useRef<HTMLInputElement>(null);
@@ -38,17 +47,18 @@ export function NodeConfigPopup({ node, onSave, onClose }: {
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
 
-  const invalid = Boolean(isHost && ip && ipErr);
+  const invalid = Boolean(isHost && ((ip && ipErr) || dnsErr));
   function save() {
     if (invalid) return;
     onSave(node.id, {
       hostname: hostname.trim() || String(node.data.hostname),
       ip:      isHost ? (ip.trim() || undefined) : undefined,
       gateway: isHost ? (gateway.trim() || undefined) : undefined,
+      dns:     isHost ? (dns.trim() || undefined) : undefined,
     });
   }
 
-  const model = isHost ? "PC / Host" : node.data.model === "switch" ? "Switch" : "Router";
+  const model = node.data.catalogId === "cisco-server" ? "Server" : isHost ? "PC / Host" : node.data.model === "switch" ? "Switch" : "Router";
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-fg/40"
@@ -82,6 +92,12 @@ export function NodeConfigPopup({ node, onSave, onClose }: {
               <Field id={`${ids}-gw`} label="Default gateway" hint="Optional">
                 <input id={`${ids}-gw`} type="text" value={gateway} onChange={(e) => setGateway(e.target.value)}
                   placeholder="192.168.1.254" className={INPUT + " border-line"} />
+              </Field>
+              <Field id={`${ids}-dns`} label="DNS server" error={dnsErr}
+                hint="Optional — a server's address, used by nslookup and ping by name">
+                <input id={`${ids}-dns`} type="text" value={dns} aria-invalid={Boolean(dnsErr)}
+                  onChange={(e) => setDns(e.target.value)}
+                  placeholder="192.168.1.100" className={INPUT + (dnsErr ? " border-danger" : " border-line")} />
               </Field>
             </>
           )}
