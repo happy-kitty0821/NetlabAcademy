@@ -127,7 +127,13 @@ class SimulationPingView(APIView):
 
 
 class SimulationTraceView(APIView):
-    """GET /api/v1/labs/simulations/<id>/trace/ — get the event trace."""
+    """
+    GET /api/v1/labs/simulations/<id>/trace/ — the event trace.
+
+    ``?since=<n>`` returns only the events from event number n on, with
+    ``next`` (the number to ask for next time) and ``start`` (higher than n
+    when older events were dropped): the packet trace pane polls this.
+    """
 
     permission_classes = [IsAuthenticated]
 
@@ -139,7 +145,17 @@ class SimulationTraceView(APIView):
                 {"error": {"code": "not_found", "message": "Simulation session not found."}},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        return Response({"trace": adapter.get_trace(session)})
+        since = request.query_params.get("since")
+        if since is None:
+            return Response({"trace": adapter.get_trace(session)})
+        try:
+            since_n = int(since)
+        except ValueError:
+            return Response(
+                {"error": {"code": "invalid", "message": "since must be a number."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(adapter.get_trace_since(session, since_n))
 
 
 class SimulationDeviceStateView(APIView):

@@ -26,7 +26,8 @@ import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
-  addSimulationLink, createSimulation, deleteSimulation, getLiveState, getSyslog, removeSimulationLink,
+  addSimulationLink, createSimulation, deleteSimulation, getLiveState, getSyslog, getTraceSince,
+  removeSimulationLink,
 } from "@/lib/simulation-api";
 import {
   canvasForSaving, createLab, getLab, isLabId, labErrorText, updateLab,
@@ -317,6 +318,32 @@ export default function WorkspacePage() {
     return () => { stopped = true; window.clearInterval(id); };
   }, [running, sessionId]);
 
+  // Packet trace: every frame in the lab (console pings, DHCP, DNS, syslog,
+  // ARP ...), read incrementally while the lab runs.  A ping from the Ping
+  // panel asks for the new events at once instead of waiting for the poll.
+  const traceCursorRef = useRef(0);
+  const tracePollRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!running) return;
+    let stopped = false;
+    let busy = false;
+    const poll = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const res = await getTraceSince(sessionId!, traceCursorRef.current);
+        if (stopped) return;
+        traceCursorRef.current = res.next;
+        if (res.trace.length) setTrace((list) => [...list, ...res.trace].slice(-MAX_TRACE_ROWS));
+      } catch { /* retried next tick */ } finally { busy = false; }
+    };
+    tracePollRef.current = () => { void poll(); };
+    void poll();
+    const id = window.setInterval(() => { void poll(); }, TRACE_POLL_MS);
+    return () => { stopped = true; window.clearInterval(id); tracePollRef.current = () => {}; };
+  }, [running, sessionId]);
+  const refreshTrace = useCallback(() => tracePollRef.current(), []);
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rfInstanceRef = useRef<any>(null);
   const canvasRef     = useRef<HTMLDivElement>(null);
@@ -452,6 +479,7 @@ export default function WorkspacePage() {
     setSimError(null);
     setSimState("starting");
     setTrace([]);
+    traceCursorRef.current = 0;
     setSyslog([]);
     syslogSeqRef.current = 0;
     try {
@@ -615,7 +643,8 @@ export default function WorkspacePage() {
         simState={simState}
         syslog={syslog}
         trace={trace}
-        onTraceUpdate={setTrace}
+        onTraceUpdate={refreshTrace}
+        onClearTrace={() => setTrace([])}
       />
 
       {pendingLink && pendingSource && pendingTarget && (
@@ -656,6 +685,10 @@ export default function WorkspacePage() {
 
 /** How often the canvas reads the running lab's live state. */
 const LIVE_POLL_MS = 2000;
+
+/** How often the packet trace reads new events, and how many rows it keeps. */
+const TRACE_POLL_MS = 1500;
+const MAX_TRACE_ROWS = 3000;
 
 const LEGEND: PortLiveState[] = ["up", "blocking", "down", "admin-down"];
 

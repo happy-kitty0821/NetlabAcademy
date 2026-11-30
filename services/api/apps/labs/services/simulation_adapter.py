@@ -20,7 +20,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
-from typing import Any
+from typing import Any, Optional
 
 from simulator_core import (
     ConfigurationError,
@@ -393,7 +393,10 @@ _sessions: dict[str, SimulationSession] = {}
 def create_session(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSession:
     """Create a new simulation session from a topology document."""
     topology = build_topology_from_document(topology_doc)
-    sim = Simulation(topology, seed=seed)
+    # A lab runs for as long as the student works in it: keep the newest
+    # events (the packet trace reads them incrementally) instead of
+    # stopping at the trace limit.
+    sim = Simulation(topology, seed=seed, max_trace=LIVE_TRACE_LIMIT, rolling_trace=True)
     session_id = str(uuid.uuid4())
     session = SimulationSession(
         id=session_id,
@@ -443,13 +446,17 @@ def run_ping(session: SimulationSession, device_id: str, target_ip: str,
     """
     sim = session.simulation
     host = sim.get_host(device_id)
+    first = sim.trace_total
     result = host.ping(target_ip, count=count)
     sim.run()
     session.last_ping = result
+    events, _ = sim.trace_since(first)
 
     return {
         "ping": _ping_result_to_dict(result),
-        "trace": _trace_to_list(sim.trace),
+        # This ping's events (the packet trace pane reads all traffic from
+        # the trace endpoint).
+        "trace": _trace_to_list(events, sim),
     }
 
 
@@ -613,7 +620,26 @@ def get_device_state(session: SimulationSession, device_id: str) -> dict[str, An
 
 def get_trace(session: SimulationSession) -> list[dict[str, Any]]:
     """Return the full event trace as a list of JSON dicts."""
-    return _trace_to_list(session.simulation.trace)
+    sim = session.simulation
+    return _trace_to_list(sim.trace, sim)
+
+
+def get_trace_since(session: SimulationSession, since: int) -> dict[str, Any]:
+    """
+    Events recorded from event number *since* on, for the packet trace pane:
+    ``next`` is the number to ask for next time; ``start`` is higher than
+    *since* when older events were dropped (the trace keeps the newest
+    LIVE_TRACE_LIMIT).
+    """
+    sim = session.simulation
+    events, start = sim.trace_since(max(0, since))
+    # A switch flooding a frame "sends" it out of every port in the VLAN,
+    # unplugged ones included (and drops it there): leave those out, as a
+    # capture on the cables would.
+    events = [e for e in events if not _unplugged_port_event(sim, e)]
+    return {"trace": _trace_to_list(events[-MAX_TRACE_PAGE:], sim),
+            "start": max(start, sim.trace_total - MAX_TRACE_PAGE),
+            "next": sim.trace_total}
 
 
 def add_live_link(session: SimulationSession, link: dict[str, Any]) -> None:
@@ -687,15 +713,75 @@ def _ping_result_to_dict(result: PingResult) -> dict[str, Any]:
     }
 
 
-def _trace_to_list(trace: list[SimulationEvent]) -> list[dict[str, Any]]:
-    """Convert a list of typed events to a list of JSON-safe dicts."""
+def _unplugged_port_event(sim, event) -> bool:
+    """A frame sent out of, or dropped at, a port with no cable."""
+    from simulator_core.events import FrameDropped, FrameTransmit
+    return (isinstance(event, (FrameTransmit, FrameDropped))
+            and event.interface_name is not None
+            and sim.topology.neighbours(event.device_id, event.interface_name) is None)
+
+
+#: Events a lab keeps for its packet trace (the oldest are dropped).
+LIVE_TRACE_LIMIT = 20_000
+#: Most events one trace request returns.
+MAX_TRACE_PAGE = 2_000
+
+
+def _frame_summary(frame) -> tuple[str, str]:
+    """(protocol, one-line description) of a frame, as a packet capture shows it."""
+    from simulator_core.frames import (
+        ARPMessage, DHCPMessage, DNSMessage, ICMPMessage, IPv4Packet, SyslogMessage,
+    )
+    tag = f" [VLAN {frame.vlan_tag}]" if getattr(frame, "vlan_tag", None) is not None else ""
+    if getattr(frame, "cdp_payload", None) is not None:
+        return "CDP", f"CDP from {frame.cdp_payload.device_id}{tag}"
+    if getattr(frame, "bpdu_payload", None) is not None:
+        return "STP", f"BPDU{tag}"
+    payload = frame.payload
+    if isinstance(payload, ARPMessage):
+        if payload.operation == ARPMessage.ARP_REQUEST:
+            return "ARP", f"who-has {payload.target_ip} tell {payload.sender_ip}{tag}"
+        return "ARP", f"{payload.sender_ip} is-at {payload.sender_mac.value}{tag}"
+    if isinstance(payload, IPv4Packet):
+        route = f"{payload.src} → {payload.dst}"
+        inner = payload.payload
+        if isinstance(inner, ICMPMessage):
+            kind = {ICMPMessage.ECHO_REQUEST: "echo request",
+                    ICMPMessage.ECHO_REPLY: "echo reply"}.get(inner.type, f"type {inner.type}")
+            return "ICMP", f"{kind} {route} seq={inner.sequence}{tag}"
+        if isinstance(inner, DHCPMessage):
+            offered = (f" ({inner.yiaddr})"
+                       if inner.msg_type in (DHCPMessage.OFFER, DHCPMessage.ACK) else "")
+            return "DHCP", f"{inner.name}{offered} {route}{tag}"
+        if isinstance(inner, DNSMessage):
+            return "DNS", f"{inner.summary} {route}{tag}"
+        if isinstance(inner, SyslogMessage):
+            return "Syslog", f"{route} {inner.text}{tag}"
+        return "IPv4", f"{route}{tag}"
+    return "Ethernet", f"{frame.src_mac.value} → {frame.dst_mac.value}{tag}"
+
+
+def _trace_to_list(trace: list[SimulationEvent], sim: Optional[Simulation] = None) -> list[dict[str, Any]]:
+    """
+    Convert a list of typed events to a list of JSON-safe dicts.  With the
+    simulation, each event also names its device by hostname, and frame
+    events say what the frame carries (``protocol`` and ``summary``).
+    """
     items: list[dict[str, Any]] = []
+    devices = sim.topology.devices if sim is not None else {}
     for event in trace:
         entry: dict[str, Any] = {
             "type": type(event).__name__,
             "time": event.time,
             "seq": event.seq,
         }
+        owner = (getattr(event, "device_id", None) or getattr(event, "switch_id", None)
+                 or getattr(event, "src_device_id", None))
+        if owner in devices:
+            entry["hostname"] = devices[owner].hostname
+        frame = getattr(event, "frame", None)
+        if frame is not None:
+            entry["protocol"], entry["summary"] = _frame_summary(frame)
         # Extract key fields without dumping the entire dataclass.
         for attr in ("device_id", "switch_id", "interface_name", "reason",
                       "mac_address", "ip_address", "vlan", "src_device_id",
