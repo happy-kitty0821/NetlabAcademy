@@ -96,6 +96,10 @@ class Simulation:
         Maximum number of events recorded in the trace.  When reached a
         :class:`~simulator_core.events.TraceLimitReached` sentinel is appended
         and further events are not recorded (the simulation continues).
+    rolling_trace:
+        Keep the newest *max_trace* events instead: when the trace is full
+        the oldest tenth is dropped.  A long-running lab (the web app) uses
+        this, and reads new events with :meth:`trace_since`.
     max_queue:
         Maximum depth of the event scheduler queue.
     max_nodes, max_links:
@@ -113,6 +117,7 @@ class Simulation:
         max_ticks: int = DEFAULT_MAX_TICKS,
         max_trace: int = DEFAULT_MAX_TRACE,
         max_queue: int = DEFAULT_MAX_QUEUE,
+        rolling_trace: bool = False,
     ) -> None:
         topology.validate()
 
@@ -133,6 +138,10 @@ class Simulation:
         self._lab_time: float = 0.0
         self._scheduler: EventScheduler = EventScheduler(max_depth=max_queue)
         self._trace: list[SimulationEvent] = []
+        self._rolling_trace: bool = rolling_trace
+        # Events dropped from the front of a rolling trace: the trace's first
+        # event is event number _trace_dropped of all recorded so far.
+        self._trace_dropped: int = 0
 
         # Device protocol objects keyed by device_id.
         self._hosts: dict[str, "Host"] = {}
@@ -237,6 +246,21 @@ class Simulation:
         return list(self._trace)
 
     @property
+    def trace_total(self) -> int:
+        """How many events have been recorded, including any dropped since."""
+        return self._trace_dropped + len(self._trace)
+
+    def trace_since(self, index: int) -> tuple[list[SimulationEvent], int]:
+        """
+        Events recorded from event number *index* on (``trace_total`` before
+        an action gives the events of that action), and the number of the
+        first one returned: higher than *index* when a rolling trace has
+        dropped the events in between.
+        """
+        start = max(index, self._trace_dropped)
+        return self._trace[start - self._trace_dropped:], start
+
+    @property
     def topology(self) -> Topology:
         """The working topology (not the reset snapshot)."""
         return self._topology
@@ -300,6 +324,7 @@ class Simulation:
         self._rng = random.Random(self._seed)
         self._scheduler.clear()
         self._trace.clear()
+        self._trace_dropped = 0
         self._topology = copy.deepcopy(self._topology_snapshot)
         self._hosts.clear()
         self._switches.clear()
@@ -918,6 +943,10 @@ class Simulation:
 
     def _record(self, event: SimulationEvent) -> None:
         """Append the event to the trace, enforcing the trace size cap."""
+        if len(self._trace) >= self._max_trace and self._rolling_trace:
+            drop = max(1, self._max_trace // 10)
+            del self._trace[:drop]
+            self._trace_dropped += drop
         if len(self._trace) >= self._max_trace:
             # Append a sentinel at most once per cap crossing.
             if not (self._trace and isinstance(self._trace[-1], TraceLimitReached)):

@@ -8,7 +8,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { PingResultData, TraceEvent, runPing } from "@/lib/simulation-api";
+import { PingResultData, runPing } from "@/lib/simulation-api";
 import { Badge } from "@/components/ui/Badge";
 import { CheckCircle2, XCircle, Activity } from "lucide-react";
 
@@ -16,7 +16,8 @@ interface PingPanelProps {
   sessionId: string | null;
   deviceId: string;          // the host that sends the pings
   hostname: string;
-  onTraceUpdate: (trace: TraceEvent[]) => void;
+  /** The ping ran: the packet trace reads its events. */
+  onTraceUpdate: () => void;
 }
 
 export function PingPanel({ sessionId, deviceId, hostname, onTraceUpdate }: PingPanelProps) {
@@ -35,7 +36,7 @@ export function PingPanel({ sessionId, deviceId, hostname, onTraceUpdate }: Ping
     try {
       const response = await runPing(sessionId, deviceId, targetIp.trim(), count);
       setResult(response.ping);
-      onTraceUpdate(response.trace);
+      onTraceUpdate();
     } catch (err) {
       const apiErr = err as { error?: { message?: string } };
       setError(apiErr?.error?.message ?? "Ping failed.");

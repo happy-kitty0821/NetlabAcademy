@@ -76,6 +76,26 @@ export interface TraceEvent {
   icmp_type?: string;
   sequence?: number;
   limit?: number;
+  /** The device's hostname (the trace feed adds it). */
+  hostname?: string;
+  /** Frame events: what the frame carries (ARP, ICMP, DHCP, DNS, Syslog, CDP, STP, ...). */
+  protocol?: string;
+  /** Frame events: one line, as a packet capture shows it. */
+  summary?: string;
+}
+
+/** New events since a point in the trace (see getTraceSince). */
+export interface TraceFeed {
+  trace: TraceEvent[];
+  /** Number of the first event returned (higher than asked when old events were dropped). */
+  start: number;
+  /** Ask for this number next time. */
+  next: number;
+}
+
+/** Events recorded from event number *since* on: everything that happened in the lab since. */
+export async function getTraceSince(sessionId: string, since: number): Promise<TraceFeed> {
+  return apiFetch<TraceFeed>(`/labs/simulations/${sessionId}/trace/?since=${since}`);
 }
 
 export interface PingResponse {
