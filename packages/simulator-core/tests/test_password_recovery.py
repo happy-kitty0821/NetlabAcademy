@@ -183,17 +183,22 @@ def test_neighbours_see_the_link_down_while_the_device_reboots(lab):
 
 
 def test_saved_config_restores_switch_state(lab):
-    """VLANs and switchports come back from a save, not just the passwords."""
+    """
+    Switchports come back from the saved config, not just the passwords.
+    VLANs are in flash:vlan.dat, so they reflect the latest changes, saved
+    or not, as on a 2960 in VTP server mode.
+    """
     sim, s = lab
-    _cfg(s["sw1"], "vlan 10", "name USERS", "exit",
+    _cfg(s["sw1"], "vlan 10", "name USERS", "vlan 30", "exit",
          "interface fa0/3", "switchport access vlan 10")
     _save(s["sw1"])
-    _cfg(s["sw1"], "no vlan 10")
+    _cfg(s["sw1"], "interface fa0/3", "switchport access vlan 30", "exit", "no vlan 10")
     s["sw1"].power_cycle()
     _boot_to_exec(s["sw1"], setup_dialog=False)
     s["sw1"].execute("enable")
-    assert "USERS" in s["sw1"].execute("show vlan brief")
     assert sim.topology.devices["sw1"].interfaces["FastEthernet0/3"].vlan == 10
+    vlans = s["sw1"].execute("show vlan brief")
+    assert "USERS" not in vlans and "VLAN0030" in vlans
 
 
 # ---------------------------------------------------------------------------
@@ -379,3 +384,98 @@ def test_console_is_quiet_while_booting(lab):
     assert s["sw1"].drain_console() == []
     s["sw1"].execute("boot")
     assert any("changed state to up" in m for m in s["sw1"].drain_console())
+
+
+# ---------------------------------------------------------------------------
+# The boot window without a console, and what a reload keeps
+# ---------------------------------------------------------------------------
+
+def test_boot_finishes_on_its_own_without_a_console(lab):
+    """Power cycled and the console closed: the device still comes back."""
+    from simulator_core.cli.boot import BOOT_WINDOW_SECONDS
+    sim, s = lab
+    _save(s["r1"])
+    s["r1"].power_cycle()
+    assert sim.is_offline("r1")
+    sim.advance_time(BOOT_WINDOW_SECONDS - 1)
+    assert sim.is_offline("r1") and s["r1"].boot_window
+    sim.advance_time(1)
+    assert not sim.is_offline("r1")
+    assert s["r1"].pending_input == "press_return"
+    assert any("Press RETURN to get started" in m for m in s["r1"].drain_console())
+
+
+def test_break_or_boot_cancels_the_boot_timer(lab):
+    sim, s = lab
+    s["r1"].power_cycle()
+    s["r1"].send_break()
+    sim.advance_time(60)
+    assert s["r1"].prompt() == "rommon 1 > "     # still in ROM monitor
+    s["sw1"].power_cycle()
+    s["sw1"].execute("")                            # the console continued it
+    sim.advance_time(60)
+    assert s["sw1"].pending_input == "setup_dialog"
+
+
+def test_typing_during_the_boot_window_is_ignored(lab):
+    sim, s = lab
+    s["r1"].power_cycle()
+    assert s["r1"].execute("enable") == ""
+    assert s["r1"].boot_window                     # still booting
+    s["r1"].send_break()
+    assert s["r1"].prompt() == "rommon 1 > "
+
+
+def test_reload_starts_learned_tables_empty(lab):
+    from ipaddress import IPv4Address
+    from simulator_core.l2.dhcp_snooping import SnoopingBinding
+    from simulator_core.l2.port_security import (
+        SECURE_DYNAMIC, SECURE_STICKY, SecureAddress)
+    from simulator_core.l3.dhcp import DHCPBinding
+    sim, s = lab
+    _cfg(s["r1"], "ip dhcp pool LAN", "network 192.168.1.0 255.255.255.0")
+    _cfg(s["sw1"], "ip dhcp snooping", "ip dhcp snooping vlan 1",
+         "ip arp inspection vlan 1",
+         "ip source binding 0050.7966.6802 vlan 1 192.168.1.20 interface fa0/4",
+         "interface fa0/3", "switchport mode access", "switchport port-security",
+         "switchport port-security maximum 3")
+    router, switch = sim.get_router("r1"), sim.get_switch("sw1")
+    ip = IPv4Address("192.168.1.11")
+    router.dhcp.bindings[ip] = DHCPBinding(ip, "0050.7966.6801", "LAN", None)
+    router.dhcp.received["DHCPDISCOVER"] = 1
+    switch.snooping.bindings[("00:50:79:66:68:01", 1)] = SnoopingBinding(
+        "00:50:79:66:68:01", ip, 1, "FastEthernet0/3", None)
+    switch.dai.stats_for(1).dropped = 7
+    psec = switch.port_security_config("FastEthernet0/3")
+    psec.addresses[("00:50:79:66:68:01", 1)] = SecureAddress(SECURE_DYNAMIC)
+    psec.addresses[("00:50:79:66:68:09", 1)] = SecureAddress(SECURE_STICKY)
+    _save(s["r1"])
+    _save(s["sw1"])
+
+    for dev in ("r1", "sw1"):
+        s[dev].power_cycle()
+        _boot_to_exec(s[dev], setup_dialog=False)
+    router, switch = sim.get_router("r1"), sim.get_switch("sw1")
+    assert router.dhcp.bindings == {} and router.dhcp.received["DHCPDISCOVER"] == 0
+    assert "LAN" in router.dhcp.pools                     # the pool is config
+    assert switch.snooping.bindings == {}
+    assert len(switch.snooping.static) == 1               # ip source binding stays
+    assert switch.dai.stats == {}
+    kinds = [a.kind for a in switch.port_security_config("FastEthernet0/3").addresses.values()]
+    assert kinds == [SECURE_STICKY]
+
+
+def test_vlans_survive_switch_password_recovery(lab):
+    """VLANs are in flash:vlan.dat, not in config.text."""
+    sim, s = lab
+    _cfg(s["sw1"], "vlan 10", "name USERS", "vlan 20")
+    _save(s["sw1"])
+    sw = s["sw1"]
+    sw.power_cycle()
+    sw.send_break()
+    for cmd in ("flash_init", "rename flash:config.text flash:config.old"):
+        sw.execute(cmd)
+    _ios_loaded(sw, sw.execute("boot"), setup_dialog=True)
+    sw.execute("enable")
+    out = sw.execute("show vlan brief")
+    assert "USERS" in out and "VLAN0020" in out

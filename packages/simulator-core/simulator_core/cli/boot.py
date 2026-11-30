@@ -42,6 +42,11 @@ from simulator_core.device_config import CONFREG_IGNORE_CONFIG, SavedConfig
 _SWITCH_IMAGE = "c2960-lanbasek9-mz.150-2.SE4.bin"
 _ROUTER_IMAGE = "c2900-universalk9-mz.SPA.151-4.M4.bin"
 
+# Lab seconds a booting device waits for Break / the Mode button before IOS
+# loads by itself.  The web console continues the boot after 8 s, so this
+# only fires when no console is open to do it.
+BOOT_WINDOW_SECONDS = 10.0
+
 # pending_input states owned by this module, with their prompts.
 BOOT_PROMPTS = {
     "reload_save": "System configuration has been modified. Save? [yes/no]: ",
@@ -245,6 +250,10 @@ class BootCommands:
         self.boot_loader = None
         self._session_started = True
         self.pending_input = "boot_window"
+        # The boot carries on by itself when the window passes, whether or
+        # not a console is open (the web console continues it a little
+        # sooner, after BOOT_WINDOW_MS).
+        self.simulation.set_boot_timer(self.device_id, BOOT_WINDOW_SECONDS, self._boot_timeout)
         if self._is_switch_device():
             switch = self._get_switch()
             mac = switch._base_mac if switch is not None else "00:00:00:00:00:01"
@@ -264,6 +273,11 @@ class BootCommands:
             "[Send Break now to stop in ROM monitor (rommon).]"
         )
 
+    def _boot_timeout(self) -> None:
+        """The boot window passed with no console continuing it: IOS loads."""
+        if self.pending_input == "boot_window":
+            self._console_backlog.append(self._finish_boot().strip("\n"))
+
     def send_break(self) -> str:
         """
         Break (router) or the Mode button (switch).  It only has an effect
@@ -273,6 +287,7 @@ class BootCommands:
         if self.pending_input != "boot_window":
             return ""
         self.pending_input = None
+        self.simulation.cancel_boot_timer(self.device_id)
         if self._is_switch_device():
             self.boot_loader = "switch"
             self._flash_ready = False
@@ -290,6 +305,7 @@ class BootCommands:
 
     def _finish_boot(self) -> str:
         """Load IOS and the startup-config (unless told to ignore it)."""
+        self.simulation.cancel_boot_timer(self.device_id)
         config = self._get_config()
         config.config_register = config.next_config_register
         self.boot_loader = None
@@ -329,8 +345,10 @@ class BootCommands:
             self.pending_input = None
             return ""
         if kind == "boot_window":
-            # Nothing interrupted the boot: IOS loads.
-            return self._finish_boot()
+            # The web console sends an empty line when the window passes:
+            # nothing interrupted the boot, IOS loads.  Anything typed
+            # while the device boots is ignored, as on a real console.
+            return self._finish_boot() if value == "" else ""
         if kind == "setup_dialog":
             if answer in ("n", "no"):
                 self.pending_input = "press_return"

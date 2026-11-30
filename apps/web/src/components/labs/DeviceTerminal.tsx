@@ -202,7 +202,9 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
       loadingRef.current = true;
       try {
         const res = await sendCLISignal(sessionId, device.id, action);
-        if (action === "break" && !booting && !res.output) {
+        // Already in the boot loader (rommon / switch:): Break does nothing.
+        const inLoader = /^(rommon \d+ >|switch:)/.test(res.prompt);
+        if (action === "break" && !booting && !inLoader && !res.output) {
           writeLine(`${C.gray}(Break only has an effect while the device boots: ` +
             `power cycle it, then send Break before IOS loads.)${C.reset}`);
         }

@@ -105,6 +105,9 @@ class CLISession(
     history: list[str] = field(default_factory=list)
     # Interfaces selected by 'interface range'; empty for a single interface.
     current_range: list[str] = field(default_factory=list)
+    # Console output produced without a command (a boot that finished on
+    # its own), printed by the next drain_console.
+    _console_backlog: list[str] = field(default_factory=list)
 
     def drain_console(self) -> list[str]:
         """
@@ -112,14 +115,15 @@ class CLISession(
         order (IOS prints them asynchronously on the console line).  Returns
         nothing when console logging is off ("no logging console").
         """
+        backlog, self._console_backlog = self._console_backlog, []
         entries = self.simulation.syslog_since(self._syslog_cursor, self.device_id)
         self._syslog_cursor = self.simulation.syslog_last_seq
         if self.booting:
-            return []   # IOS is not running: nothing logs to the console
+            return backlog   # IOS is not running: nothing logs to the console
         config = self._get_config()
         if config is not None and not config.logging_enabled:
-            return []
-        return [e.text for e in entries]
+            return backlog
+        return backlog + [e.text for e in entries]
 
     @property
     def booting(self) -> bool:

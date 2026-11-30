@@ -51,6 +51,44 @@ _RUNTIME_ATTRS = (
 )
 
 
+def _reset_learned(proto) -> None:
+    """
+    Empty what a device learns while it runs, so a reload starts clean:
+    MAC / ARP tables, CDP neighbours, DHCP server leases and counters,
+    DHCP snooping bindings (``ip source binding`` entries are
+    configuration and stay), DAI statistics, rate-limit windows and
+    dynamically learned port-security addresses (sticky and configured
+    ones are configuration and stay).
+    """
+    from simulator_core.l2.port_security import SECURE_DYNAMIC
+    for attr in _RUNTIME_ATTRS:
+        value = getattr(proto, attr, None)
+        if hasattr(value, "clear"):
+            value.clear()
+    cdp = getattr(proto, "cdp_manager", None)
+    if cdp is not None:
+        cdp.clear()
+    dhcp = getattr(proto, "dhcp", None)
+    if dhcp is not None:
+        dhcp.clear_bindings()
+        dhcp.clear_conflicts()
+        for counters in (dhcp.received, dhcp.sent):
+            for key in counters:
+                counters[key] = 0
+    snooping = getattr(proto, "snooping", None)
+    if snooping is not None:
+        snooping.bindings.clear()
+        snooping._counts.clear()
+    dai = getattr(proto, "dai", None)
+    if dai is not None:
+        dai.stats.clear()
+        dai._counts.clear()
+    for psec in getattr(proto, "_psec", {}).values():
+        psec.remove_kind(SECURE_DYNAMIC)
+        psec.violation_count = 0
+        psec.last_source = None
+
+
 def _memo(sim: "Simulation") -> dict[int, Any]:
     # Protocol objects point back at the simulation (and through it the
     # topology); those are shared, never copied.
@@ -79,13 +117,15 @@ def load(sim: "Simulation", device_id: str, snapshot: Optional[DeviceSnapshot]) 
     """
     Make *snapshot* the device's running configuration; ``None`` loads the
     device as the lab started it (no configuration).  NVRAM contents carry
-    over, run-time tables (MAC, ARP, CDP neighbours) start empty, and line
+    over, as does a switch's VLAN database (vlan.dat); what the device
+    learned at run time starts empty (see ``_reset_learned``); line
     protocol, routes and the spanning tree are recomputed.
     """
     from simulator_core.devices.router import Router
     from simulator_core.devices.switch import Switch
 
     old = sim.topology.devices[device_id]
+    old_proto = _protocol(sim, device_id)
     if snapshot is not None:
         fresh = copy.deepcopy(snapshot, _memo(sim))
         device, proto = fresh.device, fresh.protocol
@@ -112,15 +152,14 @@ def load(sim: "Simulation", device_id: str, snapshot: Optional[DeviceSnapshot]) 
         proto = sim._routers[device_id]
 
     if proto is not None:
-        for attr in _RUNTIME_ATTRS:
-            value = getattr(proto, attr, None)
-            if hasattr(value, "clear"):
-                value.clear()
+        _reset_learned(proto)
         cdp = getattr(proto, "cdp_manager", None)
         if cdp is not None:
-            cdp._neighbors.clear()
-            cdp._last_seen.clear()
             cdp.hostname = device.hostname
+        if old_proto is not None and device.model == DeviceModel.SWITCH:
+            # VLANs live in flash:vlan.dat on a 2960, not in the
+            # configuration: they survive a reload and password recovery.
+            proto._vlans = dict(old_proto._vlans)
     for key in [k for k in sim._cdp_last_tx if k[0] == device_id]:
         del sim._cdp_last_tx[key]
     sim.refresh_interface_states()

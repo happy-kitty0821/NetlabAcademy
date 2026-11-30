@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import copy
 import random
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from simulator_core.events import (
     FrameArrival,
@@ -141,6 +141,9 @@ class Simulation:
         # Devices that are powered off or reloading (in the boot loader):
         # their ports are down, so their neighbours see the links go down.
         self._offline: set[str] = set()
+        # Booting devices: lab time their boot window ends, and what then
+        # continues the boot (see set_boot_timer).
+        self._boot_timers: dict[str, tuple[float, Callable[[], None]]] = {}
         # Generation counter per switch for BPDUHelloEvent cancellation.
         # Incrementing a switch's generation invalidates all previously
         # scheduled BPDUHelloEvents for that switch (stale-event guard).
@@ -187,11 +190,23 @@ class Simulation:
         if seconds <= 0:
             return
         self._lab_time += seconds
+        for device_id, (deadline, on_expiry) in sorted(self._boot_timers.items()):
+            if deadline <= self._lab_time:
+                del self._boot_timers[device_id]
+                on_expiry()
         for switch in self._switches.values():
             switch.age_mac_table(self._lab_time)
             switch.age_port_security(self._lab_time)
         self._recover_err_disabled()
         self.run_cdp()
+
+    def set_boot_timer(self, device_id: str, seconds: float,
+                       on_expiry: Callable[[], None]) -> None:
+        """Call *on_expiry* once *seconds* of lab time pass (a boot window)."""
+        self._boot_timers[device_id] = (self._lab_time + seconds, on_expiry)
+
+    def cancel_boot_timer(self, device_id: str) -> None:
+        self._boot_timers.pop(device_id, None)
 
     # ------------------------------------------------------------------
     # Err-disable
@@ -287,6 +302,7 @@ class Simulation:
         self._switches.clear()
         self._routers.clear()
         self._offline.clear()
+        self._boot_timers.clear()
         # Increment all existing generations so queued BPDUHelloEvents become stale.
         for dev_id in list(self._hello_generation):
             self._hello_generation[dev_id] += 1
