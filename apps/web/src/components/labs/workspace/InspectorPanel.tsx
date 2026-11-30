@@ -15,7 +15,8 @@ import { Cable, ChevronRight, Pencil, Terminal, Trash2 } from "lucide-react";
 import type { DeviceNode } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import { cablePorts, portOn, usedPorts } from "@/lib/edgeLabels";
-import { getDeviceState, type DeviceState } from "@/lib/simulation-api";
+import { getDeviceState, type DeviceState, type LiveState } from "@/lib/simulation-api";
+import { LINK_STYLE } from "@/components/labs/FlowEdge";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
 
 export type Selection = { kind: "lab" } | { kind: "node"; id: string } | { kind: "edge"; id: string };
@@ -27,8 +28,10 @@ interface InspectorProps {
   labName:       string | null;
   simState:      SimState;
   sessionId:     string | null;
-  /** Changes whenever new syslog arrives, to refresh live link states. */
+  /** Changes whenever new syslog or live state arrives, to refresh port states. */
   refreshKey:    number;
+  /** The running lab's live state (hostnames, host addresses, booting). */
+  live?:         LiveState | null;
   onSelect:      (s: Selection) => void;
   onOpenConsole: (deviceId: string) => void;
   onEditNode:    (node: DeviceNode) => void;
@@ -108,7 +111,13 @@ function ActionButton({ onClick, disabled, icon: Icon, children, danger }: {
   );
 }
 
-function LabView({ nodes, edges, labName, simState, onSelect }: InspectorProps) {
+/** A device's name as the running lab knows it (a console "hostname" wins). */
+function nameOf(n: DeviceNode | undefined, live?: LiveState | null): string {
+  if (!n) return "";
+  return String(live?.devices[n.id]?.hostname || n.data.hostname);
+}
+
+function LabView({ nodes, edges, labName, simState, live, onSelect }: InspectorProps) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   return (
     <>
@@ -122,7 +131,7 @@ function LabView({ nodes, edges, labName, simState, onSelect }: InspectorProps) 
               <li key={n.id}>
                 <button onClick={() => onSelect({ kind: "node", id: n.id })}
                   className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs hover:bg-surface">
-                  <span className="font-medium">{n.data.hostname}</span>
+                  <span className="font-medium">{nameOf(n, live)}</span>
                   <span className="flex items-center gap-1 text-fg-subtle">{modelName(n)} <ChevronRight size={11} /></span>
                 </button>
               </li>
@@ -142,7 +151,7 @@ function LabView({ nodes, edges, labName, simState, onSelect }: InspectorProps) 
               <li key={e.id}>
                 <button onClick={() => onSelect({ kind: "edge", id: e.id })}
                   className="w-full rounded px-2 py-1 text-left font-mono text-[11px] hover:bg-surface">
-                  {byId.get(e.source)?.data.hostname} {portOn(e, e.source)} ↔ {byId.get(e.target)?.data.hostname} {portOn(e, e.target)}
+                  {nameOf(byId.get(e.source), live)} {portOn(e, e.source)} ↔ {nameOf(byId.get(e.target), live)} {portOn(e, e.target)}
                 </button>
               </li>
             ))}
@@ -153,8 +162,12 @@ function LabView({ nodes, edges, labName, simState, onSelect }: InspectorProps) 
   );
 }
 
-function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, onOpenConsole, onEditNode }: InspectorProps & { node: DeviceNode }) {
+function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, onOpenConsole, onEditNode }: InspectorProps & { node: DeviceNode }) {
   const running = simState === "running";
+  const now = running ? live?.devices[node.id] : undefined;
+  // While the lab runs, a host's address as it is now (console or DHCP).
+  const ip = now ? now.ip : node.data.ip;
+  const gateway = now ? now.gateway : node.data.gateway;
   const states = useDeviceStates([node.id], sessionId, running, refreshKey);
   const used = useMemo(() => usedPorts(node.id, nodes, edges), [node.id, nodes, edges]);
   const ports = cablePorts(node);
@@ -163,15 +176,16 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, onOpenC
 
   return (
     <>
-      <Header title={String(node.data.hostname)} subtitle={modelName(node)} />
+      <Header title={String(now?.hostname || node.data.hostname)}
+        subtitle={now?.booting ? `${modelName(node)} · booting` : modelName(node)} />
       <div className="flex gap-2 border-b border-overlay px-4 py-2.5">
         <ActionButton onClick={() => onOpenConsole(node.id)} icon={Terminal}>Console</ActionButton>
         <ActionButton onClick={() => onEditNode(node)} icon={Pencil}>Edit</ActionButton>
       </div>
-      {node.data.ip && (
-        <Section title="Addressing">
-          <p className="font-mono text-xs">{node.data.ip}</p>
-          {node.data.gateway && <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {node.data.gateway}</p>}
+      {ip && (
+        <Section title={now?.dhcp ? "Addressing · from DHCP" : "Addressing"}>
+          <p className="font-mono text-xs">{ip}</p>
+          {gateway && <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {gateway}</p>}
           {node.data.dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {node.data.dns}</p>}
         </Section>
       )}
@@ -199,8 +213,9 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, onOpenC
   );
 }
 
-function EdgeView({ edge, nodes, simState, sessionId, refreshKey, onDeleteEdge, onSelect }: InspectorProps & { edge: Edge }) {
+function EdgeView({ edge, nodes, simState, sessionId, refreshKey, live, onDeleteEdge, onSelect }: InspectorProps & { edge: Edge }) {
   const running = simState === "running";
+  const liveLink = running ? live?.links[edge.id] : undefined;
   const a = nodes.find((n) => n.id === edge.source);
   const b = nodes.find((n) => n.id === edge.target);
   const states = useDeviceStates([edge.source, edge.target], sessionId, running, refreshKey);
@@ -210,15 +225,19 @@ function EdgeView({ edge, nodes, simState, sessionId, refreshKey, onDeleteEdge, 
   ];
   return (
     <>
-      <Header title="Link" subtitle={`${a?.data.hostname} ↔ ${b?.data.hostname}`} />
+      <Header title="Link" subtitle={`${nameOf(a, live)} ↔ ${nameOf(b, live)}`} />
       <Section title="Endpoints">
         {ends.map(({ node, port }, i) => {
-          const st = node ? linkState(states[node.id], port) : null;
+          // The live link state also knows spanning tree (blocking ends).
+          const end = liveLink ? (i === 0 ? liveLink.a : liveLink.b) : undefined;
+          const st = end
+            ? { label: LINK_STYLE[end].label, color: "", style: { color: LINK_STYLE[end].color } }
+            : node ? linkState(states[node.id], port) : null;
           return (
             <button key={i} onClick={() => node && onSelect({ kind: "node", id: node.id })}
               className="-mx-2 flex w-[calc(100%+16px)] items-center justify-between rounded px-2 py-1.5 text-left text-xs hover:bg-surface">
-              <span><span className="font-medium">{node?.data.hostname}</span> <span className="font-mono text-fg-muted">{port}</span></span>
-              {running && st ? <span className={st.color}>{st.label}</span> : null}
+              <span><span className="font-medium">{nameOf(node, live)}</span> <span className="font-mono text-fg-muted">{port}</span></span>
+              {running && st ? <span className={st.color} style={"style" in st ? st.style : undefined}>{st.label}</span> : null}
             </button>
           );
         })}

@@ -9,8 +9,11 @@
  * visible and clickable.  The interface at each end is labelled just
  * outside the device it belongs to.
  *
- * Colour follows the lab: grey while stopped, green while running, blue
- * when selected.
+ * Colour follows the lab: grey while stopped, blue when selected; while
+ * it runs, the link's live state (the worse of its two ends): green up,
+ * amber dashed when spanning tree blocks it, red down or err-disabled, grey
+ * dashed shut down.  Each port label takes the colour of its own end, so
+ * the blocked or shut-down end is the one that stands out.
  */
 
 import { useContext } from "react";
@@ -23,7 +26,18 @@ import {
   type EdgeProps,
   type InternalNode,
 } from "@xyflow/react";
-import { LabRunningContext, NODE_TILE } from "./FlowNodes";
+import { LabRunningContext, NODE_TILE, useLiveLink } from "./FlowNodes";
+import type { PortLiveState } from "@/lib/simulation-api";
+
+/** Line colour and dash for each live state, also used by the canvas legend. */
+export const LINK_STYLE: Record<PortLiveState, { color: string; dash?: string; label: string }> = {
+  "up":           { color: "var(--status-success)", label: "up" },
+  "learning":     { color: "var(--status-warning)", dash: "6 4", label: "STP learning" },
+  "blocking":     { color: "var(--status-warning)", dash: "6 4", label: "STP blocking" },
+  "down":         { color: "var(--status-error)", label: "down" },
+  "err-disabled": { color: "var(--status-error)", dash: "2 4", label: "err-disabled" },
+  "admin-down":   { color: "var(--text-muted)", dash: "6 4", label: "shut down" },
+};
 
 export interface EdgeData extends Record<string, unknown> {
   labelA?: string;
@@ -73,6 +87,7 @@ function PortLabel({ x, y, text, color }: { x: number; y: number; text: string; 
 
 export function LabEdge({ id, source, target, data, selected }: EdgeProps<LabEdgeType>) {
   const running = useContext(LabRunningContext);
+  const live = useLiveLink(id);
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
   const [index, count] = useParallel(id, source, target);
@@ -107,8 +122,15 @@ export function LabEdge({ id, source, target, data, selected }: EdgeProps<LabEdg
   const labelA = data?.labelA ?? "";
   const labelB = data?.labelB ?? "";
 
-  const color = selected ? "var(--accent-primary)" : running ? "var(--status-success)" : "var(--text-secondary)";
-  const labelColor = selected ? "var(--accent-primary)" : "var(--text-primary)";
+  const style = running && live ? LINK_STYLE[live.state] : undefined;
+  const color = selected ? "var(--accent-primary)"
+    : style ? style.color : running ? "var(--status-success)" : "var(--text-secondary)";
+  // Each label shows its own end: the blocked / down / shut end stands out.
+  const endColor = (end?: PortLiveState) =>
+    selected ? "var(--accent-primary)"
+      : running && end && end !== "up" ? LINK_STYLE[end].color : "var(--text-primary)";
+  const colorA = endColor(live?.a);
+  const colorB = endColor(live?.b);
 
   return (
     <>
@@ -119,13 +141,14 @@ export function LabEdge({ id, source, target, data, selected }: EdgeProps<LabEdg
         style={{
           stroke: color,
           strokeWidth: selected ? 3 : 2,
+          strokeDasharray: style?.dash,
           strokeLinecap: "round",
           transition: "stroke 0.2s",
         }}
       />
       <EdgeLabelRenderer>
-        {labelA && <PortLabel x={sx + ux * along} y={sy + uy * along} text={labelA} color={labelColor} />}
-        {labelB && <PortLabel x={tx - ux * along} y={ty - uy * along} text={labelB} color={labelColor} />}
+        {labelA && <PortLabel x={sx + ux * along} y={sy + uy * along} text={labelA} color={colorA} />}
+        {labelB && <PortLabel x={tx - ux * along} y={ty - uy * along} text={labelB} color={colorB} />}
       </EdgeLabelRenderer>
     </>
   );

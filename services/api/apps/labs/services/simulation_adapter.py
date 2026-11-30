@@ -481,6 +481,75 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
     return get_server_services(session, device_id)
 
 
+# ---------------------------------------------------------------------------
+# Live state for the canvas
+# ---------------------------------------------------------------------------
+
+#: Port states the canvas draws, most severe first (a link shows its worse end).
+_PORT_ORDER = ("admin-down", "err-disabled", "down", "blocking", "learning", "up")
+
+
+def _port_live_state(sim, device_id: str, name: str) -> str:
+    """
+    What a cabled port is doing, for the canvas: "up", "down", "admin-down"
+    (shutdown), "err-disabled", or on a switch "blocking" / "learning" when
+    spanning tree forwards none of the VLANs the port carries.
+    """
+    from simulator_core.l2.stp import PortState
+    device = sim.topology.devices.get(device_id)
+    iface = device.interfaces.get(name) if device is not None else None
+    if iface is None or sim.is_offline(device_id):
+        return "down"
+    if iface.err_disabled:
+        return "err-disabled"
+    if iface.admin_state == InterfaceState.DOWN:
+        return "admin-down"
+    if iface.oper_state != InterfaceState.UP:
+        return "down"
+    if device.model != DeviceModel.SWITCH or not iface.is_physical_switchport:
+        return "up"
+    switch = sim.get_switch(device_id)
+    # A bundled EtherChannel member runs spanning tree as its port-channel.
+    stp_name = f"Po{iface.channel_group}" if iface.in_bundle else name
+    carried = [v for v in sorted(switch.vlans) if switch._port_carries_vlan(name, v)]
+    if not carried:
+        return "up"     # e.g. an access port in a VLAN that is not in the database
+    states = [switch.stp.get_port_state(stp_name, v) for v in carried]
+    if any(s == PortState.FORWARDING for s in states):
+        return "up"
+    if any(s in (PortState.LISTENING, PortState.LEARNING) for s in states):
+        return "learning"
+    return "blocking"
+
+
+def get_live_state(session: SimulationSession) -> dict[str, Any]:
+    """
+    What the canvas shows while the lab runs: each device's current
+    hostname, a host's address (static or from DHCP), whether a device is
+    booting (power cycle, reload, boot loader), and each link's state at
+    both ends.
+    """
+    sim = session.simulation
+    devices: dict[str, Any] = {}
+    for dev_id, device in sim.topology.devices.items():
+        entry: dict[str, Any] = {"hostname": device.hostname,
+                                 "booting": sim.is_offline(dev_id)}
+        if device.model == DeviceModel.HOST:
+            iface = next((i for i in device.interfaces.values()
+                          if not (i.is_loopback or i.is_svi or i.is_subinterface)), None)
+            entry["ip"] = str(iface.ip_config) if iface is not None and iface.ip_config else None
+            entry["gateway"] = iface.default_gateway if iface is not None else None
+            entry["dhcp"] = sim.get_host(dev_id).dhcp_enabled
+        devices[dev_id] = entry
+    links: dict[str, Any] = {}
+    for link in sim.topology.links:
+        a = _port_live_state(sim, *link.endpoint_a)
+        b = _port_live_state(sim, *link.endpoint_b)
+        worst = min((a, b), key=_PORT_ORDER.index)
+        links[link.id] = {"state": worst, "a": a, "b": b}
+    return {"devices": devices, "links": links}
+
+
 def get_device_state(session: SimulationSession, device_id: str) -> dict[str, Any]:
     """Return inspectable state for a device (interfaces, ARP cache, MAC table)."""
     sim = session.simulation

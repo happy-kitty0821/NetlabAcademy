@@ -7,7 +7,11 @@
  * label underneath, like the Cisco Modeling Labs workbench:
  *
  *  - a state badge on the tile's corner: grey square = stopped, green
- *    check = started (the lab is running);
+ *    check = started (the lab is running), amber = booting (power cycle,
+ *    reload, boot loader);
+ *  - while the lab runs, the label and a host's address follow the live
+ *    simulation (a hostname or address changed in the console, an address
+ *    from DHCP), not the lab document;
  *  - links attach to the centre of the tile (see FlowEdge), so a node has
  *    no visible ports.  Hovering a node shows a small connector on the
  *    tile's right edge: drag it onto another device to create a link.
@@ -17,6 +21,7 @@
 import { createContext, useContext } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { DeviceNode } from "@/lib/deviceTypes";
+import type { LiveDevice, LiveLink, LiveState } from "@/lib/simulation-api";
 
 /** Size of the icon tile, in px.  FlowEdge uses it to find the tile centre. */
 export const NODE_TILE = 52;
@@ -42,6 +47,17 @@ const C = {
 
 /** True while the lab simulation is running (drives the node state badge). */
 export const LabRunningContext = createContext(false);
+
+/** The running lab's live state (null while stopped or not loaded yet). */
+export const LiveStateContext = createContext<LiveState | null>(null);
+
+export function useLiveDevice(id: string): LiveDevice | undefined {
+  return useContext(LiveStateContext)?.devices[id];
+}
+
+export function useLiveLink(id: string): LiveLink | undefined {
+  return useContext(LiveStateContext)?.links[id];
+}
 
 // ── Glyphs (white line art on the tile, 40×40 grid) ───────────────────────────
 
@@ -129,24 +145,28 @@ export function DeviceTile({ kind, size = NODE_TILE }: { kind: DeviceKind; size?
 
 // ── State badge ───────────────────────────────────────────────────────────────
 
-function StateBadge() {
+function StateBadge({ booting }: { booting?: boolean }) {
   const running = useContext(LabRunningContext);
+  const label = !running ? "Stopped" : booting ? "Booting" : "Started";
   return (
     <span
-      title={running ? "Started" : "Stopped"}
-      aria-label={running ? "Started" : "Stopped"}
+      title={label}
+      aria-label={label}
       style={{
         position: "absolute", top: -6, right: -6, width: 16, height: 16, borderRadius: "50%",
-        background: running ? C.started : C.stopped, border: "2px solid #ffffff",
+        background: !running ? C.stopped : booting ? C.warn : C.started, border: "2px solid #ffffff",
         display: "flex", alignItems: "center", justifyContent: "center",
         transition: "background 0.2s",
       }}
     >
       <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-        {running
-          ? <polyline points="1.2,4.2 3.2,6 6.8,1.8" fill="none" stroke="#fff" strokeWidth="1.6"
-              strokeLinecap="round" strokeLinejoin="round" />
-          : <rect x="1.8" y="1.8" width="4.4" height="4.4" rx="0.6" fill="#fff" />}
+        {!running
+          ? <rect x="1.8" y="1.8" width="4.4" height="4.4" rx="0.6" fill="#fff" />
+          : booting
+            ? <path d="M4 1.2 V3.6 M2.1 2.3 A2.6 2.6 0 1 0 5.9 2.3" fill="none" stroke="#fff"
+                strokeWidth="1.4" strokeLinecap="round" />
+            : <polyline points="1.2,4.2 3.2,6 6.8,1.8" fill="none" stroke="#fff" strokeWidth="1.6"
+                strokeLinecap="round" strokeLinejoin="round" />}
       </svg>
     </span>
   );
@@ -160,8 +180,8 @@ const centreHandle: React.CSSProperties = {
   transform: "translate(-50%, -50%)",
 };
 
-function DeviceNodeView({ kind, label, sub, subTone, selected }: {
-  kind: DeviceKind; label: string; sub?: string; subTone?: "warn"; selected?: boolean;
+function DeviceNodeView({ kind, label, sub, subTone, selected, booting }: {
+  kind: DeviceKind; label: string; sub?: string; subTone?: "warn"; selected?: boolean; booting?: boolean;
 }) {
   return (
     <div className="lab-node" style={{
@@ -175,7 +195,7 @@ function DeviceNodeView({ kind, label, sub, subTone, selected }: {
         transition: "box-shadow 0.15s",
       }}>
         <DeviceTile kind={kind} />
-        <StateBadge />
+        <StateBadge booting={booting} />
         {/* Link anchor and drop target: the tile centre (never starts a drag). */}
         <Handle id="c" type="source" position={Position.Top}
           isConnectableStart={false} style={centreHandle} />
@@ -203,33 +223,53 @@ function DeviceNodeView({ kind, label, sub, subTone, selected }: {
   );
 }
 
-function hostSub(data: DeviceNode["data"]): { sub: string; subTone?: "warn" } {
-  const ip = data.ip ? String(data.ip) : "";
+function hostSub(data: DeviceNode["data"], live?: LiveDevice): { sub: string; subTone?: "warn" } {
+  // While the lab runs, the address the host has now (console or DHCP).
+  const ip = live ? (live.ip ?? "") : data.ip ? String(data.ip) : "";
   // An unaddressed PC is fine (it can be set from its console), so this is
   // a plain note, not a warning.
-  return ip.includes("/") ? { sub: ip } : { sub: "no IP" };
+  if (!ip.includes("/")) return { sub: "no IP" };
+  return { sub: live?.dhcp ? `${ip} (DHCP)` : ip };
+}
+
+/** Props every device tile shares: live hostname, booting badge, selection. */
+function useTile(id: string, data: DeviceNode["data"], fallback: string, selected?: boolean) {
+  const live = useLiveDevice(id);
+  return {
+    live,
+    common: {
+      label: String(live?.hostname || data.hostname || fallback),
+      booting: live?.booting,
+      selected,
+    },
+  };
 }
 
 // ── Exported node components ──────────────────────────────────────────────────
 
-export function PcNode({ data, selected }: NodeProps<DeviceNode>) {
-  return <DeviceNodeView kind="pc" label={String(data.hostname || "PC")} selected={selected} {...hostSub(data)} />;
+export function PcNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { live, common } = useTile(id, data, "PC", selected);
+  return <DeviceNodeView kind="pc" {...common} {...hostSub(data, live)} />;
 }
 
-export function LaptopNode({ data, selected }: NodeProps<DeviceNode>) {
-  return <DeviceNodeView kind="laptop" label={String(data.hostname || "Laptop")} selected={selected} {...hostSub(data)} />;
+export function LaptopNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { live, common } = useTile(id, data, "Laptop", selected);
+  return <DeviceNodeView kind="laptop" {...common} {...hostSub(data, live)} />;
 }
 
-export function ServerNode({ data, selected }: NodeProps<DeviceNode>) {
-  return <DeviceNodeView kind="server" label={String(data.hostname || "Server")} selected={selected} {...hostSub(data)} />;
+export function ServerNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { live, common } = useTile(id, data, "Server", selected);
+  return <DeviceNodeView kind="server" {...common} {...hostSub(data, live)} />;
 }
 
-export function Switch2960Node({ data, selected }: NodeProps<DeviceNode>) {
-  return <DeviceNodeView kind="switch-l2" label={String(data.hostname || "SW1")} selected={selected} />;
+export function Switch2960Node({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { common } = useTile(id, data, "SW1", selected);
+  return <DeviceNodeView kind="switch-l2" {...common} />;
 }
 
-export function Router2911Node({ data, selected }: NodeProps<DeviceNode>) {
-  return <DeviceNodeView kind="router" label={String(data.hostname || "R1")} selected={selected} />;
+export function Router2911Node({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { common } = useTile(id, data, "R1", selected);
+  return <DeviceNodeView kind="router" {...common} />;
 }
 
 export const nodeTypes = {
