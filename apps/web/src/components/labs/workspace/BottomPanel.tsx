@@ -235,7 +235,8 @@ function ConsolePane({ node, sessionId, onTraceUpdate }: {
     <>
       {node.data.model === "host" && (
         <div className="shrink-0 border-b border-line bg-surface px-3 py-1.5">
-          <PingPanel sessionId={sessionId} onTraceUpdate={onTraceUpdate} />
+          <PingPanel sessionId={sessionId} deviceId={node.id} hostname={String(node.data.hostname ?? node.id)}
+            onTraceUpdate={onTraceUpdate} />
         </div>
       )}
       <div className="min-h-0 flex-1">

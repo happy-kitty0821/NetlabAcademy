@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * PingPanel — form for issuing a ping from a device in the simulation,
- * and displaying the result.
+ * PingPanel — form for issuing a ping from the host whose console it sits
+ * on, and displaying the result.
  */
 
 import { useState } from "react";
@@ -14,12 +14,13 @@ import { CheckCircle2, XCircle, Activity } from "lucide-react";
 
 interface PingPanelProps {
   sessionId: string | null;
+  deviceId: string;          // the host that sends the pings
+  hostname: string;
   onTraceUpdate: (trace: TraceEvent[]) => void;
 }
 
-export function PingPanel({ sessionId, onTraceUpdate }: PingPanelProps) {
-  const [deviceId, setDeviceId] = useState("host-a");
-  const [targetIp, setTargetIp] = useState("192.168.1.2");
+export function PingPanel({ sessionId, deviceId, hostname, onTraceUpdate }: PingPanelProps) {
+  const [targetIp, setTargetIp] = useState("");
   const [count, setCount] = useState(4);
   const [result, setResult] = useState<PingResultData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -27,12 +28,12 @@ export function PingPanel({ sessionId, onTraceUpdate }: PingPanelProps) {
 
   async function handlePing(e: React.FormEvent) {
     e.preventDefault();
-    if (!sessionId) return;
+    if (!sessionId || !targetIp.trim()) return;
     setError(null);
     setLoading(true);
 
     try {
-      const response = await runPing(sessionId, deviceId, targetIp, count);
+      const response = await runPing(sessionId, deviceId, targetIp.trim(), count);
       setResult(response.ping);
       onTraceUpdate(response.trace);
     } catch (err) {
@@ -48,25 +49,19 @@ export function PingPanel({ sessionId, onTraceUpdate }: PingPanelProps) {
       <form onSubmit={handlePing} className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-fg-muted uppercase tracking-wide">
+            <span className="text-xs font-medium text-fg-muted uppercase tracking-wide">
               Source device
-            </label>
-            <select
-              value={deviceId}
-              onChange={(e) => setDeviceId(e.target.value)}
-              disabled={loading || !sessionId}
-              className="px-3 py-2 text-sm rounded-md bg-overlay text-fg border border-line focus:border-accent focus:ring-1 focus:ring-accent"
-            >
-              <option value="host-a">PC-A (host-a)</option>
-              <option value="host-b">PC-B (host-b)</option>
-            </select>
+            </span>
+            <span className="px-3 py-2 text-sm rounded-md bg-overlay text-fg border border-line truncate">
+              {hostname}
+            </span>
           </div>
           <Input
             label="Target IP"
             type="text"
             value={targetIp}
             onChange={(e) => setTargetIp(e.target.value)}
-            placeholder="192.168.1.2"
+            placeholder="e.g. 192.168.1.1"
             disabled={loading || !sessionId}
           />
         </div>
@@ -82,7 +77,7 @@ export function PingPanel({ sessionId, onTraceUpdate }: PingPanelProps) {
               disabled={loading || !sessionId}
             />
           </div>
-          <Button type="submit" loading={loading} disabled={!sessionId}>
+          <Button type="submit" loading={loading} disabled={!sessionId || !targetIp.trim()}>
             <Activity size={13} aria-hidden="true" />
             Run ping
           </Button>
