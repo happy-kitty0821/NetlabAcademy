@@ -57,6 +57,24 @@ class VlanCommands:
         switch.name_vlan(self.current_vlan, " ".join(tokens[1:]))
         return ""
 
+    def _cmd_vlan_shutdown(self, tokens: list[str], shut: bool) -> str:
+        """shutdown / no shutdown (VLAN mode): turn local VLAN switching off / on."""
+        return self._set_vlan_flag(lambda sw, v: sw.set_vlan_shutdown(v, shut))
+
+    def _cmd_vlan_state(self, tokens: list[str], suspended: bool) -> str:
+        """state active | suspend; "no state" restores active."""
+        return self._set_vlan_flag(lambda sw, v: sw.set_vlan_suspended(v, suspended))
+
+    def _set_vlan_flag(self, apply) -> str:
+        switch = self._get_switch()
+        if switch is None or self.current_vlan is None:
+            return "% Not in VLAN configuration mode."
+        try:
+            apply(switch, self.current_vlan)
+        except ValueError as exc:
+            return f"%{exc}"
+        return ""
+
     def _cmd_no_vlan_name(self, tokens: list[str]) -> str:
         switch = self._get_switch()
         if switch is None or self.current_vlan is None:
@@ -395,7 +413,8 @@ class VlanCommands:
                 and device.interfaces[n].vlan == vlan_id
                 and not device.interfaces[n].in_bundle
             ]
-            rows.append((vlan_id, switch.vlans[vlan_id] or f"VLAN{vlan_id:04d}", "active", ports))
+            rows.append((vlan_id, switch.vlans[vlan_id] or f"VLAN{vlan_id:04d}",
+                         switch.vlan_status(vlan_id), ports))
         for vlan_id, name, _ in self._LEGACY_VLANS:
             rows.append((vlan_id, name, "act/unsup", []))
         return rows
