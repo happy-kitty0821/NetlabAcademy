@@ -95,6 +95,10 @@ class Switch:
 
         # VLAN database: vlan_id → vlan_name
         self._vlans: dict[int, str] = {1: "default"}
+        # VLANs shut down ("shutdown" in VLAN mode: act/lshut) or suspended
+        # ("state suspend"): they stay in the database but switch no traffic.
+        self._vlan_shut: set[int] = set()
+        self._vlan_suspended: set[int] = set()
 
         # MAC table extras: when each dynamic entry was last seen (lab
         # seconds), static entries, and the aging time (0 = never age).
@@ -257,6 +261,34 @@ class Switch:
             self._stp.ensure_vlan(vlan_id)
             self._notify_stp_change()
 
+    def set_vlan_shutdown(self, vlan_id: int, shut: bool) -> None:
+        """``shutdown`` / ``no shutdown`` in VLAN mode: local VLAN switching off."""
+        if vlan_id not in self._vlans:
+            raise ValueError(f"VLAN {vlan_id} does not exist")
+        if vlan_id == 1:
+            raise ValueError("Default VLAN 1 may not be shut down.")
+        (self._vlan_shut.add if shut else self._vlan_shut.discard)(vlan_id)
+
+    def set_vlan_suspended(self, vlan_id: int, suspended: bool) -> None:
+        """``state suspend`` / ``state active`` in VLAN mode."""
+        if vlan_id not in self._vlans:
+            raise ValueError(f"VLAN {vlan_id} does not exist")
+        if vlan_id == 1:
+            raise ValueError("Default VLAN 1 may not be suspended.")
+        (self._vlan_suspended.add if suspended else self._vlan_suspended.discard)(vlan_id)
+
+    def vlan_status(self, vlan_id: int) -> str:
+        """The Status column of ``show vlan``: active, act/lshut, suspended, sus/lshut."""
+        base = "sus" if vlan_id in self._vlan_suspended else "act"
+        if vlan_id in self._vlan_shut:
+            return f"{base}/lshut"
+        return "suspended" if base == "sus" else "active"
+
+    def vlan_switching(self, vlan_id: int) -> bool:
+        """The VLAN exists and is neither shut down nor suspended."""
+        return (vlan_id in self._vlans and vlan_id not in self._vlan_shut
+                and vlan_id not in self._vlan_suspended)
+
     def name_vlan(self, vlan_id: int, name: str) -> None:
         if vlan_id not in self._vlans:
             raise ValueError(f"VLAN {vlan_id} does not exist")
@@ -268,6 +300,8 @@ class Switch:
         if vlan_id not in self._vlans:
             raise ValueError(f"VLAN {vlan_id} does not exist")
         del self._vlans[vlan_id]
+        self._vlan_shut.discard(vlan_id)
+        self._vlan_suspended.discard(vlan_id)
         # IOS keeps "switchport access vlan N" on the member ports: they go
         # inactive (carry no traffic) until VLAN N is created again.
         self._notify_stp_change()
@@ -904,6 +938,16 @@ class Switch:
                 interface_name=ingress_iface,
                 frame=frame,
                 reason=f"VLAN {vlan} is not in the VLAN database (inactive)",
+            ))
+            return
+        if not self.vlan_switching(vlan):
+            state = "suspended" if vlan in self._vlan_suspended else "shut down"
+            self._sim._record(FrameDropped(
+                time=arrive_time, seq=self._sim.next_seq(),
+                device_id=self.device_id,
+                interface_name=ingress_iface,
+                frame=frame,
+                reason=f"VLAN {vlan} is {state}",
             ))
             return
 
