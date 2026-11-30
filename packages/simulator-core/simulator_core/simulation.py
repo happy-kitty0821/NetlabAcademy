@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import copy
 import random
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from simulator_core.events import (
     FrameArrival,
@@ -37,6 +37,7 @@ from simulator_core.events import (
 from simulator_core.exceptions import SimulationLimitError
 from simulator_core.scheduler import EventScheduler
 from simulator_core.topology import Topology
+from simulator_core import device_state
 from simulator_core.l2 import dtp, errdisable, etherchannel, native_vlan
 from simulator_core.types import InterfaceState, PROPAGATION_DELAY
 from dataclasses import dataclass as _dataclass
@@ -75,6 +76,7 @@ if TYPE_CHECKING:
     from simulator_core.devices.host import Host
     from simulator_core.devices.switch import Switch
     from simulator_core.devices.router import Router
+    from simulator_core.device_state import DeviceSnapshot
 
 
 class Simulation:
@@ -136,6 +138,12 @@ class Simulation:
         self._hosts: dict[str, "Host"] = {}
         self._switches: dict[str, "Switch"] = {}
         self._routers: dict[str, "Router"] = {}
+        # Devices that are powered off or reloading (in the boot loader):
+        # their ports are down, so their neighbours see the links go down.
+        self._offline: set[str] = set()
+        # Booting devices: lab time their boot window ends, and what then
+        # continues the boot (see set_boot_timer).
+        self._boot_timers: dict[str, tuple[float, Callable[[], None]]] = {}
         # Generation counter per switch for BPDUHelloEvent cancellation.
         # Incrementing a switch's generation invalidates all previously
         # scheduled BPDUHelloEvents for that switch (stale-event guard).
@@ -182,11 +190,23 @@ class Simulation:
         if seconds <= 0:
             return
         self._lab_time += seconds
+        for device_id, (deadline, on_expiry) in sorted(self._boot_timers.items()):
+            if deadline <= self._lab_time:
+                del self._boot_timers[device_id]
+                on_expiry()
         for switch in self._switches.values():
             switch.age_mac_table(self._lab_time)
             switch.age_port_security(self._lab_time)
         self._recover_err_disabled()
         self.run_cdp()
+
+    def set_boot_timer(self, device_id: str, seconds: float,
+                       on_expiry: Callable[[], None]) -> None:
+        """Call *on_expiry* once *seconds* of lab time pass (a boot window)."""
+        self._boot_timers[device_id] = (self._lab_time + seconds, on_expiry)
+
+    def cancel_boot_timer(self, device_id: str) -> None:
+        self._boot_timers.pop(device_id, None)
 
     # ------------------------------------------------------------------
     # Err-disable
@@ -281,6 +301,8 @@ class Simulation:
         self._hosts.clear()
         self._switches.clear()
         self._routers.clear()
+        self._offline.clear()
+        self._boot_timers.clear()
         # Increment all existing generations so queued BPDUHelloEvents become stale.
         for dev_id in list(self._hello_generation):
             self._hello_generation[dev_id] += 1
@@ -419,6 +441,29 @@ class Simulation:
             return self._routers[device_id]
         except KeyError:
             raise KeyError(f"No router device with id {device_id!r}.")
+
+    # ------------------------------------------------------------------
+    # Reload: saving and loading device configuration
+    # ------------------------------------------------------------------
+
+    def capture_device(self, device_id: str) -> "DeviceSnapshot":
+        """A copy of the device's running configuration (see device_state)."""
+        return device_state.capture(self, device_id)
+
+    def load_device(self, device_id: str, snapshot: Optional["DeviceSnapshot"]) -> None:
+        """Boot the device with *snapshot*, or with no configuration (None)."""
+        device_state.load(self, device_id, snapshot)
+
+    def set_device_offline(self, device_id: str, offline: bool) -> None:
+        """Power a device's ports down (reloading) or back up."""
+        if offline:
+            self._offline.add(device_id)
+        else:
+            self._offline.discard(device_id)
+        self.refresh_interface_states()
+
+    def is_offline(self, device_id: str) -> bool:
+        return device_id in self._offline
 
     def run_stp(self) -> None:
         """
@@ -604,7 +649,8 @@ class Simulation:
 
 
     def _physical_oper_state(self, device_id: str, iface) -> InterfaceState:
-        if iface.admin_state == InterfaceState.DOWN or iface.err_disabled:
+        if (iface.admin_state == InterfaceState.DOWN or iface.err_disabled
+                or device_id in self._offline):
             return InterfaceState.DOWN
         link = self._topology.get_link(device_id, iface.name)
         if link is None or link.admin_state == InterfaceState.DOWN:
@@ -615,7 +661,7 @@ class Simulation:
         peer_dev = self._topology.devices.get(peer[0])
         peer_iface = peer_dev.interfaces.get(peer[1]) if peer_dev else None
         if (peer_iface is None or peer_iface.admin_state == InterfaceState.DOWN
-                or peer_iface.err_disabled):
+                or peer_iface.err_disabled or peer[0] in self._offline):
             return InterfaceState.DOWN
         return InterfaceState.UP
 

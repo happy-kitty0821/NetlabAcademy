@@ -189,7 +189,7 @@ class CLICommandSerializer(drf_serializers.Serializer):
     device_id = drf_serializers.CharField(max_length=64)
     command   = drf_serializers.CharField(max_length=1024, allow_blank=True)
     action    = drf_serializers.ChoiceField(
-        choices=["execute", "complete", "help"],
+        choices=["execute", "complete", "help", "break", "power_cycle"],
         default="execute",
     )
 
@@ -204,6 +204,10 @@ class SimulationCLIView(APIView):
       execute  — run the command, return output + prompt + mode
       complete — tab-complete the partial input, return completed string
       help     — return context-sensitive ? help for the partial input
+      break        — send Break (router) / press the Mode button (switch);
+                     while the device boots it stops in ROMMON / switch:
+      power_cycle  — turn the device off and on (unsaved changes are lost)
+      Both return the same body as execute; "command" is ignored.
 
     Request:  { "device_id": "host-a", "command": "sh ip int b", "action": "complete" }
     Response (execute):  { "output": "...", "prompt": "PC-A>", "mode": "user_exec",
@@ -212,6 +216,9 @@ class SimulationCLIView(APIView):
                        Username:, Destination filename?, Press RETURN); the
                        terminal must send it even when empty.
       input_hidden   — do not echo the next line (password prompts).
+      boot_window    — the device is booting: Break / the Mode button would
+                       stop it in the boot loader; otherwise the terminal
+                       sends an empty line to let the boot continue.
     Response (complete): { "completed": "show ip interface brief", "prompt": "PC-A>" }
     Response (help):      { "help": "...", "prompt": "PC-A>" }
     """
@@ -257,8 +264,12 @@ class SimulationCLIView(APIView):
                 "prompt": cli_session.prompt(),
             })
 
-        # Default: execute
-        output = cli_session.execute(command)
+        if action == "break":
+            output = cli_session.send_break()
+        elif action == "power_cycle":
+            output = cli_session.power_cycle()
+        else:
+            output = cli_session.execute(command)
         return Response({
             "output": output,
             # Syslog messages the console prints after the command (e.g.
@@ -268,6 +279,7 @@ class SimulationCLIView(APIView):
             "mode":   cli_session.mode.name.lower(),
             "awaiting_input": cli_session.pending_input is not None,
             "input_hidden":   cli_session.input_hidden,
+            "boot_window":    cli_session.boot_window,
         })
 
 

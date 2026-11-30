@@ -163,6 +163,25 @@ class LineConfig:
 
 
 # ---------------------------------------------------------------------------
+# Saved configuration file
+# ---------------------------------------------------------------------------
+
+@dataclass
+class SavedConfig:
+    """
+    A saved configuration: the text ``show startup-config`` prints and the
+    device state it was saved from (a ``device_state.DeviceSnapshot``),
+    which booting or ``copy startup-config running-config`` loads.
+    """
+    text: str
+    snapshot: object = None
+
+
+# Configuration register bit 6: ignore the startup-config when booting.
+CONFREG_IGNORE_CONFIG = 0x0040
+
+
+# ---------------------------------------------------------------------------
 # DeviceConfig — the shared config object
 # ---------------------------------------------------------------------------
 
@@ -233,9 +252,19 @@ class DeviceConfig:
     ip_default_gateway: str = ""    # L2 switch management default gateway
     hostname_override: str = ""    # set by 'hostname' command
 
-    # Saved configuration ("copy running-config startup-config" /
-    # "write memory").  None until the first save.
-    startup_config: Optional[str] = None
+    # Set when the student leaves configuration mode; cleared by saving
+    # and by booting ("reload" asks to save a modified configuration).
+    config_modified: bool = False
+
+    # ── NVRAM / flash (survives reload; see device_state.NVRAM_FIELDS) ────────
+
+    # Saved configuration files by name: "startup-config" (router NVRAM) or
+    # "config.text" (switch flash; password recovery renames it).
+    saved_configs: dict[str, "SavedConfig"] = field(default_factory=dict)
+    # Configuration register (routers): the value the device booted with
+    # and the one it boots with next.  0x2142 ignores the startup-config.
+    config_register: int = 0x2102
+    next_config_register: int = 0x2102
 
     # ── Methods ───────────────────────────────────────────────────────────────
 

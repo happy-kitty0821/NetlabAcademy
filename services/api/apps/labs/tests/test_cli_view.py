@@ -38,10 +38,10 @@ class CLIViewTests(TestCase):
         self.assertEqual(res.status_code, 201, res.content)
         self.session_id = res.json()["id"]
 
-    def cli(self, device: str, command: str) -> dict:
+    def cli(self, device: str, command: str, action: str = "execute") -> dict:
         res = self.client.post(
             f"/api/v1/labs/simulations/{self.session_id}/cli/",
-            {"device_id": device, "command": command, "action": "execute"},
+            {"device_id": device, "command": command, "action": action},
             format="json",
         )
         self.assertEqual(res.status_code, 200, res.content)
@@ -83,3 +83,18 @@ class CLIViewTests(TestCase):
         self.cli("sw1", "enable")
         out = self.cli("sw1", "show spanning-tree summary")["output"]
         self.assertIn("Switch is in pvst mode", out)
+
+    def test_power_cycle_and_break_reach_rommon(self):
+        body = self.cli("r1", "", action="power_cycle")
+        self.assertTrue(body["boot_window"])
+        self.assertTrue(body["awaiting_input"])
+        body = self.cli("r1", "", action="break")
+        self.assertEqual(body["prompt"], "rommon 1 > ")
+        self.assertFalse(body["boot_window"])
+        self.assertFalse(body["awaiting_input"])
+
+    def test_break_is_ignored_while_ios_runs(self):
+        body = self.cli("sw1", "", action="break")
+        self.assertEqual(body["output"], "")
+        self.assertEqual(body["prompt"], "SW1>")
+        self.assertFalse(body["boot_window"])
