@@ -55,6 +55,8 @@ class LogSeverity(Enum):
             "debug":       cls.DEBUGGING,
         }
         result = aliases.get(name.lower())
+        if result is None and name.isdigit() and int(name) <= 7:
+            result = cls(int(name))        # "logging trap 4"
         if result is None:
             raise ValueError(f"Unknown log severity: {name!r}")
         return result
@@ -233,6 +235,8 @@ class DeviceConfig:
     logging_buffered_level: LogSeverity = LogSeverity.DEBUGGING
     logging_buffered_size: int = 4096
     logging_hosts: list[str] = field(default_factory=list)   # syslog server IPs
+    # "logging trap <level>": the most verbose severity sent to the hosts.
+    logging_trap_level: LogSeverity = LogSeverity.INFORMATIONAL
     logging_facility: str = "local7"
     log_buffer: list[LogEntry] = field(default_factory=list)
 
@@ -361,6 +365,8 @@ class DeviceConfig:
             lines.append("no logging console")
         lines.append(f"logging buffered {self.logging_buffered_size} "
                      f"{self.logging_console_level.name.lower()}")
+        if self.logging_trap_level != LogSeverity.INFORMATIONAL:
+            lines.append(f"logging trap {self.logging_trap_level.name.lower()}")
         for host in self.logging_hosts:
             lines.append(f"logging host {host}")
 

@@ -19,7 +19,7 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "VLANs and 802.1Q trunks", "DTP", "Per-VLAN spanning tree (PVST+, Rapid PVST+)",
       "BPDU guard, root guard, loop guard", "EtherChannel (LACP, PAgP, static)",
       "Port security", "DHCP snooping", "Dynamic ARP inspection", "Err-disable recovery",
-      "MAC address table", "Management SVI", "CDP",
+      "MAC address table", "Management SVI", "CDP", "Syslog to a server (logging host)",
     ],
     planned: ["Spanning-tree timers", "VTP", "LLDP", "MST"],
   },
@@ -27,11 +27,23 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
     supported: [
       "Interfaces and subinterfaces (router-on-a-stick)", "Connected and static routes",
       "ARP", "ICMP ping", "DHCP server and relay (ip helper-address)", "CDP",
+      "Syslog to a server (logging host, logging trap)",
     ],
     planned: ["OSPF", "NAT", "Access lists"],
   },
+  "cisco-server": {
+    supported: [
+      "IPv4 address and default gateway", "ARP", "ICMP ping",
+      "DHCP server (local and relayed, pools with start address and max users)",
+      "DNS server (A records)", "Syslog server",
+    ],
+    planned: ["TFTP (configuration backup)", "NTP"],
+  },
   host: {
-    supported: ["IPv4 address and default gateway", "ipconfig", "DHCP client (ipconfig /renew)", "ARP", "ICMP ping"],
+    supported: [
+      "IPv4 address and default gateway", "ipconfig", "DHCP client (ipconfig /renew)",
+      "DNS client (nslookup, ping by name)", "ARP", "ICMP ping",
+    ],
     planned: [],
   },
 };

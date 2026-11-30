@@ -119,6 +119,8 @@ INTERFACE_CATALOG: dict[str, _InterfaceTemplateSpec] = {
         "start_index": 0,
         "speed_kbps": 100_000,
         "stp_cost": 19,
+        # Runs DHCP, DNS and syslog services (simulator_core.l3.server).
+        "is_server": True,
     },
 }
 
@@ -140,9 +142,11 @@ def _generate_interfaces_from_catalog(
     # Extract IP/gateway from the first original interface, if present.
     first_ip: str | None = None
     first_gw: str | None = None
+    first_dns: str | None = None
     if original_interfaces:
         first_ip = original_interfaces[0].get("ip") or None
         first_gw = original_interfaces[0].get("gateway") or None
+        first_dns = original_interfaces[0].get("dns") or None
 
     groups = [template] + list(template.get("uplinks", []))
     generated_names = [
@@ -153,7 +157,7 @@ def _generate_interfaces_from_catalog(
     # when that entry does not name a catalog port (e.g. "eth0" on a switch).
     by_name = {o.get("name"): o for o in original_interfaces if o.get("name") in generated_names}
     if original_interfaces and original_interfaces[0].get("name") in by_name:
-        first_ip = first_gw = None
+        first_ip = first_gw = first_dns = None
 
     result: list[dict[str, Any]] = []
     for group in groups:
@@ -175,7 +179,9 @@ def _generate_interfaces_from_catalog(
                 entry["ip"] = first_ip
             if not result and first_gw:
                 entry["gateway"] = first_gw
-            for key in ("ip", "gateway", "shutdown"):
+            if not result and first_dns:
+                entry["dns"] = first_dns
+            for key in ("ip", "gateway", "dns", "shutdown"):
                 value = by_name.get(iface_name, {}).get(key)
                 if value not in (None, ""):
                     entry[key] = value
@@ -258,6 +264,8 @@ def build_topology_from_document(doc: dict[str, Any]) -> Topology:
             )
         if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("stp_mode"):
             device.stp_mode = INTERFACE_CATALOG[catalog_id]["stp_mode"]
+        if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_server"):
+            device.is_server = True
         original_interfaces = node.get("interfaces", [])
         if catalog_id and catalog_id in INTERFACE_CATALOG:
             iface_list = _generate_interfaces_from_catalog(
@@ -305,6 +313,15 @@ def build_topology_from_document(doc: dict[str, Any]) -> Topology:
             gateway = iface_data.get("gateway")
             if gateway:
                 iface.set_gateway(gateway)
+
+            dns = iface_data.get("dns")
+            if dns:
+                try:
+                    iface.dns_server = str(IPv4Address(str(dns)))
+                except ValueError:
+                    raise ConfigurationError(
+                        f"Node {node_id!r}: DNS server {dns!r} is not an IPv4 address."
+                    ) from None
 
             device.add_interface(iface)
 
@@ -434,6 +451,34 @@ def run_ping(session: SimulationSession, device_id: str, target_ip: str,
         "ping": _ping_result_to_dict(result),
         "trace": _trace_to_list(sim.trace),
     }
+
+
+def _server_services(session: SimulationSession, device_id: str):
+    """The services of a Server appliance; KeyError if it is not one."""
+    try:
+        host = session.simulation.get_host(device_id)
+    except KeyError:
+        raise KeyError(f"Device {device_id!r} is not a server.") from None
+    if host.services is None:
+        raise KeyError(f"Device {device_id!r} is not a server.")
+    return host.services
+
+
+def get_server_services(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """Configuration and state of a server's DHCP, DNS and syslog services."""
+    return _server_services(session, device_id).to_dict(session.simulation.lab_time)
+
+
+def configure_server_services(session: SimulationSession, device_id: str,
+                              data: dict[str, Any]) -> dict[str, Any]:
+    """Apply the Services panel's form (ValueError names a bad field)."""
+    _server_services(session, device_id).configure(data)
+    return get_server_services(session, device_id)
+
+
+def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    _server_services(session, device_id).clear_syslog()
+    return get_server_services(session, device_id)
 
 
 def get_device_state(session: SimulationSession, device_id: str) -> dict[str, Any]:

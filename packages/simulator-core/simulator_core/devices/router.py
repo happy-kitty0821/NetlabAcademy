@@ -639,12 +639,8 @@ class Router:
         Addresses configured anywhere in the lab, apart from the client's
         own: what the IOS ping check before an offer would find in use.
         """
-        used = set()
-        for device in self._sim.topology.devices.values():
-            for iface in device.interfaces.values():
-                if iface.ip_config is not None and iface.mac != client_mac:
-                    used.add(iface.ip_config.address)
-        return frozenset(used)
+        from simulator_core.l3.dhcp import addresses_in_use
+        return addresses_in_use(self._sim, client_mac)
 
     def _handle_dhcp(self, event: FrameArrival, pkt: IPv4Packet, msg: DHCPMessage) -> None:
         iface = self._device.interfaces.get(event.interface_name)
@@ -714,9 +710,16 @@ class Router:
                                         device_id=self.device_id,
                                         interface_name=iface_name, frame=frame))
 
-    def _send_dhcp_unicast(self, dst: IPv4Address, msg: DHCPMessage,
+    def send_syslog(self, dst: IPv4Address, msg) -> None:
+        """Send a syslog message to a ``logging host``."""
+        self._send_dhcp_unicast(dst, msg)
+
+    def _send_dhcp_unicast(self, dst: IPv4Address, msg,
                            src: Optional[IPv4Address] = None) -> None:
-        """Route *msg* to *dst* (a helper address, or a relay's giaddr)."""
+        """
+        Route a UDP message to *dst*: DHCP to a helper address or a relay's
+        giaddr, or syslog to a logging host.
+        """
         route = self._routing_table.lookup(dst)
         if route is None or route.outgoing_interface is None:
             return

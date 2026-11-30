@@ -16,6 +16,7 @@ export interface TopologyNode {
     mac_seed?: number;
     ip?: string;
     gateway?: string;
+    dns?: string;
   }[];
 }
 
@@ -185,4 +186,68 @@ export async function getConsoleMessages(
   sessionId: string, deviceId: string,
 ): Promise<{ console: string[]; prompt: string }> {
   return apiFetch(`/labs/simulations/${sessionId}/console/${encodeURIComponent(deviceId)}/`);
+}
+
+// ── Server appliance services (DHCP, DNS, syslog) ─────────────────────────────
+
+export interface DHCPPoolData {
+  name: string;
+  network: string;
+  mask: string;
+  default_router: string;
+  dns_server: string;
+  domain_name: string;
+  start: string;
+  max_users: number | null;
+  /** Addresses currently leased from the pool (read only). */
+  leased?: number;
+}
+
+export interface DNSRecordData {
+  name: string;
+  address: string;
+}
+
+export interface SyslogEntryData {
+  seq: number;
+  received: number;
+  source: string;
+  hostname: string;
+  severity: number;
+  text: string;
+}
+
+export interface ServerServices {
+  dhcp: {
+    enabled: boolean;
+    pools: DHCPPoolData[];
+    bindings?: { ip: string; mac: string; pool: string; expires_in: number | null }[];
+  };
+  dns: { enabled: boolean; records: DNSRecordData[]; queries?: number };
+  syslog: { enabled: boolean; entries?: SyslogEntryData[] };
+}
+
+function servicesUrl(sessionId: string, deviceId: string): string {
+  return `/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/services/`;
+}
+
+export async function getServerServices(sessionId: string, deviceId: string): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId));
+}
+
+/** Replace the server's service configuration; rejects with the reason when a field is invalid. */
+export async function saveServerServices(
+  sessionId: string, deviceId: string, config: ServerServices,
+): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "PUT",
+    body: JSON.stringify(config),
+  });
+}
+
+export async function clearServerSyslog(sessionId: string, deviceId: string): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: "clear_syslog" }),
+  });
 }

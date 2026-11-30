@@ -49,6 +49,19 @@ def client_id(mac: str) -> str:
     return ".".join(digits[i:i + 4] for i in range(0, len(digits), 4))
 
 
+def addresses_in_use(sim, client_mac) -> frozenset:
+    """
+    Addresses configured anywhere in the lab, apart from the client's own:
+    what a server's ping check before an offer would find in use.
+    """
+    used = set()
+    for device in sim.topology.devices.values():
+        for iface in device.interfaces.values():
+            if iface.ip_config is not None and iface.mac != client_mac:
+                used.add(iface.ip_config.address)
+    return frozenset(used)
+
+
 @dataclass
 class DHCPPool:
     """``ip dhcp pool <name>`` and its settings."""

@@ -40,10 +40,14 @@ from simulator_core.frames import (
     LIMITED_BROADCAST,
     ARPMessage,
     DHCPMessage,
+    DNSMessage,
     EthernetFrame,
     ICMPMessage,
     IPv4Packet,
+    SyslogMessage,
 )
+from simulator_core.l3.dhcp import addresses_in_use
+from simulator_core.l3.server import ServerServices
 from simulator_core.topology import Device
 from simulator_core.types import DEFAULT_VLAN, InterfaceState
 from simulator_core.l2.cdp import CDPManager
@@ -105,6 +109,25 @@ class DHCPExchange:
 # First DHCP transaction ID; each exchange uses the next one (deterministic).
 _DHCP_XID_BASE: int = 0x3903F326
 
+# First DNS query ID (deterministic, like the DHCP transaction IDs).
+_DNS_ID_BASE: int = 0x1A2B
+
+_ZERO_IP = IPv4Address("0.0.0.0")
+
+
+@dataclass
+class DNSLookup:
+    """One DNS query (``nslookup`` / ``ping <name>``) and what came back."""
+
+    ident: int
+    name: str
+    server: Optional[IPv4Address]
+    #: "no-server" (none configured), "pending" (no answer yet: run the
+    #: simulation; still pending afterwards = timed out), "answered".
+    state: str = "pending"
+    answer: Optional[IPv4Address] = None
+    rcode: str = "NOERROR"
+
 # Identifier used for all ICMP echo messages from a given Host instance.
 # Using a fixed constant keeps the simulation deterministic.
 _ICMP_IDENTIFIER: int = 0xACAD  # "ACAD" — NetLab Academy marker
@@ -140,6 +163,18 @@ class Host:
         self.dhcp_lease: Optional[DHCPLease] = None
         self._dhcp: Optional[DHCPExchange] = None
         self._dhcp_count: int = 0
+
+        # Packets other than pings waiting for ARP to resolve their next
+        # hop (DNS queries): next_hop_ip -> [IPv4Packet].
+        self._pending_ip: dict[IPv4Address, list[IPv4Packet]] = {}
+        # DNS client: queries by ID.
+        self._dns_lookups: dict[int, DNSLookup] = {}
+        self._dns_count: int = 0
+
+        # The Server appliance's DHCP, DNS and syslog services (None on a PC).
+        self.services: Optional[ServerServices] = (
+            ServerServices() if getattr(device, "is_server", False) else None
+        )
 
         # CDP manager
         hostname = device.hostname if hasattr(device, "hostname") else device.id
@@ -316,17 +351,35 @@ class Host:
             self._schedule_arp_reply(event, arp)
 
         elif arp.operation == ARPMessage.ARP_REPLY and arp.target_ip == own_ip:
-            # ARP reply addressed to us — unblock pending pings.
+            # ARP reply addressed to us — unblock pending pings and packets.
             self._unblock_pending_pings(event.time, arp.sender_ip, arp.sender_mac)
+            for pkt in self._pending_ip.pop(arp.sender_ip, []):
+                self._transmit_ip(pkt, arp.sender_mac)
 
     def _handle_ipv4(self, event: FrameArrival, pkt: IPv4Packet) -> None:
         """Process an arriving IPv4 packet."""
         if pkt.dhcp is not None:
-            self._handle_dhcp(pkt.dhcp)
+            if self.services is not None and pkt.dhcp.from_client:
+                self._serve_dhcp(event, pkt, pkt.dhcp)
+            else:
+                self._handle_dhcp(pkt.dhcp)
             return
         own_ip = self._own_ip()
         if own_ip is None or pkt.dst != own_ip:
             return  # not addressed to us
+
+        if pkt.dns is not None:
+            if pkt.dns.is_response:
+                self._complete_dns(pkt.dns)
+            elif self.services is not None and self.services.dns_enabled:
+                self._serve_dns(event, pkt, pkt.dns)
+            return
+        if pkt.syslog is not None:
+            if self.services is not None and self.services.syslog_enabled:
+                msg = pkt.syslog
+                self.services.store_syslog(pkt.src, msg.hostname, msg.severity,
+                                           msg.text, self._sim.lab_time)
+            return
 
         if pkt.protocol == IPv4Packet.PROTOCOL_ICMP:
             assert isinstance(pkt.payload, ICMPMessage)
@@ -386,6 +439,127 @@ class Host:
         iface.ip_config = None
         iface.default_gateway = None
         self._arp_cache.clear()
+        self._pending_ip.clear()
+
+    # ------------------------------------------------------------------
+    # DNS client
+    # ------------------------------------------------------------------
+
+    def dns_server(self) -> Optional[IPv4Address]:
+        """The DNS server this PC asks: its static setting, else DHCP's."""
+        static = self._primary_interface().dns_server
+        if static:
+            return IPv4Address(static)
+        if self.dhcp_lease is not None and self.dhcp_lease.dns_servers:
+            return self.dhcp_lease.dns_servers[0]
+        return None
+
+    def dns_lookup(self, name: str) -> DNSLookup:
+        """
+        Ask the DNS server for *name* (``nslookup``).  Run the simulation,
+        then read the lookup: "answered", or still "pending" (timed out).
+        """
+        self._dns_count += 1
+        lookup = DNSLookup(ident=_DNS_ID_BASE + self._dns_count, name=name,
+                           server=self.dns_server())
+        if lookup.server is None:
+            lookup.state = "no-server"
+            return lookup
+        self._dns_lookups[lookup.ident] = lookup
+        self.send_ip(lookup.server, DNSMessage(ident=lookup.ident, name=name))
+        return lookup
+
+    def _complete_dns(self, msg: DNSMessage) -> None:
+        lookup = self._dns_lookups.pop(msg.ident, None)
+        if lookup is None:
+            return
+        lookup.state, lookup.answer, lookup.rcode = "answered", msg.answer, msg.rcode
+
+    # ------------------------------------------------------------------
+    # Sending UDP (DNS) to an IP address
+    # ------------------------------------------------------------------
+
+    def send_ip(self, dst: IPv4Address, payload) -> bool:
+        """
+        Send a UDP payload (DNS) to *dst*: on-link, or through the default
+        gateway, resolving the next hop with ARP first if needed.  False
+        when there is no address or no way to reach *dst*.
+        """
+        iface = self._primary_interface()
+        own = self._own_ip()
+        if own is None:
+            return False
+        next_hop = dst
+        if dst not in iface.ip_config.network:
+            if not iface.default_gateway:
+                return False
+            next_hop = IPv4Address(iface.default_gateway)
+        pkt = IPv4Packet(src=own, dst=dst, protocol=IPv4Packet.PROTOCOL_UDP,
+                         ttl=64, payload=payload)
+        mac = self._arp_cache.get(next_hop)
+        if mac is not None:
+            self._transmit_ip(pkt, mac)
+        else:
+            self._pending_ip.setdefault(next_hop, []).append(pkt)
+            self._schedule_arp_request(next_hop, own)
+        return True
+
+    def _transmit_ip(self, pkt: IPv4Packet, dst_mac: MACAddress,
+                     time: Optional[int] = None) -> None:
+        frame = EthernetFrame(src_mac=self._own_mac(), dst_mac=dst_mac,
+                              ethertype=EthernetFrame.ETHERTYPE_IPV4,
+                              payload=pkt, frame_id=str(uuid.uuid4()))
+        self._sim.schedule(FrameTransmit(
+            time=time if time is not None else self._sim.clock + 1,
+            seq=self._sim.next_seq(), device_id=self.device_id,
+            interface_name=self._own_iface_name(), frame=frame,
+        ))
+
+    # ------------------------------------------------------------------
+    # Server appliance: DHCP and DNS services
+    # ------------------------------------------------------------------
+
+    def _serve_dhcp(self, event: FrameArrival, pkt: IPv4Packet, msg: DHCPMessage) -> None:
+        """
+        Answer a DHCP client: one on this subnet (broadcast), or one whose
+        router relayed the request here (``ip helper-address``: unicast,
+        giaddr names the client's subnet).
+        """
+        svc = self.services
+        own = self._own_ip()
+        if svc is None or not svc.dhcp.enabled or own is None:
+            return
+        if pkt.dst not in (LIMITED_BROADCAST, own):
+            return
+        relayed = msg.giaddr != _ZERO_IP
+        segment = msg.giaddr if relayed else own
+        if msg.msg_type == DHCPMessage.RELEASE and msg.ciaddr != _ZERO_IP:
+            segment = msg.ciaddr
+        reply = svc.dhcp.handle(msg, segment, own, {own},
+                                addresses_in_use(self._sim, msg.client_mac),
+                                self._sim.lab_time)
+        if reply is None:
+            return
+        if relayed:
+            # Back to the relay agent, through the router that brought it.
+            out = IPv4Packet(src=own, dst=msg.giaddr, protocol=IPv4Packet.PROTOCOL_UDP,
+                             ttl=64, payload=reply)
+            self._transmit_ip(out, event.frame.src_mac, event.time + 1)
+        else:
+            out = IPv4Packet(src=own, dst=LIMITED_BROADCAST, protocol=IPv4Packet.PROTOCOL_UDP,
+                             ttl=64, payload=reply)
+            self._transmit_ip(out, BROADCAST_MAC, event.time + 1)
+
+    def _serve_dns(self, event: FrameArrival, pkt: IPv4Packet, query: DNSMessage) -> None:
+        svc = self.services
+        svc.dns_queries += 1
+        answer = svc.resolve(query.name)
+        reply = DNSMessage(ident=query.ident, name=query.name, is_response=True,
+                           answer=answer, rcode="NOERROR" if answer else "NXDOMAIN")
+        out = IPv4Packet(src=pkt.dst, dst=pkt.src, protocol=IPv4Packet.PROTOCOL_UDP,
+                         ttl=64, payload=reply)
+        # Answer the way the query came: the client, or the router before it.
+        self._transmit_ip(out, event.frame.src_mac, event.time + 1)
 
     def _handle_dhcp(self, msg: DHCPMessage) -> None:
         exchange = self._dhcp

@@ -141,6 +141,8 @@ class Simulation:
         # Devices that are powered off or reloading (in the boot loader):
         # their ports are down, so their neighbours see the links go down.
         self._offline: set[str] = set()
+        # Syslog messages waiting to be sent to logging hosts: (device, entry).
+        self._syslog_outbox: list = []
         # Booting devices: lab time their boot window ends, and what then
         # continues the boot (see set_boot_timer).
         self._boot_timers: dict[str, tuple[float, Callable[[], None]]] = {}
@@ -199,6 +201,7 @@ class Simulation:
             switch.age_port_security(self._lab_time)
         self._recover_err_disabled()
         self.run_cdp()
+        self.deliver_syslog()
 
     def set_boot_timer(self, device_id: str, seconds: float,
                        on_expiry: Callable[[], None]) -> None:
@@ -302,6 +305,7 @@ class Simulation:
         self._switches.clear()
         self._routers.clear()
         self._offline.clear()
+        self._syslog_outbox.clear()
         self._boot_timers.clear()
         # Increment all existing generations so queued BPDUHelloEvents become stale.
         for dev_id in list(self._hello_generation):
@@ -358,6 +362,37 @@ class Simulation:
             )
         except (ValueError, AttributeError):
             pass
+        cfg = device.config
+        if (cfg.logging_hosts and severity <= cfg.logging_trap_level.value
+                and device_id not in self._offline
+                and (device_id in self._switches or device_id in self._routers)):
+            self._syslog_outbox.append((device_id, self._syslog[-1]))
+
+    def deliver_syslog(self) -> None:
+        """
+        Send queued syslog messages to each device's ``logging host``
+        servers and run the simulation to deliver them.  Called as lab time
+        passes (advance_time), outside event processing.
+        """
+        from ipaddress import IPv4Address
+        from simulator_core.frames import SyslogMessage
+        outbox, self._syslog_outbox = self._syslog_outbox, []
+        sent = False
+        for device_id, entry in outbox:
+            device = self._topology.devices.get(device_id)
+            sender = self._switches.get(device_id) or self._routers.get(device_id)
+            if device is None or sender is None:
+                continue
+            msg = SyslogMessage(hostname=entry.hostname, severity=entry.severity,
+                                text=entry.text)
+            for host in device.config.logging_hosts:
+                try:
+                    sender.send_syslog(IPv4Address(host), msg)
+                    sent = True
+                except ValueError:
+                    continue
+        if sent:
+            self.run()
 
     def _log_interface_transitions(self) -> None:
         """

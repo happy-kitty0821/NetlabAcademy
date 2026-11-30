@@ -168,6 +168,7 @@ class Switch:
         # Management plane (SVI) state.
         self._mgmt_arp: dict = {}            # IPv4Address -> MACAddress
         self._mgmt_pending_arp: dict = {}    # next hop -> [(seq, result, dst, src, vlan)]
+        self._mgmt_pending_udp: dict = {}    # next hop -> [(IPv4Packet, vlan)] (syslog)
         self._mgmt_pending_echo: dict = {}   # (seq, ident) -> (send_tick, result)
 
     # ------------------------------------------------------------------
@@ -1343,7 +1344,8 @@ class Switch:
 
         if frame.ethertype == EthernetFrame.ETHERTYPE_ARP and isinstance(frame.payload, ARPMessage):
             arp = frame.payload
-            if arp.target_ip == own_ip or arp.sender_ip in self._mgmt_pending_arp:
+            if (arp.target_ip == own_ip or arp.sender_ip in self._mgmt_pending_arp
+                    or arp.sender_ip in self._mgmt_pending_udp):
                 self._mgmt_arp[arp.sender_ip] = arp.sender_mac
             if arp.operation == ARPMessage.ARP_REQUEST and arp.target_ip == own_ip:
                 reply = ARPMessage(
@@ -1428,15 +1430,7 @@ class Switch:
                 ))
             return result
 
-        svis = []
-        for name, iface in self._device.interfaces.items():
-            if iface.is_svi:
-                try:
-                    vlan = int(name[4:])
-                except ValueError:
-                    continue
-                if self._active_svi(vlan) is not None:
-                    svis.append((vlan, iface))
+        svis = self._mgmt_svis()
         if not svis:
             return fail_all(
                 "no management interface is up - configure 'interface vlan N' "
@@ -1452,17 +1446,10 @@ class Switch:
                 result.received = count
                 return result
 
-        chosen = next(((v, i) for v, i in svis if dst in i.ip_config.network), None)
-        next_hop = dst
-        if chosen is None:
-            gw_str = getattr(self._device.config, "ip_default_gateway", "") or ""
-            if not gw_str:
-                return fail_all("destination is not on a management subnet and no "
-                                "'ip default-gateway' is configured")
-            next_hop = IPv4Address(gw_str)
-            chosen = next(((v, i) for v, i in svis if next_hop in i.ip_config.network), None)
-            if chosen is None:
-                return fail_all("the default gateway is not on any management subnet")
+        path = self._mgmt_next_hop(dst, svis)
+        if isinstance(path, str):
+            return fail_all(path)
+        chosen, next_hop = path
         vlan, svi = chosen
         src = svi.ip_config.address
 
@@ -1493,11 +1480,80 @@ class Switch:
         ), vlan)
         return result
 
+    def _mgmt_svis(self) -> list:
+        """(vlan, interface) of each management SVI that is up and addressed."""
+        svis = []
+        for name, iface in self._device.interfaces.items():
+            if iface.is_svi:
+                try:
+                    vlan = int(name[4:])
+                except ValueError:
+                    continue
+                if self._active_svi(vlan) is not None:
+                    svis.append((vlan, iface))
+        return svis
+
+    def _mgmt_next_hop(self, dst, svis):
+        """
+        ((vlan, svi), next hop) for traffic from the switch to *dst*: the SVI
+        on dst's subnet, else ``ip default-gateway`` through the SVI on the
+        gateway's subnet.  A string says why there is no way.
+        """
+        from ipaddress import IPv4Address
+        chosen = next(((v, i) for v, i in svis if dst in i.ip_config.network), None)
+        if chosen is not None:
+            return chosen, dst
+        gw_str = getattr(self._device.config, "ip_default_gateway", "") or ""
+        if not gw_str:
+            return ("destination is not on a management subnet and no "
+                    "'ip default-gateway' is configured")
+        next_hop = IPv4Address(gw_str)
+        chosen = next(((v, i) for v, i in svis if next_hop in i.ip_config.network), None)
+        if chosen is None:
+            return "the default gateway is not on any management subnet"
+        return chosen, next_hop
+
+    def send_syslog(self, dst, msg) -> None:
+        """Send a syslog message to a ``logging host`` from the management SVI."""
+        from simulator_core.addresses import BROADCAST_MAC, ZERO_MAC
+        from simulator_core.frames import ARPMessage, IPv4Packet
+        path = self._mgmt_next_hop(dst, self._mgmt_svis())
+        if isinstance(path, str):
+            return
+        (vlan, svi), next_hop = path
+        pkt = IPv4Packet(src=svi.ip_config.address, dst=dst,
+                         protocol=IPv4Packet.PROTOCOL_UDP, ttl=255, payload=msg)
+        mac = self._mgmt_arp.get(next_hop)
+        if mac is not None:
+            self._mgmt_send_udp(pkt, mac, vlan, self._sim.clock + 1)
+            return
+        waiting = self._mgmt_pending_udp.setdefault(next_hop, [])
+        waiting.append((pkt, vlan))
+        if len(waiting) == 1:
+            self._svi_send(self._sim.clock + 1, EthernetFrame(
+                src_mac=svi.mac, dst_mac=BROADCAST_MAC,
+                ethertype=EthernetFrame.ETHERTYPE_ARP,
+                payload=ARPMessage(operation=ARPMessage.ARP_REQUEST,
+                                   sender_mac=svi.mac, sender_ip=svi.ip_config.address,
+                                   target_mac=ZERO_MAC, target_ip=next_hop),
+                frame_id=self._frame_id(),
+            ), vlan)
+
+    def _mgmt_send_udp(self, pkt, dst_mac, vlan, t) -> None:
+        svi = self._device.interfaces[f"Vlan{vlan}"]
+        self._svi_send(t, EthernetFrame(
+            src_mac=svi.mac, dst_mac=dst_mac,
+            ethertype=EthernetFrame.ETHERTYPE_IPV4, payload=pkt,
+            frame_id=self._frame_id(),
+        ), vlan)
+
     def _mgmt_unblock(self, ip, mac) -> None:
         pending = self._mgmt_pending_arp.pop(ip, [])
         for k, (seq, result, dst, src, vlan) in enumerate(pending):
             self._mgmt_send_echo(dst, src, mac, vlan, seq, result,
                                  self._sim.clock + 1 + k * self._MGMT_RTT_SPACING)
+        for pkt, vlan in self._mgmt_pending_udp.pop(ip, []):
+            self._mgmt_send_udp(pkt, mac, vlan, self._sim.clock + 1)
 
     def _mgmt_send_echo(self, dst, src, dst_mac, vlan, seq, result, t) -> None:
         from simulator_core.frames import ICMPMessage, IPv4Packet

@@ -465,13 +465,16 @@ class DhcpCommands:
         ]
         if lease is not None:
             expires = None if lease.lease_time is None else lease.obtained + lease.lease_time
-            dns = ", ".join(str(d) for d in lease.dns_servers) or "0.0.0.0"
             lines += [
                 f"   DHCP Server.....................: {lease.server}",
                 f"   Lease Obtained..................: {lab_clock(lease.obtained)}",
                 f"   Lease Expires...................: {lab_clock(expires)}",
-                f"   DNS Servers.....................: {dns}",
             ]
+        if iface.dns_server:
+            dns = iface.dns_server
+        else:
+            dns = ", ".join(str(d) for d in lease.dns_servers) if lease else ""
+        lines.append(f"   DNS Servers.....................: {dns or '0.0.0.0'}")
         lines.append("")
         return "\n".join(lines)
 

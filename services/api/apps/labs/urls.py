@@ -11,6 +11,7 @@ from .views import (
     LabListCreateView,
     SimulationDetailView,
     SimulationDeviceStateView,
+    SimulationServerServicesView,
     SimulationListCreateView,
     SimulationPingView,
     SimulationResetView,
@@ -42,5 +43,10 @@ urlpatterns = [
         "simulations/<str:session_id>/devices/<str:device_id>/",
         SimulationDeviceStateView.as_view(),
         name="sim-device-state",
+    ),
+    path(
+        "simulations/<str:session_id>/devices/<str:device_id>/services/",
+        SimulationServerServicesView.as_view(),
+        name="sim-server-services",
     ),
 ]
