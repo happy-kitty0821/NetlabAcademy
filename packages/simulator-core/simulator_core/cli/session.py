@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional, TYPE_CHECKING
 
+from simulator_core.cli.boot import BOOT_PROMPTS, BootCommands
 from simulator_core.cli.cdp import CdpCommands
 from simulator_core.cli.dhcp import DhcpCommands
 from simulator_core.cli.dhcp_snooping import DhcpSnoopingCommands
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
 @dataclass
 class CLISession(
     CommandTrees,
+    BootCommands,
     SystemCommands,
     InterfaceCommands,
     VlanCommands,
@@ -84,7 +86,15 @@ class CLISession(
     #   "login_pw"      — "Password:" for console login
     #   "enable_pw"     — "Password:" after enable
     #   "copy_dest"     — "Destination filename [startup-config]?"
+    #   reload and boot prompts (cli/boot.py BOOT_PROMPTS): "reload_save",
+    #   "reload_confirm", "boot_window", "setup_dialog", "copy_run_dest"
     pending_input: Optional[str] = None
+    # Boot loader the device is stopped in: "rommon" (router, after Break)
+    # or "switch" (2960, after the Mode button); None while IOS runs.
+    boot_loader: Optional[str] = None
+    _rommon_seq: int = 1
+    _flash_ready: bool = False
+    _pending_arg: Optional[str] = None
     _attempts: int = 0
     _login_user: Optional[str] = None
     _session_started: bool = False
@@ -104,10 +114,22 @@ class CLISession(
         """
         entries = self.simulation.syslog_since(self._syslog_cursor, self.device_id)
         self._syslog_cursor = self.simulation.syslog_last_seq
+        if self.booting:
+            return []   # IOS is not running: nothing logs to the console
         config = self._get_config()
         if config is not None and not config.logging_enabled:
             return []
         return [e.text for e in entries]
+
+    @property
+    def booting(self) -> bool:
+        """True while the device is in its boot window or a boot loader."""
+        return self.boot_loader is not None or self.pending_input == "boot_window"
+
+    @property
+    def boot_window(self) -> bool:
+        """The device is booting and Break / the Mode button would stop it."""
+        return self.pending_input == "boot_window"
 
     @property
     def input_hidden(self) -> bool:
@@ -115,7 +137,10 @@ class CLISession(
         return self.pending_input in ("login_pw", "enable_pw")
 
     def prompt(self) -> str:
+        if self.boot_loader is not None:
+            return self._loader_prompt()
         pending_prompts = {
+            **BOOT_PROMPTS,
             "press_return": "",
             "login_user": "Username: ",
             "login_pw": "Password: ",
@@ -174,6 +199,9 @@ class CLISession(
         base command.  This means they work transparently for any command,
         including inside ``do`` from configuration mode.
         """
+        # A device stopped in ROMMON / switch: runs boot-loader commands.
+        if self.boot_loader is not None:
+            return self._loader_execute(raw)
         # A new console session (or one waiting for RETURN after logout)
         # starts with the banner and, if configured, line login.
         if self.pending_input == "press_return":
@@ -645,6 +673,7 @@ class CLISession(
         from simulator_core.types import DeviceModel
         device = self.simulation.topology.devices.get(self.device_id)
         if device is not None and device.model in (DeviceModel.SWITCH, DeviceModel.ROUTER):
+            device.config.config_modified = True   # "reload" offers to save
             self.simulation.log_event(self.device_id, "SYS", 5, "CONFIG_I",
                                       "Configured from console by console")
 
@@ -659,6 +688,10 @@ class CLISession(
         config = self._get_config()
         kind = self.pending_input
         value = raw.strip()
+
+        boot_output = self._handle_boot_input(kind, value)
+        if boot_output is not None:
+            return boot_output
 
         if kind == "conf_source":
             self.pending_input = None

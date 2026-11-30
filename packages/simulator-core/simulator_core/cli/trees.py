@@ -106,7 +106,13 @@ class CommandTrees:
             Cmd("undebug",   "Disable debugging",
                 handler=lambda s, t: "% undebug: not supported in this simulator."),
             Cmd("reload",    "Halt and perform a cold restart",
-                handler=lambda s, t: "% reload: not supported in simulation."),
+                handler=lambda s, t: s._cmd_reload(t)),
+            Cmd("dir",       "List files on a filesystem",
+                args_hint="[flash:]",
+                handler=lambda s, t: s._cmd_dir(t)),
+            Cmd("rename",    "Rename a file",
+                args_hint="flash:<source> flash:<destination>",
+                handler=lambda s, t: s._cmd_rename(t)),
             Cmd("write",     "Write running configuration to memory",
                 children=[
                     Cmd("memory",   "Write to NV memory",
@@ -119,7 +125,7 @@ class CommandTrees:
                 # 'write' alone defaults to 'write memory'
                 handler=lambda s, t: s._save_startup_config()),
             Cmd("copy",      "Copy from one file to another",
-                args_hint="running-config startup-config",
+                args_hint="running-config startup-config | startup-config running-config",
                 handler=lambda s, t: s._cmd_copy(t)),
             Cmd("erase",     "Erase a filesystem",
                 children=[
@@ -151,6 +157,14 @@ class CommandTrees:
         ]
 
     def _global_tree(self) -> list[Cmd]:
+        tree = self._global_tree_common()
+        if self._is_router_device():
+            tree.append(Cmd("config-register", "Define the configuration register",
+                            args_hint="<0x0-0xFFFF>",
+                            handler=lambda s, t: s._cmd_config_register(t)))
+        return tree
+
+    def _global_tree_common(self) -> list[Cmd]:
         return [
             _errdisable_tree(negate=False),
             _load_balance_tree(negate=False),

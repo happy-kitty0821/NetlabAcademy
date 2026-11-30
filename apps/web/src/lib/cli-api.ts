@@ -14,7 +14,15 @@ export interface CLIResponse {
   input_hidden?: boolean;
   /** Syslog messages the console prints after this command. */
   console?: string[];
+  /**
+   * The device is booting: Break (router) / the Mode button (switch) would
+   * stop it in the boot loader.  Otherwise an empty line continues the boot.
+   */
+  boot_window?: boolean;
 }
+
+/** Console signals that are not typed lines. */
+export type CLISignal = "break" | "power_cycle";
 
 export interface CompleteResponse {
   completed: string;
@@ -34,6 +42,18 @@ export async function sendCLICommand(
   return apiFetch<CLIResponse>(`/labs/simulations/${sessionId}/cli/`, {
     method: "POST",
     body: JSON.stringify({ device_id: deviceId, command, action: "execute" }),
+  });
+}
+
+/** Send Break / press the Mode button, or power cycle the device. */
+export async function sendCLISignal(
+  sessionId: string,
+  deviceId: string,
+  action: CLISignal,
+): Promise<CLIResponse> {
+  return apiFetch<CLIResponse>(`/labs/simulations/${sessionId}/cli/`, {
+    method: "POST",
+    body: JSON.stringify({ device_id: deviceId, command: "", action }),
   });
 }
 

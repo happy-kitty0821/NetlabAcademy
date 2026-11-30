@@ -21,38 +21,19 @@ class SystemCommands:
         text = self._cmd_show_running([])
         return text.split("\n", 2)[2] if text.startswith("Building configuration") else text
 
-    def _save_startup_config(self) -> str:
-        config = self._get_config()
-        if config is None:
-            return "% Device not found."
-        config.startup_config = self._running_config_text()
-        return "Building configuration...\n[OK]"
-
     def _cmd_copy(self, tokens: list[str]) -> str:
         # copy running-config startup-config | copy run start
+        # copy startup-config running-config | copy flash:config.old running-config
         if len(tokens) < 3:
             return "% Incomplete command."
         src, dst = tokens[1].lower(), tokens[2].lower()
+        to_running = "running-config".startswith(dst) or dst == "system:running-config"
         if "running-config".startswith(src) and "startup-config".startswith(dst):
             self.pending_input = "copy_dest"
             return ""
-        if "startup-config".startswith(src) and "running-config".startswith(dst):
-            return "% Merging startup-config into running-config is not supported in this simulator."
+        if to_running and not "running-config".startswith(src):
+            return self._copy_to_running(tokens[1])
         return _invalid_at(" ".join(tokens[:2]), tokens[1])
-
-    def _cmd_show_startup(self, tokens: list[str]) -> str:
-        config = self._get_config()
-        if config is None or config.startup_config is None:
-            return "startup-config is not present"
-        size = len(config.startup_config.encode())
-        return f"Using {size} out of 65536 bytes\n{config.startup_config}"
-
-    def _cmd_erase_startup(self, tokens: list[str]) -> str:
-        config = self._get_config()
-        if config is not None:
-            config.startup_config = None
-        return ("Erasing the nvram filesystem will remove all configuration files! "
-                "Continue? [confirm]\n[OK]\nErase of nvram: complete")
 
     def _cmd_terminal(self, tokens: list[str]) -> str:
         # terminal length|width <0-512> — accepted; output is never paged here
@@ -446,6 +427,7 @@ class SystemCommands:
             "This is not Cisco IOS. Supported commands are documented.\n\n"
             f"Uptime: {self.simulation.clock} logical ticks\n"
             "Processor board ID: EDUCATIONAL\n"
+            + (f"\n{self._config_register_line()}\n" if self._is_router_device() else "")
         )
 
     def _cmd_show_running(self, tokens: list[str]) -> str:
@@ -503,6 +485,8 @@ class SystemCommands:
                 )
                 lines.append(f"ip route {r.network.network_address} {r.network.netmask} {target}")
         from simulator_core.types import DeviceModel
+        if device.model == DeviceModel.ROUTER and device.config.next_config_register != 0x2102:
+            lines += ["!", f"config-register {device.config.next_config_register:#x}"]
         lines.append("!")
         lines += device.config.line_config_lines(has_aux=device.model == DeviceModel.ROUTER)
         lines += ["!", "end"]

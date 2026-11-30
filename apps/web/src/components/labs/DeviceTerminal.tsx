@@ -6,19 +6,31 @@
  * without echo.  Device messages (%LINK-3-UPDOWN, ...) are printed as they
  * happen and the line being typed is redrawn ("logging synchronous").
  * The terminal fills its parent and refits whenever the parent resizes.
+ *
+ * Switches and routers get a Power cycle button and a Break button (the
+ * Mode button on a switch; Ctrl+Break or Pause/Break on the keyboard), for
+ * password recovery: Break during the boot stops in ROMMON / switch:.  The
+ * boot continues by itself when the boot window passes.
  */
 
 import { useEffect, useRef, useCallback } from "react";
+import { Power, Zap } from "lucide-react";
 import type { TopologyNode } from "@/lib/simulation-api";
 import {
   sendCLICommand,
+  sendCLISignal,
   completeCLICommand,
   getCLIHelp,
+  type CLIResponse,
+  type CLISignal,
 } from "@/lib/cli-api";
 import { getConsoleMessages } from "@/lib/simulation-api";
 
 /** How often an open console checks for new device messages. */
 const CONSOLE_POLL_MS = 1500;
+
+/** How long a booting device waits for Break before IOS loads. */
+const BOOT_WINDOW_MS = 8000;
 
 // ── ANSI colours ────────────────────────────────────────────────────────────────
 
@@ -83,6 +95,9 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
   const historyRef = useRef<string[]>([]);
   const histIdxRef = useRef<number>(-1);
   const loadingRef = useRef<boolean>(false);
+  // Pending "let the boot continue" while the device is in its boot window.
+  const bootTimerRef = useRef<number | undefined>(undefined);
+  const canReboot = device.model === "switch" || device.model === "router";
 
 
   // ── Write helpers ─────────────────────────────────────────────────────────
@@ -104,11 +119,43 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
     term.write(inputRef.current);
   }, []);
 
+  const clearBootTimer = useCallback(() => {
+    window.clearTimeout(bootTimerRef.current);
+    bootTimerRef.current = undefined;
+  }, []);
+
+  // Print a CLI response and take over its prompt state.  While the device
+  // is in its boot window, an empty line is sent once the window passes
+  // (through submitRef: submitCommand is defined below).
+  const submitRef = useRef<(cmd: string) => Promise<void>>(async () => {});
+  const applyResponse = useCallback(
+    (res: CLIResponse) => {
+      if (res.output) {
+        writeLine(colorOutput(res.output));
+      }
+      for (const message of res.console ?? []) {
+        writeLine(colorSyslog(message));
+      }
+      awaitingRef.current = Boolean(res.awaiting_input);
+      hiddenRef.current = Boolean(res.input_hidden);
+      promptRef.current = res.prompt;
+      write(colorPrompt(promptRef.current));
+      if (res.boot_window) {
+        bootTimerRef.current = window.setTimeout(() => {
+          bootTimerRef.current = undefined;
+          void submitRef.current("");
+        }, BOOT_WINDOW_MS);
+      }
+    },
+    [write, writeLine],
+  );
+
   // ── Submit command ────────────────────────────────────────────────────────
 
   const submitCommand = useCallback(
     async (cmd: string) => {
       if (loadingRef.current) return;
+      clearBootTimer();
       const trimmed = cmd.trim();
 
       write("\r\n");
@@ -129,16 +176,7 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
       loadingRef.current = true;
       try {
         const res = await sendCLICommand(sessionId, device.id, trimmed);
-        if (res.output) {
-          writeLine(colorOutput(res.output));
-        }
-        for (const message of res.console ?? []) {
-          writeLine(colorSyslog(message));
-        }
-        awaitingRef.current = Boolean(res.awaiting_input);
-        hiddenRef.current = Boolean(res.input_hidden);
-        promptRef.current = res.prompt;
-        write(colorPrompt(promptRef.current));
+        applyResponse(res);
       } catch {
         writeLine(`${C.red}% Connection error — is the simulation server running?${C.reset}`);
         write(colorPrompt(promptRef.current));
@@ -146,8 +184,41 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
         loadingRef.current = false;
       }
     },
-    [device.id, sessionId, write, writeLine],
+    [applyResponse, clearBootTimer, device.id, sessionId, write, writeLine],
   );
+  submitRef.current = submitCommand;
+
+  // ── Break / Mode button and power cycle ───────────────────────────────────
+
+  const sendSignal = useCallback(
+    async (action: CLISignal) => {
+      if (loadingRef.current || !termRef.current) return;
+      const booting = bootTimerRef.current !== undefined;
+      clearBootTimer();
+      inputRef.current = "";
+      const label = action === "power_cycle" ? "[power cycle]"
+        : device.model === "switch" ? "[Mode button]" : "^Break";
+      write(`${C.gray}${label}${C.reset}\r\n`);
+      loadingRef.current = true;
+      try {
+        const res = await sendCLISignal(sessionId, device.id, action);
+        if (action === "break" && !booting && !res.output) {
+          writeLine(`${C.gray}(Break only has an effect while the device boots: ` +
+            `power cycle it, then send Break before IOS loads.)${C.reset}`);
+        }
+        applyResponse(res);
+      } catch {
+        writeLine(`${C.red}% Connection error — is the simulation server running?${C.reset}`);
+        write(colorPrompt(promptRef.current));
+      } finally {
+        loadingRef.current = false;
+        termRef.current?.focus();
+      }
+    },
+    [applyResponse, clearBootTimer, device.id, device.model, sessionId, write, writeLine],
+  );
+
+  useEffect(() => clearBootTimer, [clearBootTimer]);
 
   // ── Pasted text ──────────────────────────────────────────────────────────────
   // Text that arrives without a keystroke (clipboard paste, IME): every
@@ -302,6 +373,11 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
       // Ctrl/Cmd+V pastes and Ctrl/Cmd+C copies a selection, as in any
       // terminal app; xterm would otherwise send them as ^V / ^C.
       live.attachCustomKeyEventHandler((ev) => {
+        // Ctrl+Break (reported as "Cancel") or Pause/Break sends Break.
+        if (canReboot && (ev.key === "Pause" || ev.key === "Cancel")) {
+          if (ev.type === "keydown") void sendSignal("break");
+          return false;
+        }
         if (ev.type !== "keydown" || !(ev.ctrlKey || ev.metaKey)) return true;
         const k = ev.key.toLowerCase();
         if (k === "v") return false;
@@ -438,9 +514,29 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
   }, []);
 
   // Fills its parent; the parent (the console pane) sets the height.
+  const buttonClass = "flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[#8b949e] " +
+    "hover:bg-white/5 hover:text-[#e6edf3] focus-visible:outline focus-visible:outline-1 " +
+    "focus-visible:outline-[#58a6ff]";
   return (
-    <div className="h-full min-h-0 bg-[#010409] px-1.5 py-1" onClick={() => termRef.current?.focus()}>
-      <div ref={containerRef} className="h-full w-full" />
+    <div className="flex h-full min-h-0 flex-col bg-[#010409]">
+      {canReboot && (
+        <div className="flex shrink-0 items-center justify-end gap-1 border-b border-white/10 px-2 py-0.5">
+          <button type="button" className={buttonClass} onClick={() => void sendSignal("break")}
+            title={device.model === "switch"
+              ? "Press the Mode button: during the boot, stops in the boot loader (switch:)"
+              : "Send Break (Ctrl+Break): during the boot, stops in ROM monitor (rommon)"}>
+            <Zap size={12} aria-hidden="true" />
+            {device.model === "switch" ? "Mode button" : "Send Break"}
+          </button>
+          <button type="button" className={buttonClass} onClick={() => void sendSignal("power_cycle")}
+            title="Turn the device off and on again. Unsaved changes are lost.">
+            <Power size={12} aria-hidden="true" /> Power cycle
+          </button>
+        </div>
+      )}
+      <div className="min-h-0 flex-1 px-1.5 py-1" onClick={() => termRef.current?.focus()}>
+        <div ref={containerRef} className="h-full w-full" />
+      </div>
     </div>
   );
 }
