@@ -222,6 +222,27 @@ class SimulationServerServicesView(APIView):
                          lambda s: adapter.clear_server_syslog(s, device_id))
 
 
+class SimulationLiveStateView(APIView):
+    """
+    GET /api/v1/labs/simulations/<id>/live/ — what the canvas shows while
+    the lab runs: device hostnames, host addresses, devices booting, and
+    each link's state at both ends (up, down, admin-down, err-disabled,
+    blocking, learning).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, session_id: str):
+        try:
+            session = adapter.get_session(session_id)
+        except KeyError:
+            return Response(
+                {"error": {"code": "not_found", "message": "Simulation session not found."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(adapter.get_live_state(session))
+
+
 class SimulationResetView(APIView):
     """POST /api/v1/labs/simulations/<id>/reset/ — reset the simulation."""
 

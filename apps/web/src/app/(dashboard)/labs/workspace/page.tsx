@@ -19,19 +19,19 @@ import {
 import "@xyflow/react/dist/base.css";
 
 import { nodeTypes }         from "@/components/labs/FlowNodes";
-import { edgeTypes }         from "@/components/labs/FlowEdge";
+import { edgeTypes, LINK_STYLE } from "@/components/labs/FlowEdge";
 import { normalizeEdges }    from "@/lib/edgeLabels";
 import { convertFlowToTopology, TopologyValidationError } from "@/lib/convertFlowToTopology";
 import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
-  addSimulationLink, createSimulation, deleteSimulation, getSyslog, removeSimulationLink,
+  addSimulationLink, createSimulation, deleteSimulation, getLiveState, getSyslog, removeSimulationLink,
 } from "@/lib/simulation-api";
 import {
   canvasForSaving, createLab, getLab, isLabId, labErrorText, updateLab,
 } from "@/lib/lab-api";
-import type { SyslogEntry, TopologyDocument, TraceEvent } from "@/lib/simulation-api";
+import type { LiveState, PortLiveState, SyslogEntry, TopologyDocument, TraceEvent } from "@/lib/simulation-api";
 
 import { WorkspaceToolbar } from "@/components/labs/workspace/WorkspaceToolbar";
 import { DevicePalette }    from "@/components/labs/workspace/DevicePalette";
@@ -39,7 +39,7 @@ import { NodeConfigPopup }  from "@/components/labs/workspace/NodeConfigPopup";
 import { InspectorPanel, type Selection } from "@/components/labs/workspace/InspectorPanel";
 import { BottomPanel, type BottomTab } from "@/components/labs/workspace/BottomPanel";
 import { LinkDialog }       from "@/components/labs/workspace/LinkDialog";
-import { LabRunningContext } from "@/components/labs/FlowNodes";
+import { LabRunningContext, LiveStateContext } from "@/components/labs/FlowNodes";
 import { SaveLabDialog }    from "@/components/labs/workspace/SaveLabDialog";
 
 export type SimState = "stopped" | "starting" | "running" | "stopping";
@@ -291,6 +291,32 @@ export default function WorkspacePage() {
     return () => { stopped = true; window.clearInterval(id); };
   }, [running, sessionId]);
 
+  // Live state for the canvas and inspector: hostnames and host addresses
+  // as they are now, devices booting, link states.  liveTick changes when
+  // anything in it changes, so the inspector refreshes its port list too.
+  const [live, setLive] = useState<LiveState | null>(null);
+  const [liveTick, setLiveTick] = useState(0);
+  const liveKeyRef = useRef("");
+  useEffect(() => {
+    if (!running) { setLive(null); liveKeyRef.current = ""; return; }
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const res = await getLiveState(sessionId!);
+        if (stopped) return;
+        const key = JSON.stringify(res);
+        if (key !== liveKeyRef.current) {
+          liveKeyRef.current = key;
+          setLive(res);
+          setLiveTick((n) => n + 1);
+        }
+      } catch { /* retried next tick */ }
+    };
+    void poll();
+    const id = window.setInterval(() => { void poll(); }, LIVE_POLL_MS);
+    return () => { stopped = true; window.clearInterval(id); };
+  }, [running, sessionId]);
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rfInstanceRef = useRef<any>(null);
   const canvasRef     = useRef<HTMLDivElement>(null);
@@ -504,6 +530,7 @@ export default function WorkspacePage() {
           onDrop={onDrop}
         >
           <LabRunningContext.Provider value={running}>
+          <LiveStateContext.Provider value={running ? live : null}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -542,7 +569,9 @@ export default function WorkspacePage() {
             <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-grid)" />
             <Controls fitViewOptions={FIT_VIEW} />
           </ReactFlow>
+          </LiveStateContext.Provider>
           </LabRunningContext.Provider>
+          {running && edges.length > 0 && <LinkLegend />}
 
           {nodes.length === 0 && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none select-none">
@@ -564,7 +593,8 @@ export default function WorkspacePage() {
           labName={currentLab?.name ?? null}
           simState={simState}
           sessionId={sessionId}
-          refreshKey={syslog.length}
+          refreshKey={syslog.length + liveTick}
+          live={running ? live : null}
           onSelect={setSelection}
           onOpenConsole={openConsole}
           onEditNode={(n) => setConfigNode(n)}
@@ -620,6 +650,32 @@ export default function WorkspacePage() {
           onClose={() => { setSaveDialog(null); setLabError(null); }}
         />
       )}
+    </div>
+  );
+}
+
+/** How often the canvas reads the running lab's live state. */
+const LIVE_POLL_MS = 2000;
+
+const LEGEND: PortLiveState[] = ["up", "blocking", "down", "admin-down"];
+
+/** What the link colours mean (shown while the lab runs). */
+function LinkLegend() {
+  return (
+    <div className="pointer-events-none absolute bottom-3 right-3 flex flex-col gap-1 rounded-md border border-line bg-panel/90 px-2.5 py-2 text-[11px] text-fg-muted shadow-sm"
+      aria-label="Link colours">
+      {LEGEND.map((state) => {
+        const { color, dash, label } = LINK_STYLE[state];
+        return (
+          <span key={state} className="flex items-center gap-2">
+            <svg width="22" height="6" aria-hidden="true">
+              <line x1="1" y1="3" x2="21" y2="3" stroke={color} strokeWidth="2.5"
+                strokeDasharray={dash} strokeLinecap="round" />
+            </svg>
+            {label}
+          </span>
+        );
+      })}
     </div>
   );
 }

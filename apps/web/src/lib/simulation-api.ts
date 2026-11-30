@@ -251,3 +251,35 @@ export async function clearServerSyslog(sessionId: string, deviceId: string): Pr
     body: JSON.stringify({ action: "clear_syslog" }),
   });
 }
+
+// ── Live state (what the canvas shows while the lab runs) ─────────────────────
+
+/** A cabled port's state: shut down, err-disabled, down, STP blocking / learning, or up. */
+export type PortLiveState = "admin-down" | "err-disabled" | "down" | "blocking" | "learning" | "up";
+
+export interface LiveDevice {
+  hostname: string;
+  /** Powering on, reloading or stopped in its boot loader: its ports are down. */
+  booting: boolean;
+  /** Hosts only: the address now configured (static or from DHCP), CIDR. */
+  ip?: string | null;
+  gateway?: string | null;
+  dhcp?: boolean;
+}
+
+export interface LiveLink {
+  /** The worse of the two ends. */
+  state: PortLiveState;
+  /** End on the link's source device (device_a) and target device (device_b). */
+  a: PortLiveState;
+  b: PortLiveState;
+}
+
+export interface LiveState {
+  devices: Record<string, LiveDevice>;
+  links: Record<string, LiveLink>;
+}
+
+export async function getLiveState(sessionId: string): Promise<LiveState> {
+  return apiFetch<LiveState>(`/labs/simulations/${sessionId}/live/`);
+}
