@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-34.1k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-34.3k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -206,17 +206,17 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 155 | 26,516 | 6,622 | 5,166 | `████████████████░░░░` 77.7% |
-| TSX | 41 | 5,292 | 369 | 549 | `███░░░░░░░░░░░░░░░░░` 15.5% |
+| Python | 156 | 26,698 | 6,640 | 5,199 | `████████████████░░░░` 77.8% |
+| TSX | 41 | 5,292 | 369 | 549 | `███░░░░░░░░░░░░░░░░░` 15.4% |
 | TypeScript | 12 | 1,021 | 226 | 154 | `█░░░░░░░░░░░░░░░░░░░` 3.0% |
-| Markdown | 5 | 975 | 0 | 287 | `█░░░░░░░░░░░░░░░░░░░` 2.9% |
+| Markdown | 5 | 975 | 0 | 287 | `█░░░░░░░░░░░░░░░░░░░` 2.8% |
 | CSS | 1 | 182 | 33 | 33 | `░░░░░░░░░░░░░░░░░░░░` 0.5% |
 | JSON | 2 | 59 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.2% |
 | YAML | 1 | 36 | 3 | 8 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **221** | **34,127** | **7,253** | **6,208** | |
+| **Total** | **222** | **34,309** | **7,271** | **6,241** | |
 <sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-01.</sub>
 <!-- LOC:END -->
 
