@@ -543,6 +543,9 @@ class SystemCommands:
         if router is not None:
             from simulator_core.cli.dhcp import dhcp_running_config
             lines += dhcp_running_config(router)
+        lldp = self._lldp()
+        if lldp is not None and lldp.global_config_lines():
+            lines += lldp.global_config_lines() + ["!"]
         # IOS lists port-channel interfaces before the physical ports.
         ordered = sorted(device.interfaces.items(), key=lambda kv: not kv[1].is_port_channel)
         for name, iface in ordered:

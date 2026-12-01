@@ -68,6 +68,9 @@ def _reset_learned(proto) -> None:
     cdp = getattr(proto, "cdp_manager", None)
     if cdp is not None:
         cdp.clear()
+    lldp = getattr(proto, "lldp", None)
+    if lldp is not None:
+        lldp.clear()
     dhcp = getattr(proto, "dhcp", None)
     if dhcp is not None:
         dhcp.clear_bindings()
@@ -164,4 +167,6 @@ def load(sim: "Simulation", device_id: str, snapshot: Optional[DeviceSnapshot]) 
             proto._vlan_suspended = set(old_proto._vlan_suspended)
     for key in [k for k in sim._cdp_last_tx if k[0] == device_id]:
         del sim._cdp_last_tx[key]
+    for key in [k for k in sim._lldp_last_tx if k[0] == device_id]:
+        del sim._lldp_last_tx[key]
     sim.refresh_interface_states()

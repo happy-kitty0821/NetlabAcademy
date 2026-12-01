@@ -158,6 +158,8 @@ class Switch:
 
         # CDP manager
         hostname = device.hostname if hasattr(device, "hostname") else device.id
+        from simulator_core.l2.lldp import LLDPManager
+        self.lldp = LLDPManager()
         self.cdp_manager = CDPManager(
             device_id=device.id,
             hostname=hostname,

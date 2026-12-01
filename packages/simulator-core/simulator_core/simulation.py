@@ -175,6 +175,8 @@ class Simulation:
         self._cdp_generation: dict[str, int] = {}
         # CDP on lab time (run_cdp): lab second each port last advertised.
         self._cdp_last_tx: dict[tuple[str, str], float] = {}
+        # LLDP on lab time (run_lldp): lab second each port last advertised.
+        self._lldp_last_tx: dict[tuple[str, str], float] = {}
         # Guard flag: _trigger_stp is a no-op until _init_devices finishes
         # building all Switch objects and running the initial STP election.
         self._stp_initialized: bool = False
@@ -223,6 +225,7 @@ class Simulation:
         if self._stp_timers and self._stp_progress:
             self.run_stp()      # ports on their way to forwarding move on
         self.run_cdp()
+        self.run_lldp()
         self.deliver_syslog()
 
     def set_boot_timer(self, device_id: str, seconds: float,
@@ -354,6 +357,7 @@ class Simulation:
         for dev_id in list(self._cdp_generation):
             self._cdp_generation[dev_id] += 1
         self._cdp_last_tx.clear()
+        self._lldp_last_tx.clear()
         self._stp_initialized = False
         self._syslog.clear()
         self._iface_states.clear()
@@ -1681,6 +1685,90 @@ class Simulation:
                                          current_tick=now)
         for dev in speakers.values():
             dev.cdp_manager.expire_neighbors(now)
+
+    def run_lldp(self) -> None:
+        """
+        LLDP on lab time, like run_cdp: on a switch or router with ``lldp
+        run``, every physical port that is up and transmits advertises when
+        it comes up and every ``lldp timer`` seconds; a neighbour with LLDP
+        on whose port receives stores the entry, and entries not refreshed
+        within their holdtime age out.  A port that goes down, or stops
+        receiving, forgets its neighbour.
+        """
+        from simulator_core.types import InterfaceState
+        now = self._lab_time
+        speakers = {**self._switches, **self._routers}
+
+        def port(dev_id: str, name: str):
+            device = self._topology.devices.get(dev_id)
+            iface = device.interfaces.get(name) if device is not None else None
+            if (iface is None or iface.is_svi or iface.is_loopback or iface.is_subinterface
+                    or iface.is_port_channel or iface.oper_state != InterfaceState.UP):
+                return None
+            return iface
+
+        for dev_id in sorted(speakers):
+            device = self._topology.devices.get(dev_id)
+            if device is None:
+                continue
+            lldp = speakers[dev_id].lldp
+            for name in sorted(device.interfaces):
+                iface = port(dev_id, name)
+                key = (dev_id, name)
+                if iface is None or not lldp.enabled:
+                    self._lldp_last_tx.pop(key, None)
+                    lldp.forget(name)
+                    continue
+                if not iface.lldp_receive:
+                    lldp.forget(name)
+                if not iface.lldp_transmit:
+                    self._lldp_last_tx.pop(key, None)
+                    continue
+                last = self._lldp_last_tx.get(key)
+                if last is not None and now - last < lldp.timer:
+                    continue
+                self._lldp_last_tx[key] = now
+                lldp.frames_out += 1
+                peer = self._topology.neighbours(dev_id, name)
+                if peer is None or peer[0] not in speakers:
+                    continue
+                peer_lldp = speakers[peer[0]].lldp
+                peer_iface = port(*peer)
+                if not peer_lldp.enabled or peer_iface is None or not peer_iface.lldp_receive:
+                    continue
+                peer_lldp.update(peer[1], self._lldp_entry(device, name, lldp), now)
+        for dev in speakers.values():
+            dev.lldp.expire(now)
+
+    def _lldp_entry(self, device, iface_name: str, lldp):
+        """The LLDP advertisement *device* sends out of *iface_name*."""
+        from simulator_core.l2.lldp import LLDPEntry
+        from simulator_core.naming import long_name, short_name
+        from simulator_core.types import DeviceModel
+        switch = device.model == DeviceModel.SWITCH
+        if switch:
+            chassis = self._switches[device.id]._base_mac
+            description = ("Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), "
+                           "NetLab Academy simulator")
+            addressed = [i for _, i in sorted(device.interfaces.items())
+                         if i.is_svi and i.ip_config is not None]
+        else:
+            chassis = next(iter(sorted(device.interfaces.items())))[1].mac.value
+            description = ("Cisco IOS Software, C2900 Software (C2900-UNIVERSALK9-M), "
+                           "NetLab Academy simulator")
+            addressed = [i for _, i in sorted(device.interfaces.items())
+                         if i.ip_config is not None]
+        digits = chassis.replace(":", "").lower()
+        return LLDPEntry(
+            chassis_id=".".join(digits[i:i + 4] for i in range(0, 12, 4)),
+            port_id=short_name(iface_name),
+            port_description=long_name(iface_name),
+            system_name=device.hostname,
+            system_description=description,
+            capabilities=("B",) if switch else ("R",),
+            mgmt_ip=str(addressed[0].ip_config.address) if addressed else None,
+            holdtime=lldp.holdtime,
+        )
 
     def _check_cdp_expiry(self, device_id: str, tick: int) -> None:
         """Expire stale CDP neighbor entries on all devices."""

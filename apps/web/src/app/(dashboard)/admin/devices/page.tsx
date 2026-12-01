@@ -20,14 +20,14 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "BPDU guard, root guard, loop guard", "Spanning-tree timers (listening, learning)",
       "EtherChannel (LACP, PAgP, static)",
       "Port security", "DHCP snooping", "Dynamic ARP inspection", "Err-disable recovery",
-      "MAC address table", "Management SVI", "CDP", "Syslog to a server (logging host)",
+      "MAC address table", "Management SVI", "CDP", "LLDP", "Syslog to a server (logging host)",
     ],
-    planned: ["VTP", "LLDP", "MST"],
+    planned: ["VTP", "MST"],
   },
   "cisco-2911": {
     supported: [
       "Interfaces and subinterfaces (router-on-a-stick)", "Connected and static routes",
-      "ARP", "ICMP ping", "DHCP server and relay (ip helper-address)", "CDP",
+      "ARP", "ICMP ping", "DHCP server and relay (ip helper-address)", "CDP", "LLDP",
       "Syslog to a server (logging host, logging trap)",
     ],
     planned: ["OSPF", "NAT", "Access lists"],
