@@ -55,6 +55,8 @@ class SimulationListCreateView(APIView):
                 "clock": session.simulation.clock,
                 "device_count": len(session.simulation.topology.devices),
                 "link_count": len(session.simulation.topology.links),
+                # Saved configuration lines that did not load, by device.
+                "config_errors": session.config_errors,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -257,6 +259,28 @@ class SimulationLiveStateView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(adapter.get_live_state(session))
+
+
+class SimulationConfigsView(APIView):
+    """
+    GET /api/v1/labs/simulations/<id>/configs/ — what each device keeps when
+    the lab stops: a router's or switch's startup-config (what "write
+    memory" saved), a switch's VLANs, a router's configuration register, a
+    server's services, a PC's address or that it uses DHCP.  The workspace
+    reads it on Stop and Save and sends it back (node "config") on Start.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, session_id: str):
+        try:
+            session = adapter.get_session(session_id)
+        except KeyError:
+            return Response(
+                {"error": {"code": "not_found", "message": "Simulation session not found."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(adapter.get_lab_configs(session))
 
 
 class SimulationResetView(APIView):

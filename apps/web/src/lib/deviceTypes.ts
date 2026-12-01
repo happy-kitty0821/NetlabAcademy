@@ -67,6 +67,22 @@ export interface DeviceNodeData extends Record<string, unknown> {
   gateway?: string;
   /** A host's DNS server (dotted decimal). */
   dns?: string;
+  /** A PC that got its address by DHCP: it asks again when the lab starts. */
+  dhcp?: boolean;
+  /**
+   * What the device kept from the last run (read on Stop and Save, sent on
+   * Start): a router's or switch's startup-config ("write memory"), a
+   * switch's VLANs, a router's configuration register, a server's services.
+   * Wipe clears it.
+   */
+  config?: DeviceSavedState;
+}
+
+export interface DeviceSavedState {
+  startup_config?: string | null;
+  config_register?: number;
+  vlans?: { id: number; name: string; shutdown: boolean; suspended: boolean }[];
+  services?: Record<string, unknown>;
 }
 
 export type DeviceNode = Node<DeviceNodeData>;

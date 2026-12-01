@@ -84,6 +84,44 @@ class LogEntry:
 # User account
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Encrypted passwords in the configuration
+# ---------------------------------------------------------------------------
+#
+# The simulator keeps SHA-256 hashes, never passwords.  The configuration
+# shows them as IOS shows encrypted values ("enable secret 5 $1$...",
+# "password 7 ..."), in full, so a saved configuration loads back with the
+# same passwords: "enable secret 5 <that string>" sets the hash itself.
+
+_TYPE5_PREFIX = "$1$nlab$"
+
+
+def encode_type5(hash_hex: str) -> str:
+    """A hash as an IOS type 5 secret: ``$1$nlab$<hash>``."""
+    return _TYPE5_PREFIX + hash_hex
+
+
+def encode_type7(hash_hex: str) -> str:
+    """A hash as an IOS type 7 password (upper-case hex)."""
+    return hash_hex.upper()
+
+
+def decode_secret(kind: str, text: str) -> Optional[str]:
+    """
+    The hash in an encrypted value from a configuration: type 5
+    (``$1$...$<hash>``) or type 7 (the hash in hex).  None if *text* is not
+    one the simulator wrote.
+    """
+    value = text.rsplit("$", 1)[-1] if kind == "5" and text.startswith("$1$") else text
+    if kind not in ("5", "7") or len(value) != 64:
+        return None
+    try:
+        int(value, 16)
+    except ValueError:
+        return None
+    return value.lower()
+
+
 @dataclass
 class UserAccount:
     """
@@ -340,16 +378,16 @@ class DeviceConfig:
 
         # enable secret / password — IOS shows both when both are set
         if self.enable_secret_hash:
-            lines.append(f"enable secret 5 $1$SIMULATED${self.enable_secret_hash[:22]}")
+            lines.append(f"enable secret 5 {encode_type5(self.enable_secret_hash)}")
         if self.enable_password_hash:
             if self.service_password_encryption or self.enable_password_text is None:
-                lines.append(f"enable password 7 {self.enable_password_hash[:14].upper()}")
+                lines.append(f"enable password 7 {encode_type7(self.enable_password_hash)}")
             else:
                 lines.append(f"enable password {self.enable_password_text}")
 
         # users
         for username, user in self.users.items():
-            pw_display = f"5 $1$SIM${user.password_hash[:22]}"
+            pw_display = f"5 {encode_type5(user.password_hash)}"
             lines.append(f"username {username} privilege {user.privilege} secret {pw_display}")
 
         # ip settings
@@ -400,7 +438,7 @@ class DeviceConfig:
         if line.privilege != 1:
             out.append(f" privilege level {line.privilege}")
         if line.password_hash:
-            out.append(f" password 7 {line.password_hash[:14].upper()}")
+            out.append(f" password 7 {encode_type7(line.password_hash)}")
         if line.logging_synchronous:
             out.append(" logging synchronous")
         if line.login_local:

@@ -1,0 +1,218 @@
+"""
+simulator_core.startup
+~~~~~~~~~~~~~~~~~~~~~~
+What a device keeps between runs of a lab, and booting it from that.
+
+A lab document can carry, per device, what survives a power-off:
+
+- routers and switches: the startup-config (what ``write memory`` saved),
+  the configuration register (routers) and the VLAN database (switches,
+  ``flash:vlan.dat``: VLANs are saved as soon as they are made, not by
+  ``write memory``);
+- the Server appliance: its DHCP, DNS and syslog settings;
+- PCs: their address, gateway and DNS server, or that they use DHCP.
+
+``lab_state`` reads that from a running simulation; ``apply_lab_state``
+puts it back when the lab starts.  A startup-config is loaded the way IOS
+loads it: each line runs as a configuration command
+(``load_config_text``), so what comes back is exactly what the
+configuration says.
+
+No host I/O, no socket imports.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Optional
+
+from simulator_core.types import DeviceModel
+
+if TYPE_CHECKING:
+    from simulator_core.simulation import Simulation
+
+#: Lines of a saved configuration that are not commands.
+_NOT_COMMANDS = ("version ", "Building configuration", "Current configuration", "Using ")
+
+#: Most configuration text a device keeps (IOS NVRAM on a 2911 is 256 KB).
+MAX_CONFIG_TEXT = 256 * 1024
+
+
+def _startup_name(device) -> str:
+    return "config.text" if device.model == DeviceModel.SWITCH else "startup-config"
+
+
+# ---------------------------------------------------------------------------
+# Reading what a device keeps
+# ---------------------------------------------------------------------------
+
+def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
+    """What *device_id* keeps when the lab stops (see the module docstring)."""
+    device = sim.topology.devices[device_id]
+    state: dict[str, Any] = {}
+    if device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
+        saved = device.config.saved_configs.get(_startup_name(device))
+        state["startup_config"] = saved.text if saved is not None else None
+        if device.model == DeviceModel.ROUTER:
+            state["config_register"] = device.config.next_config_register
+        else:
+            switch = sim.get_switch(device_id)
+            state["vlans"] = [
+                {"id": vid, "name": name,
+                 "shutdown": vid in switch._vlan_shut,
+                 "suspended": vid in switch._vlan_suspended}
+                for vid, name in sorted(switch.vlans.items())
+            ]
+        return state
+
+    host = sim.get_host(device_id)
+    iface = host._primary_interface()
+    state["ip"] = str(iface.ip_config) if iface.ip_config is not None else None
+    state["gateway"] = iface.default_gateway
+    state["dns"] = iface.dns_server
+    state["dhcp"] = host.dhcp_enabled
+    if host.services is not None:
+        full = host.services.to_dict(sim.lab_time)
+        state["services"] = {
+            "dhcp": {"enabled": full["dhcp"]["enabled"], "pools": [
+                {k: v for k, v in p.items() if k != "leased"} for p in full["dhcp"]["pools"]]},
+            "dns": {"enabled": full["dns"]["enabled"], "records": full["dns"]["records"]},
+            "syslog": {"enabled": full["syslog"]["enabled"]},
+        }
+    return state
+
+
+# ---------------------------------------------------------------------------
+# Booting from it
+# ---------------------------------------------------------------------------
+
+def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) -> list[str]:
+    """
+    Boot *device_id* with what it kept: the VLAN database and configuration
+    register first, then the startup-config (loaded line by line and kept as
+    the device's saved configuration), or a server's services.  A PC's
+    address comes from the lab document itself; one that used DHCP asks
+    for a lease once every device is up (``renew_dhcp_clients``).
+
+    Returns the configuration lines that failed, with IOS's message.
+    """
+    device = sim.topology.devices[device_id]
+    errors: list[str] = []
+    if device.model == DeviceModel.SWITCH:
+        switch = sim.get_switch(device_id)
+        for vlan in state.get("vlans") or []:
+            try:
+                vid = int(vlan["id"])
+                switch.create_vlan(vid)
+                if vlan.get("name") and vid != 1:
+                    switch.name_vlan(vid, str(vlan["name"])[:32])
+                if vid != 1:
+                    switch.set_vlan_shutdown(vid, bool(vlan.get("shutdown")))
+                    switch.set_vlan_suspended(vid, bool(vlan.get("suspended")))
+            except (KeyError, TypeError, ValueError) as exc:
+                errors.append(f"vlan {vlan!r}: {exc}")
+    if device.model == DeviceModel.ROUTER and state.get("config_register") is not None:
+        try:
+            register = int(state["config_register"])
+            if 0 <= register <= 0xFFFF:
+                device.config.config_register = device.config.next_config_register = register
+        except (TypeError, ValueError):
+            errors.append(f"config-register {state['config_register']!r}: not a number")
+
+    text = state.get("startup_config")
+    if text and device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
+        text = str(text)[:MAX_CONFIG_TEXT]
+        ignore = (device.model == DeviceModel.ROUTER
+                  and device.config.config_register & 0x0040)   # 0x2142: skip it
+        if not ignore:
+            errors += load_config_text(sim, device_id, text)
+        from simulator_core.device_config import SavedConfig
+        device = sim.topology.devices[device_id]
+        device.config.saved_configs[_startup_name(device)] = SavedConfig(
+            text=text, snapshot=sim.capture_device(device_id))
+        device.config.config_modified = False
+
+    services = state.get("services")
+    if services and device.model == DeviceModel.HOST:
+        host = sim.get_host(device_id)
+        if host.services is not None:
+            try:
+                host.services.configure(services)
+            except ValueError as exc:
+                errors.append(f"services: {exc}")
+    return errors
+
+
+def renew_dhcp_clients(sim: "Simulation", device_ids: list[str]) -> None:
+    """PCs that used DHCP ask for an address again (``ipconfig /renew``)."""
+    for device_id in device_ids:
+        sim.get_host(device_id).dhcp_renew()
+        sim.run()
+
+
+def load_config_text(sim: "Simulation", device_id: str, text: str) -> list[str]:
+    """
+    Run configuration *text* (a startup-config) on *device_id*, the way IOS
+    loads it at boot: every line is a configuration command; an indented
+    line belongs to the block above it (interface, line, VLAN, DHCP pool).
+
+    Two things are not plain commands:
+
+    - an interface the configuration lists comes up unless its block says
+      ``shutdown`` (a router's interfaces otherwise start shut down);
+    - a multi-line ``banner ... ^C`` is read up to its closing ``^C``.
+
+    Returns the lines that failed, with IOS's message.
+    """
+    from simulator_core.cli import CLISession
+    from simulator_core.cli.engine import CLIMode
+
+    session = CLISession(device_id=device_id, simulation=sim)
+    session._session_started = True
+    errors: list[str] = []
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        raw = lines[i].rstrip()
+        i += 1
+        command = raw.strip()
+        if not command or command.startswith("!") or command == "end" \
+                or command.startswith(_NOT_COMMANDS):
+            continue
+        if not raw[0].isspace():
+            # A new top-level command: leave any block (interface, line ...).
+            session.mode = CLIMode.GLOBAL_CONFIG
+            session.current_iface = session.current_vlan = session.current_line = None
+            session.current_pool = None
+            session.current_range = []
+            session.pending_input = None
+        if command.startswith("banner ") and command.endswith("^C") and command.count("^C") == 1:
+            body = []
+            while i < len(lines) and lines[i].strip() != "^C":
+                body.append(lines[i].rstrip())
+                i += 1
+            i += 1      # the closing ^C
+            _set_banner(sim, device_id, command.split()[1].lower(), "\n".join(body))
+            continue
+        output = session.execute(command)
+        if command.lower().startswith("interface ") and session.mode == CLIMode.IFACE_CONFIG:
+            session.execute("no shutdown")
+        failure = _failure(output)
+        if failure:
+            errors.append(f"{command}: {failure}")
+    return errors
+
+
+def _set_banner(sim: "Simulation", device_id: str, kind: str, text: str) -> None:
+    config = sim.topology.devices[device_id].config
+    if kind in ("motd", "login", "exec"):
+        setattr(config, f"banner_{kind}", text)
+
+
+def _failure(output: str) -> Optional[str]:
+    """IOS's error message in a command's output, if it failed."""
+    for line in (output or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("%") or stripped.startswith("ERROR"):
+            return stripped
+    return None
+

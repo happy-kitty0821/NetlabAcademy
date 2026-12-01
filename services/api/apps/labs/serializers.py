@@ -7,6 +7,7 @@ DRF serializers for the labs / simulation API.
 from __future__ import annotations
 
 from rest_framework import serializers
+from simulator_core.startup import MAX_CONFIG_TEXT
 
 from .models import Lab
 
@@ -31,6 +32,22 @@ class NodeSpecSerializer(serializers.Serializer):
     hostname = serializers.CharField(max_length=128, required=False)
     catalogId = serializers.CharField(max_length=64, required=False, allow_blank=True)
     interfaces = InterfaceSpecSerializer(many=True)
+    # What the device kept from the last run (simulator_core.startup):
+    # startup-config, VLAN database, configuration register, server services.
+    config = serializers.JSONField(required=False)
+    # A PC that got its address by DHCP asks for one again at start.
+    dhcp = serializers.BooleanField(required=False)
+
+    def validate_config(self, value):
+        if value is None:
+            return value
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Expected an object.")
+        text = value.get("startup_config")
+        if text is not None and (not isinstance(text, str) or len(text) > MAX_CONFIG_TEXT):
+            raise serializers.ValidationError(
+                f"startup_config must be text of at most {MAX_CONFIG_TEXT} characters.")
+        return value
 
 
 class LinkSpecSerializer(serializers.Serializer):

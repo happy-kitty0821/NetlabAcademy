@@ -381,6 +381,9 @@ class SimulationSession:
     # CLI sessions keyed by device_id — one per open terminal.
     cli_sessions: dict[str, Any] = field(default_factory=dict)
 
+    # Saved configuration lines that failed to load at start, by device.
+    config_errors: dict[str, list[str]] = field(default_factory=dict)
+
     # Wall-clock time (time.monotonic) the lab's time was last brought up
     # to date; see get_session().
     last_wall: float = field(default_factory=time.monotonic)
@@ -404,8 +407,39 @@ def create_session(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSe
         topology_doc=topology_doc,
         seed=seed,
     )
+    _boot_devices(session)
     _sessions[session_id] = session
     return session
+
+
+def _boot_devices(session: SimulationSession) -> None:
+    """
+    Boot every device with what it kept from the last run (node "config":
+    startup-config, VLANs, configuration register, server services), then
+    let PCs that used DHCP ask for an address.
+    """
+    from simulator_core.startup import apply_lab_state, renew_dhcp_clients
+    sim = session.simulation
+    session.config_errors = {}
+    dhcp_clients = []
+    for node in session.topology_doc.get("nodes", []):
+        node_id = str(node.get("id"))
+        if node_id not in sim.topology.devices:
+            continue
+        if node.get("config"):
+            errors = apply_lab_state(sim, node_id, node["config"])
+            if errors:
+                session.config_errors[node_id] = errors
+        if node.get("dhcp") and sim.topology.devices[node_id].model == DeviceModel.HOST:
+            dhcp_clients.append(node_id)
+    renew_dhcp_clients(sim, dhcp_clients)
+
+
+def get_lab_configs(session: SimulationSession) -> dict[str, Any]:
+    """What each device keeps when the lab stops (simulator_core.startup)."""
+    from simulator_core.startup import lab_state
+    sim = session.simulation
+    return {"devices": {dev_id: lab_state(sim, dev_id) for dev_id in sim.topology.devices}}
 
 
 def get_session(session_id: str) -> SimulationSession:
@@ -683,8 +717,10 @@ def get_syslog(session: SimulationSession, since: int = 0) -> dict[str, Any]:
 
 
 def reset_session(session: SimulationSession) -> dict[str, Any]:
-    """Reset the simulation to its initial state."""
+    """Reset the simulation to its initial state (devices boot from what they kept)."""
     session.simulation.reset()
+    session.cli_sessions.clear()
+    _boot_devices(session)
     return {
         "clock": session.simulation.clock,
         "trace": [],
