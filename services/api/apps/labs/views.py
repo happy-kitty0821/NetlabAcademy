@@ -161,9 +161,36 @@ class SimulationTraceView(APIView):
 
 
 class SimulationDeviceStateView(APIView):
-    """GET /api/v1/labs/simulations/<id>/devices/<device_id>/ — get device state."""
+    """
+    GET   /api/v1/labs/simulations/<id>/devices/<device_id>/ — device state.
+    PATCH same URL, body {"hostname": ..., "addressing": {"mode": "static" |
+          "dhcp", "ip", "gateway", "dns"}} — apply the Edit dialog to the
+          running device (addressing: PCs and servers); 400 names a bad value.
+    """
 
     permission_classes = [IsAuthenticated]
+
+    def patch(self, request, session_id: str, device_id: str):
+        try:
+            session = adapter.get_session(session_id)
+        except KeyError:
+            return Response(
+                {"error": {"code": "not_found", "message": "Simulation session not found."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if not isinstance(request.data, dict):
+            return Response({"error": {"code": "invalid", "message": "Expected a JSON object."}},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            return Response(adapter.update_live_device(session, device_id, request.data))
+        except KeyError as exc:
+            return Response(
+                {"error": {"code": "not_found", "message": str(exc.args[0] if exc.args else exc)}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except ValueError as exc:
+            return Response({"error": {"code": "invalid", "message": str(exc)}},
+                            status=status.HTTP_400_BAD_REQUEST)
 
     def get(self, request, session_id: str, device_id: str):
         try:

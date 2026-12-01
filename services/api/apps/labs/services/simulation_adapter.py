@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -586,6 +587,8 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
                           if not (i.is_loopback or i.is_svi or i.is_subinterface)), None)
             entry["ip"] = str(iface.ip_config) if iface is not None and iface.ip_config else None
             entry["gateway"] = iface.default_gateway if iface is not None else None
+            dns = sim.get_host(dev_id).dns_server()     # static, or from DHCP
+            entry["dns"] = str(dns) if dns else None
             entry["dhcp"] = sim.get_host(dev_id).dhcp_enabled
         devices[dev_id] = entry
     links: dict[str, Any] = {}
@@ -595,6 +598,88 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
         worst = min((a, b), key=_PORT_ORDER.index)
         links[link.id] = {"state": worst, "a": a, "b": b}
     return {"devices": devices, "links": links}
+
+
+_HOSTNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,62}$")
+
+
+def update_live_device(session: SimulationSession, device_id: str,
+                       data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Apply what the Edit dialog changed to a running device:
+
+    - ``hostname``: any device;
+    - ``addressing`` (PCs and servers): ``{"mode": "dhcp"}`` asks for an
+      address now (``ipconfig /renew``); ``{"mode": "static", "ip":
+      "192.168.1.10/24", "gateway": ..., "dns": ...}`` sets them (an
+      empty ip clears the address).
+
+    Raises KeyError for an unknown device and ValueError for a bad value.
+    Returns the device's live state (as ``live/`` reports it) plus, after
+    DHCP, whether a lease was obtained.
+    """
+    from ipaddress import IPv4Interface
+    sim = session.simulation
+    device = sim.topology.devices.get(device_id)
+    if device is None:
+        raise KeyError(f"Device {device_id!r} not found.")
+    result: dict[str, Any] = {}
+
+    hostname = data.get("hostname")
+    if hostname is not None:
+        hostname = str(hostname).strip()
+        if not _HOSTNAME_RE.match(hostname):
+            raise ValueError("Hostname: start with a letter; letters, digits, '.', '_' and '-' "
+                             "only, at most 63 characters.")
+        device.hostname = hostname
+
+    addressing = data.get("addressing")
+    if addressing is not None:
+        if device.model != DeviceModel.HOST:
+            raise ValueError("Only PCs and servers take addressing here: configure routers "
+                             "and switches from their console.")
+        if not isinstance(addressing, dict):
+            raise ValueError("addressing must be an object.")
+        host = sim.get_host(device_id)
+        iface = host._primary_interface()
+
+        def address(field: str) -> Optional[str]:
+            text = str(addressing.get(field) or "").strip()
+            if not text:
+                return None
+            try:
+                return str(IPv4Address(text))
+            except ValueError:
+                raise ValueError(f"{field}: {text!r} is not an IPv4 address.") from None
+
+        mode = addressing.get("mode")
+        if mode == "dhcp":
+            iface.dns_server = None               # the DNS server comes from DHCP
+            exchange = host.dhcp_renew()
+            sim.run()
+            result["dhcp_bound"] = exchange.state == "bound"
+        elif mode == "static":
+            ip = str(addressing.get("ip") or "").strip()
+            gateway, dns = address("gateway"), address("dns")
+            if ip:
+                try:
+                    IPv4Interface(ip)
+                except ValueError:
+                    raise ValueError(f"ip: {ip!r} is not an address with a prefix "
+                                     "(e.g. 192.168.1.10/24).") from None
+                if "/" not in ip:
+                    raise ValueError("ip: add the prefix length, e.g. 192.168.1.10/24.")
+                iface.set_ip(ip)
+            else:
+                iface.ip_config = None
+            iface.default_gateway = gateway
+            iface.dns_server = dns
+            host.use_static_address()
+        else:
+            raise ValueError('addressing.mode must be "static" or "dhcp".')
+    sim.refresh_interface_states()
+    result.update(get_live_state(session)["devices"][device_id])
+    return result
 
 
 def get_device_state(session: SimulationSession, device_id: str) -> dict[str, Any]:

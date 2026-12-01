@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, X } from "lucide-react";
 import type { DeviceNode, DeviceNodeData } from "@/lib/deviceTypes";
+import type { LiveDevice } from "@/lib/simulation-api";
 
 function validateAddress(ip: string): string {
   if (!ip.trim()) return "";
@@ -22,19 +23,32 @@ function validateIp(ip: string): string {
   return "";
 }
 
-const INPUT = "w-full rounded-md border bg-panel px-2.5 py-1.5 font-mono text-[13px] text-fg outline-none focus:border-accent";
+const INPUT = "w-full rounded-md border bg-panel px-2.5 py-1.5 font-mono text-[13px] text-fg outline-none " +
+  "focus:border-accent disabled:cursor-not-allowed disabled:bg-surface disabled:text-fg-subtle";
 
-/** Hostname (and, for PCs and servers, address, gateway and DNS server) of a device placed on the canvas. */
-export function NodeConfigPopup({ node, onSave, onClose }: {
+/**
+ * Hostname of a device placed on the canvas and, for PCs and servers, how
+ * it gets its address: Static (address, gateway, DNS server) or DHCP.
+ * While the lab runs, the dialog opens with the device's live values and
+ * Save applies the change to the running device too.
+ */
+export function NodeConfigPopup({ node, live, running = false, onSave, onClose }: {
   node: DeviceNode;
+  /** The running device's live state (address it has now, DHCP or not). */
+  live?: LiveDevice;
+  running?: boolean;
   onSave: (id: string, patch: Partial<DeviceNodeData>) => void;
   onClose: () => void;
 }) {
-  const [hostname, setHostname] = useState(String(node.data.hostname ?? ""));
-  const [ip,       setIp]       = useState(String(node.data.ip ?? ""));
-  const [gateway,  setGateway]  = useState(String(node.data.gateway ?? ""));
-  const [dns,      setDns]      = useState(String(node.data.dns ?? ""));
-  const dnsErr = validateAddress(dns);
+  const [hostname, setHostname] = useState(String(live?.hostname || node.data.hostname || ""));
+  const [mode,     setMode]     = useState<"static" | "dhcp">(
+    (live ? live.dhcp : node.data.dhcp) ? "dhcp" : "static");
+  const [ip,       setIp]       = useState(String((live && !live.dhcp ? live.ip : node.data.ip) ?? ""));
+  const [gateway,  setGateway]  = useState(String((live && !live.dhcp ? live.gateway : node.data.gateway) ?? ""));
+  const [dns,      setDns]      = useState(String((live ? live.dns : node.data.dns) ?? ""));
+  const dhcp = mode === "dhcp";
+  const dnsErr = dhcp ? "" : validateAddress(dns);
+  const gwErr = dhcp ? "" : validateAddress(gateway);
   const [ipErr,    setIpErr]    = useState("");
   const isHost = node.data.model === "host";
   const first  = useRef<HTMLInputElement>(null);
@@ -47,15 +61,19 @@ export function NodeConfigPopup({ node, onSave, onClose }: {
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
 
-  const invalid = Boolean(isHost && ((ip && ipErr) || dnsErr));
+  const invalid = Boolean(isHost && !dhcp && ((ip && ipErr) || dnsErr || gwErr));
   function save() {
     if (invalid) return;
-    onSave(node.id, {
-      hostname: hostname.trim() || String(node.data.hostname),
-      ip:      isHost ? (ip.trim() || undefined) : undefined,
-      gateway: isHost ? (gateway.trim() || undefined) : undefined,
-      dns:     isHost ? (dns.trim() || undefined) : undefined,
-    });
+    const name = hostname.trim() || String(node.data.hostname);
+    if (!isHost) {
+      onSave(node.id, { hostname: name });
+      return;
+    }
+    onSave(node.id, dhcp
+      // DHCP: the address, gateway and DNS server come from the DHCP server.
+      ? { hostname: name, dhcp: true, ip: undefined, gateway: undefined, dns: undefined }
+      : { hostname: name, dhcp: undefined, ip: ip.trim() || undefined,
+          gateway: gateway.trim() || undefined, dns: dns.trim() || undefined });
   }
 
   const model = node.data.catalogId === "cisco-server" ? "Server" : isHost ? "PC / Host" : node.data.model === "switch" ? "Switch" : "Router";
@@ -83,23 +101,46 @@ export function NodeConfigPopup({ node, onSave, onClose }: {
           </Field>
           {isHost && (
             <>
-              <Field id={`${ids}-ip`} label="IP address (CIDR)" error={ipErr}
-                hint="e.g. 192.168.1.1/24 — or leave empty and use ipconfig in the console">
-                <input id={`${ids}-ip`} type="text" value={ip} aria-invalid={Boolean(ipErr)}
+              <fieldset className="flex flex-col gap-1">
+                <legend className="mb-1 text-[11px] font-semibold text-fg">IP configuration</legend>
+                <div className="flex gap-4 text-[13px] text-fg">
+                  {(["static", "dhcp"] as const).map((m) => (
+                    <label key={m} className="flex cursor-pointer items-center gap-1.5">
+                      <input type="radio" name={`${ids}-mode`} value={m} checked={mode === m}
+                        onChange={() => setMode(m)} className="accent-accent" />
+                      {m === "dhcp" ? "DHCP" : "Static"}
+                    </label>
+                  ))}
+                </div>
+                {dhcp && (
+                  <span className="text-[11px] text-fg-subtle">
+                    {running ? "Asks the DHCP server for an address when you save, and at every Start."
+                             : "Asks the DHCP server for an address at every Start."}
+                  </span>
+                )}
+              </fieldset>
+              <Field id={`${ids}-ip`} label="IP address (CIDR)" error={dhcp ? "" : ipErr}
+                hint={dhcp ? "From DHCP" : "e.g. 192.168.1.1/24 — or leave empty and use ipconfig in the console"}>
+                <input id={`${ids}-ip`} type="text" value={dhcp ? (live?.ip ?? "") : ip}
+                  disabled={dhcp} aria-invalid={Boolean(ipErr)}
                   onChange={(e) => { setIp(e.target.value); setIpErr(validateIp(e.target.value)); }}
-                  placeholder="192.168.1.1/24" className={INPUT + (ipErr ? " border-danger" : " border-line")} />
+                  placeholder="192.168.1.1/24" className={INPUT + (!dhcp && ipErr ? " border-danger" : " border-line")} />
               </Field>
-              <Field id={`${ids}-gw`} label="Default gateway" hint="Optional">
-                <input id={`${ids}-gw`} type="text" value={gateway} onChange={(e) => setGateway(e.target.value)}
-                  placeholder="192.168.1.254" className={INPUT + " border-line"} />
+              <Field id={`${ids}-gw`} label="Default gateway" error={gwErr} hint={dhcp ? "From DHCP" : "Optional"}>
+                <input id={`${ids}-gw`} type="text" value={dhcp ? (live?.gateway ?? "") : gateway}
+                  disabled={dhcp} onChange={(e) => setGateway(e.target.value)}
+                  placeholder="192.168.1.254" className={INPUT + (gwErr ? " border-danger" : " border-line")} />
               </Field>
               <Field id={`${ids}-dns`} label="DNS server" error={dnsErr}
-                hint="Optional — a server's address, used by nslookup and ping by name">
-                <input id={`${ids}-dns`} type="text" value={dns} aria-invalid={Boolean(dnsErr)}
-                  onChange={(e) => setDns(e.target.value)}
+                hint={dhcp ? "From DHCP" : "Optional — a server's address, used by nslookup and ping by name"}>
+                <input id={`${ids}-dns`} type="text" value={dhcp ? "" : dns} disabled={dhcp}
+                  aria-invalid={Boolean(dnsErr)} onChange={(e) => setDns(e.target.value)}
                   placeholder="192.168.1.100" className={INPUT + (dnsErr ? " border-danger" : " border-line")} />
               </Field>
             </>
+          )}
+          {running && (
+            <p className="text-[11px] text-fg-subtle">The lab is running: Save applies this to the device now.</p>
           )}
         </div>
 
