@@ -194,6 +194,24 @@ export async function addSimulationLink(sessionId: string, link: TopologyLink): 
   });
 }
 
+/**
+ * Power a new device up in a running lab (dropped on the canvas while it
+ * runs): factory settings, no cables yet.  Rejects with the reason.
+ */
+export async function addSimulationDevice(sessionId: string, node: TopologyNode): Promise<void> {
+  await apiFetch(`/labs/simulations/${sessionId}/devices/`, {
+    method: "POST",
+    body: JSON.stringify(node),
+  });
+}
+
+/** Take a device out of a running lab (its cables are unplugged first). */
+export async function removeSimulationDevice(sessionId: string, deviceId: string): Promise<void> {
+  await apiFetch<void>(`/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/`, {
+    method: "DELETE",
+  });
+}
+
 /** Unplug a cable in a running lab. */
 export async function removeSimulationLink(sessionId: string, linkId: string): Promise<void> {
   await apiFetch<void>(`/labs/simulations/${sessionId}/links/${encodeURIComponent(linkId)}/`, {

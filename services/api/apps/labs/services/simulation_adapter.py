@@ -194,6 +194,115 @@ def _generate_interfaces_from_catalog(
 # Request / response types (dicts, not Django models — these are API payloads)
 # ---------------------------------------------------------------------------
 
+def build_device(node: dict[str, Any]) -> Device:
+    """
+    One node of a topology document as a simulator Device: model, hostname,
+    catalog capabilities and interfaces (generated from the catalog), with
+    the addresses the document gives.
+    """
+    node_id = node.get("id")
+    if not node_id:
+        raise ConfigurationError("Every node must have an 'id'.")
+
+    model_str = node.get("model", "host")
+    try:
+        model = DeviceModel(model_str)
+    except ValueError:
+        raise ConfigurationError(
+            f"Node {node_id!r} has invalid model {model_str!r}. "
+            f"Valid models: {', '.join(m.value for m in DeviceModel)}."
+        )
+    hostname = node.get("hostname", node_id)
+    device = Device(id=str(node_id), model=model, hostname=hostname)
+
+    # Set device capability flags from catalog or model defaults.
+    # Routers support SVI and L3 routing by default.
+    # Switches only support SVI when explicitly declared in the catalog.
+    catalog_id = node.get("catalogId")
+    if model == DeviceModel.ROUTER:
+        device.supports_svi = True
+        device.supports_l3_routing = True
+    elif catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("supports_svi"):
+        device.supports_svi = True
+        device.supports_l3_routing = INTERFACE_CATALOG[catalog_id].get(
+            "supports_l3_routing", False
+        )
+    if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("stp_mode"):
+        device.stp_mode = INTERFACE_CATALOG[catalog_id]["stp_mode"]
+    if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_server"):
+        device.is_server = True
+    original_interfaces = node.get("interfaces", [])
+    if catalog_id and catalog_id in INTERFACE_CATALOG:
+        iface_list = _generate_interfaces_from_catalog(
+            node_id=str(node_id),
+            template=INTERFACE_CATALOG[catalog_id],
+            original_interfaces=original_interfaces,
+        )
+    else:
+        iface_list = original_interfaces
+
+    for iface_data in iface_list:
+        iface_name = iface_data.get("name")
+        if not iface_name:
+            raise ConfigurationError(
+                f"Node {node_id!r} has an interface without a name."
+            )
+
+        mac_seed = iface_data.get("mac_seed", hash(iface_name) % 1000)
+        mac = MACAddress.generate(random.Random(mac_seed))
+
+        iface = Interface(name=str(iface_name), mac=mac)
+
+        # Apply speed and STP cost from catalog template when present.
+        speed_kbps = iface_data.get("speed_kbps")
+        if speed_kbps is not None:
+            iface.speed_kbps = int(speed_kbps)
+
+        stp_cost = iface_data.get("stp_cost")
+        if stp_cost is not None:
+            iface.stp_path_cost = int(stp_cost)
+
+        ip_str = iface_data.get("ip")
+        if ip_str:
+            iface.set_ip(ip_str)
+
+        # IOS router interfaces ship "shutdown".  A port the lab document
+        # addresses is treated as configured (and enabled); an explicit
+        # "shutdown": true/false in the document always wins.
+        shutdown = iface_data.get("shutdown")
+        if shutdown is None:
+            shutdown = model == DeviceModel.ROUTER and not ip_str
+        if shutdown:
+            iface.admin_state = InterfaceState.DOWN
+
+        gateway = iface_data.get("gateway")
+        if gateway:
+            iface.set_gateway(gateway)
+
+        dns = iface_data.get("dns")
+        if dns:
+            try:
+                iface.dns_server = str(IPv4Address(str(dns)))
+            except ValueError:
+                raise ConfigurationError(
+                    f"Node {node_id!r}: DNS server {dns!r} is not an IPv4 address."
+                ) from None
+
+        device.add_interface(iface)
+
+    # Catalyst switches ship a Vlan1 management SVI, shut down and
+    # unaddressed ("interface vlan 1 / ip address / no shutdown").
+    if (model == DeviceModel.SWITCH and device.supports_svi
+            and "Vlan1" not in device.interfaces):
+        svi_seed = int(hashlib.md5(
+            (str(node_id) + "Vlan1").encode()
+        ).hexdigest(), 16) % (2 ** 31)
+        svi = Interface(name="Vlan1", mac=MACAddress.generate(random.Random(svi_seed)))
+        svi.admin_state = InterfaceState.DOWN
+        device.add_interface(svi)
+    return device
+
+
 def build_topology_from_document(doc: dict[str, Any]) -> Topology:
     """
     Convert a JSON topology document into a simulator-core Topology.
@@ -236,108 +345,7 @@ def build_topology_from_document(doc: dict[str, Any]) -> Topology:
     topo = Topology()
 
     for node in nodes:
-        node_id = node.get("id")
-        if not node_id:
-            raise ConfigurationError("Every node must have an 'id'.")
-
-        model_str = node.get("model", "host")
-        try:
-            model = DeviceModel(model_str)
-        except ValueError:
-            raise ConfigurationError(
-                f"Node {node_id!r} has invalid model {model_str!r}. "
-                f"Valid models: {', '.join(m.value for m in DeviceModel)}."
-            )
-        hostname = node.get("hostname", node_id)
-        device = Device(id=str(node_id), model=model, hostname=hostname)
-
-        # Set device capability flags from catalog or model defaults.
-        # Routers support SVI and L3 routing by default.
-        # Switches only support SVI when explicitly declared in the catalog.
-        catalog_id = node.get("catalogId")
-        if model == DeviceModel.ROUTER:
-            device.supports_svi = True
-            device.supports_l3_routing = True
-        elif catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("supports_svi"):
-            device.supports_svi = True
-            device.supports_l3_routing = INTERFACE_CATALOG[catalog_id].get(
-                "supports_l3_routing", False
-            )
-        if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("stp_mode"):
-            device.stp_mode = INTERFACE_CATALOG[catalog_id]["stp_mode"]
-        if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_server"):
-            device.is_server = True
-        original_interfaces = node.get("interfaces", [])
-        if catalog_id and catalog_id in INTERFACE_CATALOG:
-            iface_list = _generate_interfaces_from_catalog(
-                node_id=str(node_id),
-                template=INTERFACE_CATALOG[catalog_id],
-                original_interfaces=original_interfaces,
-            )
-        else:
-            iface_list = original_interfaces
-
-        for iface_data in iface_list:
-            iface_name = iface_data.get("name")
-            if not iface_name:
-                raise ConfigurationError(
-                    f"Node {node_id!r} has an interface without a name."
-                )
-
-            mac_seed = iface_data.get("mac_seed", hash(iface_name) % 1000)
-            mac = MACAddress.generate(random.Random(mac_seed))
-
-            iface = Interface(name=str(iface_name), mac=mac)
-
-            # Apply speed and STP cost from catalog template when present.
-            speed_kbps = iface_data.get("speed_kbps")
-            if speed_kbps is not None:
-                iface.speed_kbps = int(speed_kbps)
-
-            stp_cost = iface_data.get("stp_cost")
-            if stp_cost is not None:
-                iface.stp_path_cost = int(stp_cost)
-
-            ip_str = iface_data.get("ip")
-            if ip_str:
-                iface.set_ip(ip_str)
-
-            # IOS router interfaces ship "shutdown".  A port the lab document
-            # addresses is treated as configured (and enabled); an explicit
-            # "shutdown": true/false in the document always wins.
-            shutdown = iface_data.get("shutdown")
-            if shutdown is None:
-                shutdown = model == DeviceModel.ROUTER and not ip_str
-            if shutdown:
-                iface.admin_state = InterfaceState.DOWN
-
-            gateway = iface_data.get("gateway")
-            if gateway:
-                iface.set_gateway(gateway)
-
-            dns = iface_data.get("dns")
-            if dns:
-                try:
-                    iface.dns_server = str(IPv4Address(str(dns)))
-                except ValueError:
-                    raise ConfigurationError(
-                        f"Node {node_id!r}: DNS server {dns!r} is not an IPv4 address."
-                    ) from None
-
-            device.add_interface(iface)
-
-        # Catalyst switches ship a Vlan1 management SVI, shut down and
-        # unaddressed ("interface vlan 1 / ip address / no shutdown").
-        if (model == DeviceModel.SWITCH and device.supports_svi
-                and "Vlan1" not in device.interfaces):
-            svi_seed = int(hashlib.md5(
-                (str(node_id) + "Vlan1").encode()
-            ).hexdigest(), 16) % (2 ** 31)
-            svi = Interface(name="Vlan1", mac=MACAddress.generate(random.Random(svi_seed)))
-            svi.admin_state = InterfaceState.DOWN
-            device.add_interface(svi)
-
-        topo.add_device(device)
+        topo.add_device(build_device(node))
 
     for link_data in links:
         link_id = link_data.get("id")
@@ -785,6 +793,37 @@ def add_live_link(session: SimulationSession, link: dict[str, Any]) -> None:
         "device_a": sim_link.endpoint_a[0], "interface_a": sim_link.endpoint_a[1],
         "device_b": sim_link.endpoint_b[0], "interface_b": sim_link.endpoint_b[1],
     })
+
+
+def add_live_device(session: SimulationSession, node: dict[str, Any]) -> dict[str, Any]:
+    """
+    Power a new device up in a running lab (a node dropped on the canvas):
+    it starts with factory settings, or with what the node kept ("config"),
+    and has no cables yet.  The session document gains the node.
+    """
+    from simulator_core.startup import apply_lab_state
+    device = build_device(node)
+    session.simulation.add_device(device)
+    errors = apply_lab_state(session.simulation, device.id, node["config"]) if node.get("config") else []
+    session.topology_doc.setdefault("nodes", []).append(dict(node))
+    return {"id": device.id, "config_errors": errors}
+
+
+def remove_live_device(session: SimulationSession, device_id: str) -> bool:
+    """
+    Take a device out of a running lab: its cables are unplugged first (its
+    neighbours see the links go down), then it is gone.  False if there is
+    no such device.
+    """
+    if device_id not in session.simulation.topology.devices:
+        return False
+    session.simulation.remove_device(device_id)
+    session.cli_sessions.pop(device_id, None)
+    doc = session.topology_doc
+    doc["nodes"] = [n for n in doc.get("nodes", []) if str(n.get("id")) != device_id]
+    doc["links"] = [l for l in doc.get("links", [])
+                    if device_id not in (str(l.get("device_a")), str(l.get("device_b")))]
+    return True
 
 
 def remove_live_link(session: SimulationSession, link_id: str) -> bool:

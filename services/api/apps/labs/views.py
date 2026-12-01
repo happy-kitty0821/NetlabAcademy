@@ -18,6 +18,7 @@ from simulator_core import ConfigurationError, TopologyError
 from .models import Lab
 from .serializers import (
     LinkSpecSerializer,
+    NodeSpecSerializer,
     LabListSerializer,
     LabSerializer,
     PingRequestSerializer,
@@ -160,12 +161,41 @@ class SimulationTraceView(APIView):
         return Response(adapter.get_trace_since(session, since_n))
 
 
+class SimulationDevicesView(APIView):
+    """
+    POST /api/v1/labs/simulations/<id>/devices/ — power a new device up in the
+    running lab (body: a topology-document node).  It starts unconfigured
+    (or with the node's "config") and has no cables yet.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, session_id: str):
+        try:
+            session = adapter.get_session(session_id)
+        except KeyError:
+            return Response(
+                {"error": {"code": "not_found", "message": "Simulation session not found."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        serializer = NodeSpecSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            result = adapter.add_live_device(session, serializer.validated_data)
+        except (ConfigurationError, TopologyError) as exc:
+            return Response({"error": {"code": "topology_error", "message": str(exc)}},
+                            status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_201_CREATED)
+
+
 class SimulationDeviceStateView(APIView):
     """
-    GET   /api/v1/labs/simulations/<id>/devices/<device_id>/ — device state.
-    PATCH same URL, body {"hostname": ..., "addressing": {"mode": "static" |
-          "dhcp", "ip", "gateway", "dns"}} — apply the Edit dialog to the
-          running device (addressing: PCs and servers); 400 names a bad value.
+    GET    /api/v1/labs/simulations/<id>/devices/<device_id>/ — device state.
+    PATCH  same URL, body {"hostname": ..., "addressing": {"mode": "static" |
+           "dhcp", "ip", "gateway", "dns"}} — apply the Edit dialog to the
+           running device (addressing: PCs and servers); 400 names a bad value.
+    DELETE same URL — take the device out of the running lab (its cables are
+           unplugged first).
     """
 
     permission_classes = [IsAuthenticated]
@@ -191,6 +221,19 @@ class SimulationDeviceStateView(APIView):
         except ValueError as exc:
             return Response({"error": {"code": "invalid", "message": str(exc)}},
                             status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, session_id: str, device_id: str):
+        try:
+            session = adapter.get_session(session_id)
+        except KeyError:
+            return Response(
+                {"error": {"code": "not_found", "message": "Simulation session not found."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if not adapter.remove_live_device(session, device_id):
+            return Response({"error": {"code": "not_found", "message": f"No device {device_id!r}."}},
+                            status=status.HTTP_404_NOT_FOUND)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def get(self, request, session_id: str, device_id: str):
         try:

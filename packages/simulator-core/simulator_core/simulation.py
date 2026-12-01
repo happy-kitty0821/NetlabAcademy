@@ -900,6 +900,54 @@ class Simulation:
         self._topology_snapshot.add_link(copy.deepcopy(link))
         self.refresh_interface_states()   # also re-runs STP
 
+    def add_device(self, device) -> None:
+        """
+        Add a device to the running lab (it powers up unconfigured, with no
+        cables).  Raises TopologyError if the id is taken.
+        """
+        from simulator_core.devices.host import Host
+        from simulator_core.devices.router import Router
+        from simulator_core.devices.switch import Switch
+        from simulator_core.types import DeviceModel
+        self._topology.add_device(device)
+        self._topology_snapshot.add_device(copy.deepcopy(device))   # kept across Wipe
+        if device.model == DeviceModel.HOST:
+            self._hosts[device.id] = Host(device=device, simulation=self)
+        elif device.model == DeviceModel.SWITCH:
+            self._switches[device.id] = Switch(device=device, simulation=self)
+        else:
+            self._routers[device.id] = Router(device=device, simulation=self)
+            self._routers[device.id].update_connected_routes()
+        self.refresh_interface_states()
+
+    def remove_device(self, device_id: str) -> None:
+        """
+        Take a device out of the running lab: unplug its cables (the
+        neighbours' ports go down and log it), then forget it.  Raises
+        KeyError if there is no such device.
+        """
+        if device_id not in self._topology.devices:
+            raise KeyError(f"No device with id {device_id!r}.")
+        for link in [l for l in self._topology.links
+                     if device_id in (l.endpoint_a[0], l.endpoint_b[0])]:
+            self._topology.remove_link(link.id)
+            self._topology_snapshot.remove_link(link.id)
+        self.refresh_interface_states()          # neighbours see the links go down
+        del self._topology.devices[device_id]
+        self._topology_snapshot.devices.pop(device_id, None)
+        for table in (self._hosts, self._switches, self._routers):
+            table.pop(device_id, None)
+        self._offline.discard(device_id)
+        self.cancel_boot_timer(device_id)
+        for keyed in (self._cdp_last_tx, self._lldp_last_tx, self._iface_states):
+            for key in [k for k in keyed if k[0] == device_id]:
+                del keyed[key]
+        self._stp_forwarding = {k for k in self._stp_forwarding if k[0] != device_id}
+        for key in [k for k in self._stp_progress if k[0] == device_id]:
+            del self._stp_progress[key]
+        self._syslog_outbox = [m for m in self._syslog_outbox if m[0] != device_id]
+        self.refresh_interface_states()
+
     def remove_link(self, link_id: str) -> None:
         """
         Remove a link from the working topology by ID and trigger STP recalculation.
