@@ -22,8 +22,9 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "Port security", "DHCP snooping", "Dynamic ARP inspection", "Err-disable recovery",
       "MAC address table", "Management SVI", "CDP", "LLDP", "Syslog to a server (logging host)",
       "Speed / duplex negotiation and mismatches", "Voice VLAN (switchport voice vlan)",
+      "VTP (versions 1 and 2)",
     ],
-    planned: ["VTP", "MST"],
+    planned: ["MST", "Storm control", "SPAN"],
   },
   "cisco-2911": {
     supported: [

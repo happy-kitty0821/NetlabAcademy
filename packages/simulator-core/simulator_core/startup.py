@@ -56,6 +56,7 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
             state["config_register"] = device.config.next_config_register
         else:
             switch = sim.get_switch(device_id)
+            state["vtp"] = switch.vtp.to_dict()
             state["vlans"] = [
                 {"id": vid, "name": name,
                  "shutdown": vid in switch._vlan_shut,
@@ -99,6 +100,9 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
     errors: list[str] = []
     if device.model == DeviceModel.SWITCH:
         switch = sim.get_switch(device_id)
+        if isinstance(state.get("vtp"), dict):
+            from simulator_core.l2.vtp import VTPState
+            switch.vtp = VTPState.from_dict(state["vtp"])
         for vlan in state.get("vlans") or []:
             try:
                 vid = int(vlan["id"])

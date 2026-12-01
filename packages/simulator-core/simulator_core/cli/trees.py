@@ -27,6 +27,7 @@ from simulator_core.cli.dhcp_snooping import (
     _source_binding_tree,
 )
 from simulator_core.cli.engine import Cmd, _PRIVILEGED_SHOW, _vlan_arg
+from simulator_core.cli.vtp import no_vtp_global_tree, show_vtp_tree, vtp_global_tree
 from simulator_core.cli.lldp import (
     clear_lldp_tree,
     lldp_global_tree,
@@ -325,6 +326,7 @@ class CommandTrees:
                                 handler=lambda s, t: s._cmd_cdp_run(t, False)),
                         ]),
                     no_lldp_global_tree(),
+                    no_vtp_global_tree(),
                 ]),
             Cmd("ip",         "IP configuration",
                 children=[
@@ -368,6 +370,7 @@ class CommandTrees:
                         handler=lambda s, t: s._cmd_cdp_holdtime(t)),
                 ]),
             lldp_global_tree(),
+            vtp_global_tree(),
             Cmd("banner",     "Define a login banner",
                 args_hint="motd | login | exec",
                 handler=lambda s, t: s._cmd_banner(t)),
@@ -727,6 +730,7 @@ class CommandTrees:
                 ],
                 handler=lambda s, t: s._cmd_show_cdp(t)),
             show_lldp_tree(),
+            show_vtp_tree(),
             Cmd("clock",       "Display the system clock",
                 handler=lambda s, t: f"% Logical clock: tick {self.simulation.clock}"),
             Cmd("history",     "Display the session command history",

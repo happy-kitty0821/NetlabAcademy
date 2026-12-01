@@ -43,6 +43,7 @@ from simulator_core.cli.engine import (
 from simulator_core.cli.etherchannel import EtherChannelCommands
 from simulator_core.cli.interfaces import InterfaceCommands
 from simulator_core.cli.lldp import LldpCommands
+from simulator_core.cli.vtp import VtpCommands
 from simulator_core.cli.routing import RoutingCommands
 from simulator_core.cli.stp import StpCommands
 from simulator_core.cli.switching import SwitchingCommands
@@ -67,6 +68,7 @@ class CLISession(
     EtherChannelCommands,
     CdpCommands,
     LldpCommands,
+    VtpCommands,
     RoutingCommands,
     DhcpCommands,
     DhcpSnoopingCommands,
@@ -184,11 +186,18 @@ class CLISession(
         )
         if self._exec_depth == 0 and raw.strip() and is_command:
             self.history.append(raw.strip())
+        # VTP: a command that changes the VLAN database is refused on a
+        # client and raises a server's revision (cli/vtp.py).
+        switch = self._get_switch() if self._exec_depth == 0 else None
+        vlans_before = switch.vlan_database() if switch is not None else None
+        revision_before = switch.vtp.revision if switch is not None else None
         self._exec_depth += 1
         try:
             output = self._execute(raw)
         finally:
             self._exec_depth -= 1
+        if vlans_before is not None:
+            output = self._vtp_after_command(vlans_before, revision_before, output)
         if self._exec_depth == 0:
             output = _render_invalid(output, raw, prompt)
         return output
