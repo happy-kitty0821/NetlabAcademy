@@ -11,6 +11,7 @@ from .views import (
     LabListCreateView,
     SimulationDetailView,
     SimulationDeviceStateView,
+    SimulationDevicesView,
     SimulationLiveStateView,
     SimulationConfigsView,
     SimulationServerServicesView,
@@ -43,6 +44,7 @@ urlpatterns = [
     path("simulations/<str:session_id>/syslog/", SimulationSyslogView.as_view(), name="sim-syslog"),
     path("simulations/<str:session_id>/links/", SimulationLinksView.as_view(), name="sim-links"),
     path("simulations/<str:session_id>/links/<str:link_id>/", SimulationLinkDetailView.as_view(), name="sim-link-detail"),
+    path("simulations/<str:session_id>/devices/", SimulationDevicesView.as_view(), name="sim-devices"),
     path(
         "simulations/<str:session_id>/devices/<str:device_id>/",
         SimulationDeviceStateView.as_view(),

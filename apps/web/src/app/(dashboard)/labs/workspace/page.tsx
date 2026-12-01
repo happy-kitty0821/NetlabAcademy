@@ -27,7 +27,7 @@ import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
   addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLiveState, getSyslog,
-  getTraceSince, removeSimulationLink, updateLiveDevice,
+  getTraceSince, removeSimulationLink, updateLiveDevice, addSimulationDevice, removeSimulationDevice,
 } from "@/lib/simulation-api";
 import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
 import {
@@ -417,20 +417,22 @@ export default function WorkspacePage() {
     setSelection({ kind: "lab" });
   }, [running, sessionId, setEdges]);
 
-  // Keyboard deletion: unplug cables in the running lab too, and keep
-  // devices while it runs (the running lab cannot drop a device).
-  const onBeforeDelete = useCallback(async ({ nodes: ns }: { nodes: Node[]; edges: Edge[] }) => {
-    if (running && ns.length) {
-      setSimError("Stop the lab before removing devices.");
-      return false;
-    }
-    return true;
-  }, [running]);
-
+  // Keyboard deletion works while the lab runs too: cables are unplugged,
+  // and a deleted device leaves the running lab (its cables first, so its
+  // neighbours see the links go down) and its console closes.
   const onEdgesDelete = useCallback((deleted: Edge[]) => {
     if (!running) return;
+    // A cable deleted with its device may already be gone: ignore that.
     for (const e of deleted) void removeSimulationLink(sessionId!, e.id).catch(() => {});
   }, [running, sessionId]);
+
+  const onNodesDelete = useCallback((deleted: Node[]) => {
+    for (const n of deleted) closeConsole(n.id);
+    if (!running) return;
+    for (const n of deleted) {
+      void removeSimulationDevice(sessionId!, n.id).catch(() => {});
+    }
+  }, [running, sessionId, closeConsole]);
 
   // ── Drag-drop from palette ────────────────────────────────────────────────
   const onDragOver = useCallback((e: React.DragEvent) => {
@@ -445,10 +447,6 @@ export default function WorkspacePage() {
 
     const entry = DEFAULT_DEVICE_CATALOG.find((d) => d.id === catalogId);
     if (!entry) return;
-    if (running) {
-      setSimError("Stop the lab before adding devices.");
-      return;
-    }
 
     const bounds   = canvasRef.current.getBoundingClientRect();
     const position = rfInstanceRef.current.screenToFlowPosition({
@@ -473,7 +471,18 @@ export default function WorkspacePage() {
 
     setNodes((nds) => [...nds, newNode]);
     setConfigNode(newNode);
-  }, [nodes, setNodes, running]);
+    // A running lab powers the new device up at once (factory settings, no
+    // cables yet); if it cannot, the device is taken off the canvas again.
+    if (running && sessionId) {
+      const { topology: doc } = convertFlowToTopology([newNode], []);
+      addSimulationDevice(sessionId, doc.nodes[0]).catch((err) => {
+        setNodes((nds) => nds.filter((n) => n.id !== id));
+        setConfigNode(null);
+        setSimError((err as { error?: { message?: string } })?.error?.message
+          ?? `Could not add ${hostname} to the running lab.`);
+      });
+    }
+  }, [nodes, setNodes, running, sessionId]);
 
   // ── Node interactions ─────────────────────────────────────────────────────
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
@@ -625,8 +634,8 @@ export default function WorkspacePage() {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
-            onBeforeDelete={onBeforeDelete}
             onEdgesDelete={onEdgesDelete}
+            onNodesDelete={onNodesDelete}
             onNodeClick={onNodeClick}
             onNodeDoubleClick={onNodeDoubleClick}
             onEdgeClick={onEdgeClick}
