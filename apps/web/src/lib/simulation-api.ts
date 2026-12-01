@@ -3,6 +3,7 @@
  */
 
 import { apiFetch } from "./api";
+import type { DeviceSavedState } from "./deviceTypes";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -18,6 +19,10 @@ export interface TopologyNode {
     gateway?: string;
     dns?: string;
   }[];
+  /** What the device kept from the last run (see DeviceSavedState). */
+  config?: DeviceSavedState;
+  /** A PC that used DHCP asks for an address again at start. */
+  dhcp?: boolean;
 }
 
 export interface TopologyLink {
@@ -39,6 +44,8 @@ export interface SimulationSession {
   clock: number;
   device_count: number;
   link_count: number;
+  /** Saved configuration lines that did not load, by device id. */
+  config_errors?: Record<string, string[]>;
 }
 
 export interface EchoResultData {
@@ -302,4 +309,19 @@ export interface LiveState {
 
 export async function getLiveState(sessionId: string): Promise<LiveState> {
   return apiFetch<LiveState>(`/labs/simulations/${sessionId}/live/`);
+}
+
+// ── What devices keep between runs ────────────────────────────────────────────
+
+/** What one device keeps when the lab stops (GET .../configs/). */
+export interface DeviceKeptState extends DeviceSavedState {
+  /** PCs and servers: their addressing now, and whether DHCP gave it. */
+  ip?: string | null;
+  gateway?: string | null;
+  dns?: string | null;
+  dhcp?: boolean;
+}
+
+export async function getLabConfigs(sessionId: string): Promise<{ devices: Record<string, DeviceKeptState> }> {
+  return apiFetch(`/labs/simulations/${sessionId}/configs/`);
 }

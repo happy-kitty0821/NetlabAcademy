@@ -174,6 +174,13 @@ class CommandTrees:
                 handler=lambda s, t: s._cmd_hostname(t)),
             Cmd("spanning-tree", "Spanning tree configuration",
                 children=[
+                    # Always on in this simulator (and on IOS 12.2+): accepted,
+                    # so a saved configuration that lists it loads cleanly.
+                    Cmd("extend",  "Spanning Tree 802.1t extensions",
+                        children=[
+                            Cmd("system-id", "Extend system-id into priority portion of the bridge id",
+                                handler=lambda s, t: ""),
+                        ]),
                     Cmd("mode",    "Set STP mode",
                         children=[
                             Cmd("pvst",       "PVST+ mode",

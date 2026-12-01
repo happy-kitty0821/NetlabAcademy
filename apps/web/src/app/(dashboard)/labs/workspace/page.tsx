@@ -26,9 +26,10 @@ import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
-  addSimulationLink, createSimulation, deleteSimulation, getLiveState, getSyslog, getTraceSince,
-  removeSimulationLink,
+  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLiveState, getSyslog,
+  getTraceSince, removeSimulationLink,
 } from "@/lib/simulation-api";
+import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
 import {
   canvasForSaving, createLab, getLab, isLabId, labErrorText, updateLab,
 } from "@/lib/lab-api";
@@ -184,10 +185,15 @@ export default function WorkspacePage() {
     return () => clearTimeout(t);
   }, [labNotice]);
 
+  // Reads what the running devices keep before saving (defined below,
+  // once the simulation state is declared).
+  const keepStateRef = useRef<() => Promise<DeviceNode[]>>(async () => []);
+
   const persistLab = useCallback(async (mode: "update" | "create", name: string, description: string) => {
     setSaving(true);
     setLabError(null);
-    const topology = canvasForSaving(nodes, edges);
+    const current = await keepStateRef.current();
+    const topology = canvasForSaving(current, edges);
     try {
       const lab = mode === "update" && currentLab
         ? await updateLab(currentLab.id, { name, description, topology })
@@ -202,7 +208,7 @@ export default function WorkspacePage() {
     } finally {
       setSaving(false);
     }
-  }, [nodes, edges, currentLab, rememberLab]);
+  }, [edges, currentLab, rememberLab]);
 
   const handleSave = useCallback(() => {
     if (currentLab) void persistLab("update", currentLab.name, currentLab.description);
@@ -263,6 +269,24 @@ export default function WorkspacePage() {
   const [linkError, setLinkError] = useState<string | null>(null);
 
   const running = simState === "running" && !!sessionId;
+
+  // What every running device keeps (startup-configs, VLANs, server
+  // services, PC addressing), stored in the nodes: on Stop, and on Save so
+  // the saved lab has it.  Returns the updated nodes.
+  const keepDeviceState = useCallback(async (): Promise<DeviceNode[]> => {
+    if (!sessionId || simState !== "running") return nodes;
+    try {
+      const { devices } = await getLabConfigs(sessionId);
+      const updated = nodes.map((n) => devices[n.id] ? { ...n, data: withKeptState(n.data, devices[n.id]) } : n);
+      setNodes(updated);
+      return updated;
+    } catch {
+      return nodes;      // the lab is gone: keep what the nodes had
+    }
+  }, [sessionId, simState, nodes, setNodes]);
+
+  keepStateRef.current = keepDeviceState;
+
 
   const openConsole = useCallback((deviceId: string) => {
     setConsoles((list) => (list.includes(deviceId) ? list : [...list, deviceId]));
@@ -488,6 +512,12 @@ export default function WorkspacePage() {
       setTopology(topo);
       setSessionId(session.id);
       setSimState("running");
+      const failed = Object.entries(session.config_errors ?? {});
+      if (failed.length) {
+        const name = (id: string) => String(nodes.find((n) => n.id === id)?.data.hostname ?? id);
+        setSimError(`Some saved configuration lines did not load: ${failed
+          .map(([id, lines]) => `${name(id)}: ${lines.slice(0, 2).join("; ")}`).join(" | ")}`);
+      }
     } catch (err) {
       setSimError(err instanceof TopologyValidationError
         ? err.message
@@ -502,19 +532,25 @@ export default function WorkspacePage() {
     if (sessionId) { try { await deleteSimulation(sessionId); } catch { /* already gone */ } }
   }, [sessionId]);
 
+  // Stop: the devices keep their saved configuration for the next Start
+  // (like powering them off: unsaved changes are lost).
   const handleStop = useCallback(async () => {
+    await keepDeviceState();
     setSimState("stopping");
     await endSession();
     setSimState("stopped"); setSessionId(null); setTopology(null);
-  }, [endSession]);
+  }, [endSession, keepDeviceState]);
 
-  // Wipe: stop and also clear the lab log and packet trace.
+  // Wipe: stop, reset every device to factory settings (no saved
+  // configuration), and clear the lab log and packet trace.
   const handleWipe = useCallback(async () => {
     await endSession();
+    setNodes((nds) => withoutKeptState(nds));
     setTrace([]); setSimState("stopped"); setSessionId(null);
     setTopology(null); setSimError(null);
     setSyslog([]); syslogSeqRef.current = 0;
-  }, [endSession]);
+  }, [endSession, setNodes]);
+  const hasKeptState = nodes.some((n) => n.data.config !== undefined || n.data.dhcp !== undefined);
 
   const handleClearCanvas = useCallback(() => {
     setNodes([]); setEdges([]);
@@ -539,7 +575,7 @@ export default function WorkspacePage() {
     <div className="flex flex-col h-full bg-white overflow-hidden">
       <WorkspaceToolbar
         simState={simState} sessionId={sessionId} nodeCount={nodes.length}
-        onStart={handleStart} onStop={handleStop} onWipe={handleWipe}
+        onStart={handleStart} onStop={handleStop} onWipe={handleWipe} canWipe={hasKeptState}
         onClear={handleClearCanvas} error={simError ?? labError}
         labName={currentLab?.name ?? null} dirty={dirty} saving={saving} notice={labNotice}
         onSave={handleSave} onSaveAs={() => setSaveDialog("saveAs")}

@@ -17,6 +17,7 @@ import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import { cablePorts, portOn, usedPorts } from "@/lib/edgeLabels";
 import { getDeviceState, type DeviceState, type LiveState } from "@/lib/simulation-api";
 import { LINK_STYLE } from "@/components/labs/FlowEdge";
+import { savedConfigLines } from "@/lib/savedConfigs";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
 
 export type Selection = { kind: "lab" } | { kind: "node"; id: string } | { kind: "edge"; id: string };
@@ -187,6 +188,17 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
           <p className="font-mono text-xs">{ip}</p>
           {gateway && <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {gateway}</p>}
           {node.data.dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {node.data.dns}</p>}
+        </Section>
+      )}
+      {node.data.model !== "host" && (
+        <Section title="Saved configuration">
+          <p className="text-xs text-fg-muted">
+            {savedConfigLines(node.data) > 0
+              ? `${savedConfigLines(node.data)} lines from "write memory", loaded at every Start. Wipe erases them.`
+              : running
+                ? "Nothing kept yet: \"write memory\" in the console, then Stop or Save."
+                : "None: the device starts with factory settings."}
+          </p>
         </Section>
       )}
       <Section title={`Interfaces · ${used.size} of ${ports.length} connected`}>

@@ -8,6 +8,10 @@ from __future__ import annotations
 from ipaddress import IPv4Address
 
 from simulator_core.cli.engine import CLIMode, _invalid_at
+from simulator_core.device_config import UserAccount, decode_secret
+
+# IOS refuses an encrypted value it cannot decode.
+_BAD_SECRET = "ERROR: The secret you entered is not a valid encrypted secret."
 from simulator_core.cli.helpers import _join_iface_tokens, _long_name, _match_iface
 from simulator_core.cli.running_config import (
     _iface_config_lines,
@@ -64,6 +68,7 @@ class SystemCommands:
         username = tokens[1]
         privilege = 1
         password = ""
+        encrypted_hash = None
         # Parse: privilege <level> secret <password>
         i = 2
         while i < len(tokens):
@@ -76,10 +81,25 @@ class SystemCommands:
                     return f"% Invalid privilege level: {tokens[i + 1]!r}"
                 i += 2
             elif tokens[i].lower() in ("secret", "password") and i + 1 < len(tokens):
-                password = tokens[i + 1]
-                i += 2
+                kind, value = tokens[i + 1], tokens[i + 2] if i + 2 < len(tokens) else None
+                if kind in ("0", "5", "7") and value is not None:
+                    # "secret 5 <encrypted>" (a saved configuration) or "0 <plain>"
+                    if kind == "0":
+                        password = value
+                    else:
+                        encrypted_hash = decode_secret(kind, value)
+                        if encrypted_hash is None:
+                            return _BAD_SECRET
+                    i += 3
+                else:
+                    password = tokens[i + 1]
+                    i += 2
             else:
                 i += 1
+        if encrypted_hash is not None:
+            config.users[username] = UserAccount(username=username, password_hash=encrypted_hash,
+                                                 privilege=privilege)
+            return ""
         if not password:
             return "% Incomplete command. Usage: username <name> [privilege <level>] secret <password>"
         config.add_user(username, password, privilege)
@@ -97,12 +117,23 @@ class SystemCommands:
         return ""
 
     def _cmd_enable_secret(self, tokens: list[str]) -> str:
-        # tokens: ['enable', 'secret', '<password>']
+        # tokens: ['enable', 'secret', ['0' | '5'], '<password>']
         if len(tokens) < 3:
             return "% Incomplete command."
         config = self._get_config()
-        if config:
-            config.set_enable_secret(tokens[2])
+        if config is None:
+            return ""
+        if tokens[2] in ("0", "5") and len(tokens) > 3:
+            if tokens[2] == "0":
+                config.set_enable_secret(tokens[3])
+                return ""
+            hashed = decode_secret("5", tokens[3])
+            if hashed is None:
+                return _BAD_SECRET
+            config.enable_secret_hash = hashed
+            config.enable_auth_required = True
+            return ""
+        config.set_enable_secret(tokens[2])
         return ""
 
     def _cmd_no_enable_secret(self, tokens: list[str]) -> str:
@@ -113,11 +144,23 @@ class SystemCommands:
         return ""
 
     def _cmd_enable_password(self, tokens: list[str]) -> str:
+        # tokens: ['enable', 'password', ['0' | '7'], '<password>']
         if len(tokens) < 3:
             return "% Incomplete command."
         config = self._get_config()
-        if config:
-            config.set_enable_password(tokens[2])
+        if config is None:
+            return ""
+        if tokens[2] in ("0", "7") and len(tokens) > 3:
+            if tokens[2] == "0":
+                config.set_enable_password(tokens[3])
+                return ""
+            hashed = decode_secret("7", tokens[3])
+            if hashed is None:
+                return _BAD_SECRET
+            config.enable_password_hash, config.enable_password_text = hashed, None
+            config.enable_auth_required = True
+            return ""
+        config.set_enable_password(tokens[2])
         return ""
 
     def _cmd_no_enable_password(self, tokens: list[str]) -> str:
@@ -189,6 +232,17 @@ class SystemCommands:
         config = self._get_config()
         if config is None or self.current_line is None:
             return "% Not in line configuration mode."
+        if tokens[1] in ("0", "7") and len(tokens) > 2:
+            if tokens[1] == "0":
+                for line in self._get_current_lines(config):
+                    line.set_password(tokens[2])
+                return ""
+            hashed = decode_secret("7", tokens[2])
+            if hashed is None:
+                return _BAD_SECRET
+            for line in self._get_current_lines(config):
+                line.password_hash = hashed
+            return ""
         for line in self._get_current_lines(config):
             line.set_password(tokens[1])
         return ""

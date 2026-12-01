@@ -167,6 +167,8 @@ export function convertFlowToTopology(
         hostname,
         catalogId: data.catalogId,
         interfaces,
+        ...(data.config ? { config: data.config } : {}),
+        ...(data.dhcp ? { dhcp: true } : {}),
       };
     }
 
@@ -180,6 +182,7 @@ export function convertFlowToTopology(
         hostname,
         catalogId: data.catalogId,
         interfaces,
+        ...(data.config ? { config: data.config } : {}),
       };
     }
 
@@ -189,6 +192,7 @@ export function convertFlowToTopology(
       hostname,
       catalogId: data.catalogId,
       interfaces,
+      ...(data.config ? { config: data.config } : {}),
     };
   });
 

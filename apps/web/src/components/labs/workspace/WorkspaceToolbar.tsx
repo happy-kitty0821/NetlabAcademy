@@ -28,6 +28,8 @@ interface WorkspaceToolbarProps {
   onStart:   () => void;
   onStop:    () => void;
   onWipe:    () => void;
+  /** Devices have saved configurations to reset (Wipe works when stopped too). */
+  canWipe?:  boolean;
   onClear:   () => void;
   error:     string | null;
   /** Saved-lab name; null for an unsaved canvas. */
@@ -45,7 +47,7 @@ interface WorkspaceToolbarProps {
 
 export function WorkspaceToolbar({
   simState, sessionId, nodeCount,
-  onStart, onStop, onWipe, onClear, error,
+  onStart, onStop, onWipe, canWipe, onClear, error,
   labName, dirty, saving, notice, onSave, onSaveAs, onOpen, onNew,
 }: WorkspaceToolbarProps) {
   const badge     = BADGE[simState];
@@ -85,8 +87,9 @@ export function WorkspaceToolbar({
           icon={<Play size={12} />} label="Start" />
         <Btn onClick={onStop} disabled={!isRunning} tone="danger"
           title="Stop simulation" icon={<Square size={12} />} label="Stop" />
-        <Btn onClick={onWipe} disabled={!isRunning && !sessionId} tone="neutral"
-          title="Reset simulation" icon={<RotateCcw size={12} />} label="Wipe" />
+        <Btn onClick={onWipe} disabled={!isRunning && !sessionId && !canWipe} tone="neutral"
+          title="Reset every device to factory settings (erases saved configurations)"
+          icon={<RotateCcw size={12} />} label="Wipe" />
       </div>
 
       <span className="h-5 w-px shrink-0 bg-line" />
