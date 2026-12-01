@@ -38,7 +38,7 @@ from simulator_core.exceptions import SimulationLimitError
 from simulator_core.scheduler import EventScheduler
 from simulator_core.topology import Topology
 from simulator_core import device_state
-from simulator_core.l2 import dtp, errdisable, etherchannel, native_vlan
+from simulator_core.l2 import autoneg, dtp, errdisable, etherchannel, native_vlan
 from simulator_core.types import InterfaceState, PROPAGATION_DELAY
 from dataclasses import dataclass as _dataclass
 
@@ -77,6 +77,10 @@ if TYPE_CHECKING:
     from simulator_core.devices.switch import Switch
     from simulator_core.devices.router import Router
     from simulator_core.device_state import DeviceSnapshot
+
+
+#: On a duplex-mismatched link, every this-many-th frame is lost.
+DUPLEX_LOSS_EVERY = 5
 
 
 class Simulation:
@@ -175,6 +179,8 @@ class Simulation:
         self._cdp_generation: dict[str, int] = {}
         # CDP on lab time (run_cdp): lab second each port last advertised.
         self._cdp_last_tx: dict[tuple[str, str], float] = {}
+        # Frames sent over each duplex-mismatched link (every fifth is lost).
+        self._duplex_frames: dict[str, int] = {}
         # LLDP on lab time (run_lldp): lab second each port last advertised.
         self._lldp_last_tx: dict[tuple[str, str], float] = {}
         # Guard flag: _trigger_stp is a no-op until _init_devices finishes
@@ -357,6 +363,7 @@ class Simulation:
         for dev_id in list(self._cdp_generation):
             self._cdp_generation[dev_id] += 1
         self._cdp_last_tx.clear()
+        self._duplex_frames.clear()
         self._lldp_last_tx.clear()
         self._stp_initialized = False
         self._syslog.clear()
@@ -814,6 +821,8 @@ class Simulation:
 
 
     def _physical_oper_state(self, device_id: str, iface) -> InterfaceState:
+        """Line protocol of a physical port; also settles its speed and duplex."""
+        iface.oper_speed = iface.oper_duplex = None
         if (iface.admin_state == InterfaceState.DOWN or iface.err_disabled
                 or device_id in self._offline):
             return InterfaceState.DOWN
@@ -828,6 +837,11 @@ class Simulation:
         if (peer_iface is None or peer_iface.admin_state == InterfaceState.DOWN
                 or peer_iface.err_disabled or peer[0] in self._offline):
             return InterfaceState.DOWN
+        settings = autoneg.settle(iface, peer_iface)
+        if settings is None:
+            return InterfaceState.DOWN      # speed mismatch: no link
+        iface.oper_speed, iface.oper_duplex = settings.speed, settings.duplex
+        iface.speed_auto, iface.duplex_auto = settings.speed_auto, settings.duplex_auto
         return InterfaceState.UP
 
     def _svi_oper_state(self, device, svi) -> InterfaceState:
@@ -1161,6 +1175,29 @@ class Simulation:
                 reason=DROP_INTERFACE_ERR_DISABLED,
             )
             return
+
+        # --- Speed and duplex ---
+        if autoneg.settle(iface, peer_iface) is None:
+            self._drop(time=event.time + PROPAGATION_DELAY, device_id=device_id,
+                       iface_name=iface_name, frame=frame,
+                       reason="speed mismatch: the link is down")
+            return
+        if (iface.oper_duplex and peer_iface.oper_duplex
+                and iface.oper_duplex != peer_iface.oper_duplex):
+            # Duplex mismatch: the half-duplex end sends while the full-duplex
+            # end is sending too.  Every DUPLEX_LOSS_EVERY-th frame is lost:
+            # a late collision on the half side, a CRC error on the full side.
+            count = self._duplex_frames.get(link.id, 0) + 1
+            self._duplex_frames[link.id] = count
+            if count % DUPLEX_LOSS_EVERY == 0:
+                half, full = ((iface, peer_iface) if iface.oper_duplex == "half"
+                              else (peer_iface, iface))
+                half.late_collisions += 1
+                full.crc_errors += 1
+                self._drop(time=event.time + PROPAGATION_DELAY, device_id=device_id,
+                           iface_name=iface_name, frame=frame,
+                           reason="duplex mismatch: late collision")
+                return
 
         # --- Schedule FrameArrival ---
         arrive_time = event.time + PROPAGATION_DELAY
@@ -1625,7 +1662,7 @@ class Simulation:
             software_version="NetLab Academy Simulator 1.0",
             ip_addresses=ip_addresses,
             native_vlan=getattr(iface, "trunk_native_vlan", 1) or 1,
-            duplex="full",
+            duplex=iface.oper_duplex or "full",
             vtp_domain="",
             advertisement_version=2,
         )
@@ -1679,10 +1716,19 @@ class Simulation:
                 if peer is None or peer[0] not in speakers:
                     continue
                 peer_mgr = speakers[peer[0]].cdp_manager
-                if not peer_mgr.is_enabled or cdp_port(*peer) is None:
+                peer_iface = cdp_port(*peer)
+                if not peer_mgr.is_enabled or peer_iface is None:
                     continue
                 peer_mgr.update_neighbor(peer[1], self._cdp_entry(device, name, iface, mgr),
                                          current_tick=now)
+                if (iface.oper_duplex and peer_iface.oper_duplex
+                        and iface.oper_duplex != peer_iface.oper_duplex):
+                    from simulator_core.naming import long_name
+                    self.log_event(
+                        peer[0], "CDP", 4, "DUPLEX_MISMATCH",
+                        f"duplex mismatch discovered on {long_name(peer[1])} "
+                        f"(not {iface.oper_duplex} duplex), with {device.hostname} "
+                        f"{long_name(name)} ({iface.oper_duplex} duplex).")
         for dev in speakers.values():
             dev.cdp_manager.expire_neighbors(now)
 

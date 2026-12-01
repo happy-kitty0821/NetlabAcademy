@@ -321,27 +321,35 @@ class InterfaceCommands:
                 _invalid("speed")
                 + "\n% 'speed' is not supported on logical interfaces (SVI, Loopback)."
             )
+        from simulator_core.l2.autoneg import supported_speeds
         val = tokens[1].lower()
         if val == "auto":
-            from simulator_core.port_types import detect_port_type
-            pt = detect_port_type(iface.name)
-            iface.speed_kbps = pt.speed_kbps
+            iface.speed_config = None
+        elif val.isdigit() and int(val) in supported_speeds(iface):
+            iface.speed_config = int(val)
         else:
-            try:
-                mbps = int(val)
-                iface.speed_kbps = mbps * 1000
-            except ValueError:
-                return f"% Invalid speed: {val!r}\n  Valid: 10, 100, 1000, 10000, auto"
-        # Update STP cost if port is in STP
+            # A FastEthernet port offers 10 and 100; a GigabitEthernet port 1000 too.
+            return _invalid_at(" ".join(tokens[:2]), tokens[1])
+        # STP cost follows the speed the port is set to (its rated speed on auto).
         switch = self._get_switch()
         if switch:
             from simulator_core.port_types import detect_port_type
             pt = detect_port_type(iface.name)
-            cost = iface.speed_kbps and _speed_to_stp_cost(iface.speed_kbps) or pt.stp_cost_short
+            kbps = iface.speed_config * 1000 if iface.speed_config else iface.speed_kbps
+            cost = kbps and _speed_to_stp_cost(kbps) or pt.stp_cost_short
             for inst in switch.stp.all_instances():
                 port = switch.stp._get_or_create_port(inst, self.current_iface or "")
                 port.path_cost = cost
+        self.simulation.refresh_interface_states()      # renegotiate the link
         return ""
+
+    def _cmd_clear_counters(self, tokens: list[str]) -> str:
+        """clear counters: zero every interface's packet and error counters."""
+        device = self.simulation.topology.devices.get(self.device_id)
+        for iface in (device.interfaces.values() if device else []):
+            iface.rx_frames = iface.tx_frames = 0
+            iface.late_collisions = iface.crc_errors = 0
+        return "Clear \"show interface\" counters on all interfaces [confirm]\n"
 
     def _cmd_iface_duplex(self, tokens: list[str], mode: str) -> str:
         iface = self._get_current_iface()
@@ -354,6 +362,7 @@ class InterfaceCommands:
                 + "\n% 'duplex' is not supported on logical interfaces (SVI, Loopback)."
             )
         iface.duplex = mode
+        self.simulation.refresh_interface_states()      # renegotiate the link
         return ""
 
     def _cmd_show_interfaces_status(self, tokens: list[str]) -> str:
@@ -391,14 +400,13 @@ class InterfaceCommands:
             else:
                 vlan_field = "routed"
             desc = getattr(iface, "_description", "")[:18]
-            pt = detect_port_type(name)
-            mbps = (iface.speed_kbps or pt.speed_kbps or 0) // 1000
-            if status == "connected":
-                duplex_str = "a-full" if iface.duplex == "auto" else iface.duplex
-                speed_str = f"a-{mbps}"
+            if iface.oper_speed is not None:
+                # What the link runs at; "a-" when negotiated or sensed.
+                duplex_str = ("a-" if iface.duplex_auto else "") + iface.oper_duplex
+                speed_str = ("a-" if iface.speed_auto else "") + str(iface.oper_speed)
             else:
-                duplex_str = "auto" if iface.duplex == "auto" else iface.duplex
-                speed_str = "auto"
+                duplex_str = iface.duplex
+                speed_str = str(iface.speed_config) if iface.speed_config else "auto"
             lines.append(
                 f"{name:<9} {desc:<18} {status:<12} {vlan_field:<10} {duplex_str:>6} {speed_str:>5} {_media_type(name)}"
             )
@@ -517,7 +525,8 @@ class InterfaceCommands:
         status, proto = _status_words(iface)
         desc  = getattr(iface, "_description", "")
         port_type = detect_port_type(iface_name)
-        speed_kbps = iface.speed_kbps or port_type.speed_kbps or 0
+        speed_kbps = (iface.oper_speed * 1000 if iface.oper_speed
+                      else iface.speed_kbps or port_type.speed_kbps or 0)
         header = f"{_long_name(iface_name)} is {status}, line protocol is {proto}"
         if device.model == DeviceModel.SWITCH and iface.is_physical_switchport:
             switch = self._get_switch()
@@ -537,12 +546,17 @@ class InterfaceCommands:
         else:
             lines.append(f"  Encapsulation ARPA, loopback not set")
         if port_type.is_physical and not iface.is_subinterface:
-            if iface.oper_state == InterfaceState.UP:
-                lines.append(f"  Full-duplex, {speed_kbps // 1000}Mb/s, media type is {_media_type(iface_name)}")
+            if iface.oper_speed is not None:
+                lines.append(f"  {iface.oper_duplex.capitalize()}-duplex, {iface.oper_speed}Mb/s, "
+                             f"media type is {_media_type(iface_name)}")
             else:
-                lines.append(f"  Auto-duplex, Auto-speed, media type is {_media_type(iface_name)}")
+                duplex = "Auto-duplex" if iface.duplex == "auto" else f"{iface.duplex.capitalize()}-duplex"
+                speed = f"{iface.speed_config}Mb/s" if iface.speed_config else "Auto-speed"
+                lines.append(f"  {duplex}, {speed}, media type is {_media_type(iface_name)}")
         lines.append(f"     {iface.rx_frames} packets input,  0 bytes,  0 no buffer")
-        lines.append(f"     Received 0 broadcasts, 0 runts, 0 giants, 0 throttles")
-        lines.append(f"     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored")
+        lines.append(f"     Received 0 broadcasts, {iface.crc_errors} runts, 0 giants, 0 throttles")
+        lines.append(f"     {iface.crc_errors} input errors, {iface.crc_errors} CRC, 0 frame, 0 overrun, 0 ignored")
         lines.append(f"     {iface.tx_frames} packets output, 0 bytes, 0 underruns")
+        lines.append(f"     0 output errors, {iface.late_collisions} collisions, 0 interface resets")
+        lines.append(f"     0 babbles, {iface.late_collisions} late collision, 0 deferred")
         return "\n".join(lines)
