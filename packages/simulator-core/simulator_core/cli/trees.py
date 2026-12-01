@@ -409,6 +409,12 @@ class CommandTrees:
                         children=[
                             Cmd("nonegotiate", "Re-enable DTP negotiation",
                                 handler=lambda s, t: s._cmd_switchport_nonegotiate(t, False)),
+                            Cmd("voice", "Voice appliance attributes",
+                                children=[
+                                    Cmd("vlan", "Remove the voice VLAN",
+                                        fallback=True, children=[],
+                                        handler=lambda s, t: s._cmd_no_switchport_voice_vlan(t)),
+                                ]),
                             _port_security_tree(negate=True),
                         ],
                         fallback=True,
@@ -471,6 +477,12 @@ class CommandTrees:
                             Cmd("vlan", "Assign access VLAN",
                                 args_hint="<vlan-id>",
                                 handler=lambda s, t: s._cmd_switchport_access_vlan(t)),
+                        ]),
+                    Cmd("voice",  "Voice appliance attributes",
+                        children=[
+                            Cmd("vlan", "VLAN for voice application",
+                                args_hint="<1-4094> | dot1p | none | untagged",
+                                handler=lambda s, t: s._cmd_switchport_voice_vlan(t)),
                         ]),
                     Cmd("trunk",  "Trunk configuration",
                         children=[

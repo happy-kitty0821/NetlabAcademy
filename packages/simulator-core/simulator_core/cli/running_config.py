@@ -139,6 +139,8 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=No
         mode = iface.switchport_mode
         if iface.vlan != 1 and mode != "trunk":
             lines.append(f" switchport access vlan {iface.vlan}")
+        if iface.voice_vlan is not None:
+            lines.append(f" switchport voice vlan {iface.voice_vlan}")
         if mode != "access":
             if iface.trunk_native_vlan != 1:
                 lines.append(f" switchport trunk native vlan {iface.trunk_native_vlan}")
