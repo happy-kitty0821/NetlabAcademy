@@ -163,6 +163,7 @@ def load(sim: "Simulation", device_id: str, snapshot: Optional[DeviceSnapshot]) 
             # VLANs live in flash:vlan.dat on a 2960, not in the
             # configuration: they survive a reload and password recovery.
             proto._vlans = dict(old_proto._vlans)
+            proto.vtp = old_proto.vtp            # vlan.dat holds the VTP settings too
             proto._vlan_shut = set(old_proto._vlan_shut)
             proto._vlan_suspended = set(old_proto._vlan_suspended)
     for key in [k for k in sim._cdp_last_tx if k[0] == device_id]:

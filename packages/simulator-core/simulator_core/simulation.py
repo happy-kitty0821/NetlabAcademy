@@ -761,6 +761,9 @@ class Simulation:
             router.update_connected_routes()
         # A port going up or down changes the spanning tree too.
         self._trigger_stp()
+        # A new trunk carries VTP advertisements.
+        if self._stp_initialized:
+            self.run_vtp()
 
     def _log_native_vlan_mismatches(self) -> None:
         """Log %CDP-4-NATIVE_VLAN_MISMATCH for links whose ends disagree."""
@@ -1640,8 +1643,7 @@ class Simulation:
             except Exception:
                 pass  # tick exceeds max_ticks
 
-    @staticmethod
-    def _cdp_entry(device, iface_name: str, iface, cdp_manager):
+    def _cdp_entry(self, device, iface_name: str, iface, cdp_manager):
         """The CDP advertisement *device* sends out of *iface_name*."""
         from simulator_core.l2.cdp import CDPEntry
         from simulator_core.types import DeviceModel
@@ -1663,7 +1665,8 @@ class Simulation:
             ip_addresses=ip_addresses,
             native_vlan=getattr(iface, "trunk_native_vlan", 1) or 1,
             duplex=iface.oper_duplex or "full",
-            vtp_domain="",
+            vtp_domain=(self._switches[device.id].vtp.domain
+                        if device.id in self._switches else ""),
             advertisement_version=2,
         )
 
@@ -1815,6 +1818,89 @@ class Simulation:
             mgmt_ip=str(addressed[0].ip_config.address) if addressed else None,
             holdtime=lldp.holdtime,
         )
+
+    # ------------------------------------------------------------------
+    # VTP
+    # ------------------------------------------------------------------
+
+    def run_vtp(self) -> None:
+        """
+        Spread VLAN databases over trunks (see l2/vtp.py): until nothing
+        changes, every server or client takes a higher-revision database
+        from a server or client of its domain that it hears (directly, or
+        through transparent switches that relay).  A NULL-domain switch
+        adopts the domain it hears first.
+        """
+        from simulator_core.l2.vtp import MAX_NORMAL_VLAN
+        if getattr(self, "_in_vtp", False):
+            return
+        self._in_vtp = True
+        updated = False
+        try:
+            for _ in range(len(self._switches) + 1):
+                changed = False
+                for sid in sorted(self._switches):
+                    source = self._switches[sid].vtp
+                    if not source.shares or not source.domain:
+                        continue
+                    for nid in self._vtp_heard_by(sid):
+                        target_sw = self._switches[nid]
+                        target = target_sw.vtp
+                        source.summary_out += 1
+                        target.summary_in += 1
+                        if not target.domain:
+                            target.domain = source.domain       # learnt from a trunk
+                            changed = True
+                        if (target.domain != source.domain or target.password != source.password
+                                or source.revision <= target.revision):
+                            continue
+                        vlans, shut, suspended = self._switches[sid].vlan_database()
+                        keep = {v: n for v, n in target_sw.vlans.items() if v > MAX_NORMAL_VLAN}
+                        target_sw.load_vlan_database((
+                            {**{v: n for v, n in vlans.items() if v <= MAX_NORMAL_VLAN}, **keep},
+                            {v for v in shut if v <= MAX_NORMAL_VLAN},
+                            {v for v in suspended if v <= MAX_NORMAL_VLAN},
+                        ))
+                        target.revision, target.updater = source.revision, source.updater
+                        target.last_modified = source.last_modified
+                        source.subset_out += 1
+                        target.subset_in += 1
+                        changed = updated = True
+                if not changed:
+                    break
+        finally:
+            self._in_vtp = False
+        if updated:
+            self.refresh_interface_states()     # ports in removed VLANs go inactive
+
+    def _vtp_heard_by(self, switch_id: str) -> list[str]:
+        """
+        Servers and clients that hear *switch_id*'s advertisements: over
+        trunks that are up, through transparent switches that relay them.
+        """
+        from simulator_core.types import InterfaceState
+        origin = self._switches[switch_id].vtp
+        heard, seen, todo = [], {switch_id}, [switch_id]
+        while todo:
+            current = todo.pop()
+            device = self._topology.devices[current]
+            for name, iface in device.interfaces.items():
+                if (not iface.is_physical_switchport or not iface.is_trunk
+                        or iface.oper_state != InterfaceState.UP):
+                    continue
+                peer = self._topology.neighbours(current, name)
+                if peer is None or peer[0] not in self._switches or peer[0] in seen:
+                    continue
+                peer_iface = self._topology.devices[peer[0]].interfaces.get(peer[1])
+                if peer_iface is None or not peer_iface.is_trunk:
+                    continue
+                seen.add(peer[0])
+                vtp = self._switches[peer[0]].vtp
+                if vtp.shares:
+                    heard.append(peer[0])
+                elif vtp.mode == "transparent" and (vtp.version == 2 or vtp.domain == origin.domain):
+                    todo.append(peer[0])            # relays without applying
+        return sorted(heard)
 
     def _check_cdp_expiry(self, device_id: str, tick: int) -> None:
         """Expire stale CDP neighbor entries on all devices."""

@@ -159,7 +159,9 @@ class Switch:
         # CDP manager
         hostname = device.hostname if hasattr(device, "hostname") else device.id
         from simulator_core.l2.lldp import LLDPManager
+        from simulator_core.l2.vtp import VTPState
         self.lldp = LLDPManager()
+        self.vtp = VTPState()
         self.cdp_manager = CDPManager(
             device_id=device.id,
             hostname=hostname,
@@ -263,6 +265,22 @@ class Switch:
             self._vlans[vlan_id] = name or f"VLAN{vlan_id:04d}"
             self._stp.ensure_vlan(vlan_id)
             self._notify_stp_change()
+
+    def vlan_database(self) -> tuple:
+        """The VLAN database as a value (VLAN names, shut and suspended VLANs)."""
+        return (dict(self._vlans), frozenset(self._vlan_shut), frozenset(self._vlan_suspended))
+
+    def load_vlan_database(self, database: tuple) -> None:
+        """Replace the VLAN database (a VTP update, or undoing a refused change)."""
+        vlans, shut, suspended = database
+        for vid in vlans:
+            if vid not in self._vlans:
+                self._stp.ensure_vlan(vid)
+        self._vlans = dict(vlans)
+        self._vlans.setdefault(1, "default")
+        self._vlan_shut = set(shut)
+        self._vlan_suspended = set(suspended)
+        self._notify_stp_change()
 
     def set_vlan_shutdown(self, vlan_id: int, shut: bool) -> None:
         """``shutdown`` / ``no shutdown`` in VLAN mode: local VLAN switching off."""

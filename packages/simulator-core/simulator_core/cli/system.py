@@ -543,6 +543,9 @@ class SystemCommands:
         if router is not None:
             from simulator_core.cli.dhcp import dhcp_running_config
             lines += dhcp_running_config(router)
+        if switch is not None:
+            from simulator_core.cli.vtp import vtp_running_config
+            lines += vtp_running_config(switch)
         lldp = self._lldp()
         if lldp is not None and lldp.global_config_lines():
             lines += lldp.global_config_lines() + ["!"]
