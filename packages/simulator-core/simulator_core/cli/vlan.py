@@ -12,6 +12,15 @@ from simulator_core.cli.engine import CLIMode, _invalid_at
 from simulator_core.cli.helpers import _display_order, _dtp_mode_word
 
 
+def _voice_text(voice, vname) -> str:
+    """The Voice VLAN line of "show interfaces switchport"."""
+    if voice is None:
+        return "none"
+    if isinstance(voice, int):
+        return f"{voice} ({vname(voice)})"
+    return voice
+
+
 class VlanCommands:
     """VLANs, access ports, 802.1Q trunks and DTP, ``show vlan`` and (mixed into ``CLISession``)."""
 
@@ -242,6 +251,45 @@ class VlanCommands:
             return f"% {exc}"
         return message
 
+    def _cmd_switchport_voice_vlan(self, tokens: list[str]) -> str:
+        """switchport voice vlan <1-4094> | dot1p | none | untagged"""
+        err = self._require_physical_switchport()
+        if err:
+            return err
+        if len(tokens) < 4:
+            return "% Incomplete command."
+        switch = self._get_switch()
+        iface = self._get_current_iface()
+        if switch is None or iface is None:
+            return "% switchport commands are only available on switch devices."
+        value = tokens[3].lower()
+        message = ""
+        if value in ("dot1p", "untagged"):
+            iface.voice_vlan = value
+        elif value == "none":
+            iface.voice_vlan = None
+        elif value.isdigit() and 1 <= int(value) <= 4094:
+            vlan_id = int(value)
+            if vlan_id not in switch.vlans:
+                switch.create_vlan(vlan_id)
+                message = f"% Voice VLAN does not exist. Creating vlan {vlan_id}"
+            iface.voice_vlan = vlan_id
+        else:
+            return _invalid_at(" ".join(tokens[:4]), tokens[3])
+        switch._notify_stp_change()      # the port now runs in the voice VLAN's tree
+        self.simulation.refresh_interface_states()
+        return message
+
+    def _cmd_no_switchport_voice_vlan(self, tokens: list[str]) -> str:
+        iface = self._get_current_iface()
+        switch = self._get_switch()
+        if iface is not None:
+            iface.voice_vlan = None
+        if switch is not None:
+            switch._notify_stp_change()
+            self.simulation.refresh_interface_states()
+        return ""
+
     def _cmd_no_switchport(self, tokens: list[str]) -> str:
         """
         ``no switchport <setting>`` puts just that setting back to its
@@ -384,7 +432,7 @@ class VlanCommands:
                 f"Negotiation of Trunking: {negotiation}",
                 f"Access Mode VLAN: {iface.vlan} ({vname(iface.vlan)})",
                 f"Trunking Native Mode VLAN: {iface.trunk_native_vlan} ({vname(iface.trunk_native_vlan)})",
-                "Voice VLAN: none",
+                f"Voice VLAN: {_voice_text(iface.voice_vlan, vname)}",
                 f"Trunking VLANs Enabled: {allowed}",
                 "Pruning VLANs Enabled: 2-1001",
                 "Protected: false",
@@ -410,7 +458,8 @@ class VlanCommands:
                 n for n in _display_order(device)
                 if device.interfaces[n].is_physical_switchport
                 and device.interfaces[n].is_access
-                and device.interfaces[n].vlan == vlan_id
+                and (device.interfaces[n].vlan == vlan_id
+                     or device.interfaces[n].voice_vlan == vlan_id)
                 and not device.interfaces[n].in_bundle
             ]
             rows.append((vlan_id, switch.vlans[vlan_id] or f"VLAN{vlan_id:04d}",

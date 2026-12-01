@@ -919,8 +919,13 @@ class Switch:
                     reason=f"VLAN {vlan} not allowed on trunk",
                 ))
                 return
+        elif frame.vlan_tag is not None and frame.vlan_tag == self._voice_vid(iface):
+            # An IP phone on an access port tags its traffic with the voice VLAN.
+            vlan = frame.vlan_tag
+        elif frame.vlan_tag == 0 and iface.voice_vlan == "dot1p":
+            vlan = iface.vlan       # priority-tagged (802.1p): the access VLAN
         else:
-            # Access ports carry untagged frames only.
+            # Access ports otherwise carry untagged frames only.
             if frame.vlan_tag is not None:
                 self._sim._record(FrameDropped(
                     time=arrive_time, seq=self._sim.next_seq(),
@@ -1197,10 +1202,15 @@ class Switch:
         if vlan_id not in self._vlans:
             return False      # deleted / never created: inactive
         if iface.is_access:
-            return iface.vlan == vlan_id
+            return iface.vlan == vlan_id or self._voice_vid(iface) == vlan_id
         elif iface.is_trunk:
             return self._is_vlan_allowed_on_trunk(iface_name, vlan_id)
         return False
+
+    @staticmethod
+    def _voice_vid(iface) -> Optional[int]:
+        """The voice VLAN an access port carries tagged, if any."""
+        return iface.voice_vlan if isinstance(iface.voice_vlan, int) else None
 
     # ------------------------------------------------------------------
     # Forwarding internals
@@ -1276,6 +1286,9 @@ class Switch:
                 and frame_vlan is not None
                 and frame_vlan != iface.trunk_native_vlan):
             tag = frame_vlan
+        elif (iface is not None and iface.is_access and frame_vlan is not None
+                and frame_vlan == self._voice_vid(iface)):
+            tag = frame_vlan        # the voice VLAN goes to the phone tagged
         if frame.vlan_tag == tag:
             return frame
         return replace(frame, vlan_tag=tag)

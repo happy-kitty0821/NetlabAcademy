@@ -91,6 +91,10 @@ class Interface:
     # The port's rated speed in Kbps (from the port type or the device
     # catalog): what it can run at, not what it negotiated.
     speed_kbps: Optional[int] = None
+    # "switchport voice vlan": a VLAN id (an IP phone tags its frames with
+    # it on this access port), "dot1p" (priority-tagged, VLAN 0), "untagged",
+    # or None.
+    voice_vlan: Optional[object] = None
     # "speed <10|100|1000>" in Mb/s; None = "speed auto".
     speed_config: Optional[int] = None
     # Duplex mode: "auto" | "full" | "half"

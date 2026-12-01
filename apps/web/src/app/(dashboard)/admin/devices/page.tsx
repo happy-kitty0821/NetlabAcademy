@@ -21,7 +21,7 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "EtherChannel (LACP, PAgP, static)",
       "Port security", "DHCP snooping", "Dynamic ARP inspection", "Err-disable recovery",
       "MAC address table", "Management SVI", "CDP", "LLDP", "Syslog to a server (logging host)",
-      "Speed / duplex negotiation and mismatches",
+      "Speed / duplex negotiation and mismatches", "Voice VLAN (switchport voice vlan)",
     ],
     planned: ["VTP", "MST"],
   },
