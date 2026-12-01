@@ -399,7 +399,10 @@ def create_session(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSe
     # A lab runs for as long as the student works in it: keep the newest
     # events (the packet trace reads them incrementally) instead of
     # stopping at the trace limit.
-    sim = Simulation(topology, seed=seed, max_trace=LIVE_TRACE_LIMIT, rolling_trace=True)
+    # Spanning tree takes lab time to bring ports to forwarding, as on real
+    # switches (PortFast and Rapid PVST+ agreement skip the wait).
+    sim = Simulation(topology, seed=seed, max_trace=LIVE_TRACE_LIMIT, rolling_trace=True,
+                     stp_timers=True)
     session_id = str(uuid.uuid4())
     session = SimulationSession(
         id=session_id,
@@ -432,6 +435,9 @@ def _boot_devices(session: SimulationSession) -> None:
                 session.config_errors[node_id] = errors
         if node.get("dhcp") and sim.topology.devices[node_id].model == DeviceModel.HOST:
             dhcp_clients.append(node_id)
+    # The lab starts as if it had been running: spanning tree has settled
+    # (changes from now on go through listening / learning).
+    sim.settle_stp()
     renew_dhcp_clients(sim, dhcp_clients)
 
 

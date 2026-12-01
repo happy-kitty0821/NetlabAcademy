@@ -90,3 +90,34 @@ class LiveStateTests(TestCase):
 
     def test_unknown_session(self):
         self.assertEqual(self.client.get("/api/v1/labs/simulations/nope/live/").status_code, 404)
+
+
+class SpanningTreeTimerTests(TestCase):
+    """App labs run spanning tree on lab time: a port that comes up waits."""
+
+    def setUp(self):
+        user = User.objects.create_user(
+            email="student2@example.com", password="secret123",
+            first_name="Sam", last_name="Student",
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=user)
+        res = self.client.post("/api/v1/labs/simulations/", TOPOLOGY, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        self.session_id = res.json()["id"]
+        self.base = f"/api/v1/labs/simulations/{self.session_id}"
+
+    def cli(self, device: str, *commands: str) -> None:
+        for command in commands:
+            self.client.post(f"{self.base}/cli/", {"device_id": device, "command": command},
+                             format="json")
+
+    def test_port_brought_up_learns_before_forwarding(self):
+        from apps.labs.services import simulation_adapter as adapter
+        self.assertEqual(self.client.get(f"{self.base}/live/").json()["links"]["l-pc"]["state"], "up")
+        self.cli("sw1", "", "enable", "configure terminal", "interface fa0/1", "shutdown",
+                 "no shutdown", "end")
+        link = self.client.get(f"{self.base}/live/").json()["links"]["l-pc"]
+        self.assertEqual((link["state"], link["b"]), ("learning", "learning"))
+        adapter.get_session(self.session_id).simulation.advance_time(30)
+        self.assertEqual(self.client.get(f"{self.base}/live/").json()["links"]["l-pc"]["state"], "up")

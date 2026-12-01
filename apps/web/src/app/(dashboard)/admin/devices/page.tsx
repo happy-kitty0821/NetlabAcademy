@@ -17,11 +17,12 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
   "cisco-2960": {
     supported: [
       "VLANs and 802.1Q trunks", "DTP", "Per-VLAN spanning tree (PVST+, Rapid PVST+)",
-      "BPDU guard, root guard, loop guard", "EtherChannel (LACP, PAgP, static)",
+      "BPDU guard, root guard, loop guard", "Spanning-tree timers (listening, learning)",
+      "EtherChannel (LACP, PAgP, static)",
       "Port security", "DHCP snooping", "Dynamic ARP inspection", "Err-disable recovery",
       "MAC address table", "Management SVI", "CDP", "Syslog to a server (logging host)",
     ],
-    planned: ["Spanning-tree timers", "VTP", "LLDP", "MST"],
+    planned: ["VTP", "LLDP", "MST"],
   },
   "cisco-2911": {
     supported: [
