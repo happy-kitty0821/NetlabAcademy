@@ -100,6 +100,10 @@ class Simulation:
         Keep the newest *max_trace* events instead: when the trace is full
         the oldest tenth is dropped.  A long-running lab (the web app) uses
         this, and reads new events with :meth:`trace_since`.
+    stp_timers:
+        Spanning tree takes lab time to bring a port to forwarding, as on
+        real switches (see :meth:`_apply_stp_timers`).  Off, ports forward
+        as soon as the election says so (what most tests want).
     max_queue:
         Maximum depth of the event scheduler queue.
     max_nodes, max_links:
@@ -118,6 +122,7 @@ class Simulation:
         max_trace: int = DEFAULT_MAX_TRACE,
         max_queue: int = DEFAULT_MAX_QUEUE,
         rolling_trace: bool = False,
+        stp_timers: bool = False,
     ) -> None:
         topology.validate()
 
@@ -142,6 +147,12 @@ class Simulation:
         # Events dropped from the front of a rolling trace: the trace's first
         # event is event number _trace_dropped of all recorded so far.
         self._trace_dropped: int = 0
+        # Spanning-tree timers (stp_timers=True): ports that finished moving
+        # to forwarding, and the lab time ports still on the way started.
+        # Keys are (switch, VLAN, port).
+        self._stp_timers: bool = stp_timers
+        self._stp_forwarding: set[tuple[str, int, str]] = set()
+        self._stp_progress: dict[tuple[str, int, str], float] = {}
 
         # Device protocol objects keyed by device_id.
         self._hosts: dict[str, "Host"] = {}
@@ -209,6 +220,8 @@ class Simulation:
             switch.age_mac_table(self._lab_time)
             switch.age_port_security(self._lab_time)
         self._recover_err_disabled()
+        if self._stp_timers and self._stp_progress:
+            self.run_stp()      # ports on their way to forwarding move on
         self.run_cdp()
         self.deliver_syslog()
 
@@ -325,6 +338,8 @@ class Simulation:
         self._scheduler.clear()
         self._trace.clear()
         self._trace_dropped = 0
+        self._stp_forwarding.clear()
+        self._stp_progress.clear()
         self._topology = copy.deepcopy(self._topology_snapshot)
         self._hosts.clear()
         self._switches.clear()
@@ -569,7 +584,93 @@ class Simulation:
                 break  # stable state reached
         for stp in all_stps.values():
             stp.reach_cache = None
+        if self._stp_timers:
+            self._apply_stp_timers()
         self._log_stp_guard_changes()
+
+    # ------------------------------------------------------------------
+    # Spanning-tree timers (lab time)
+    # ------------------------------------------------------------------
+
+    def _apply_stp_timers(self) -> bool:
+        """
+        Hold ports that the election just made forwarding in the states a
+        real switch passes through first, on lab time.  True if any port's
+        state changed.
+
+        - PVST+ (802.1D): listening for forward-delay (15 s), learning for
+          another 15 s, then forwarding.
+        - Rapid PVST+: a root port, and a designated port on a link to
+          another Rapid PVST+ switch (proposal / agreement), forward at
+          once; other ports (towards a PC without PortFast, or a PVST+
+          switch) go discarding -> learning -> forwarding on the same timers.
+        - A PortFast edge port forwards at once in both modes.
+
+        A port that stops forwarding (blocked, down, shut) starts over when
+        it is chosen again.  Simplification: a blocked port that takes over
+        after an indirect failure does not wait max-age (20 s) first.
+        """
+        from simulator_core.l2.stp import PortRole, PortState, STPMode
+        now = self._lab_time
+        changed = False
+        seen: set[tuple[str, int, str]] = set()
+        for dev_id, switch in self._switches.items():
+            stp = switch.stp
+            rapid = stp.mode == STPMode.RAPID_PVST
+            interfaces = self._topology.devices[dev_id].interfaces
+            for inst in stp.active_instances():
+                delay = inst.timers.forward_delay
+                for name, port in inst.port_states.items():
+                    key = (dev_id, inst.vlan_id, name)
+                    iface = interfaces.get(name)
+                    if (port.state != PortState.FORWARDING or iface is None
+                            or iface.oper_state != InterfaceState.UP):
+                        continue                      # blocked / down: no transition
+                    seen.add(key)
+                    if key in self._stp_forwarding:
+                        continue
+                    fast = port.role == PortRole.EDGE or (rapid and (
+                        port.role == PortRole.ROOT
+                        or (port.role == PortRole.DESIGNATED and self._rapid_peer(dev_id, name))))
+                    started = self._stp_progress.setdefault(key, now)
+                    if fast or now - started >= 2 * delay:
+                        self._stp_progress.pop(key, None)
+                        self._stp_forwarding.add(key)
+                        continue
+                    if now - started >= delay:
+                        port.state = PortState.LEARNING
+                    else:
+                        port.state = PortState.DISCARDING if rapid else PortState.LISTENING
+        # Ports that are no longer on their way to forwarding start over.
+        for key in list(self._stp_forwarding):
+            if key not in seen:
+                self._stp_forwarding.discard(key)
+                changed = True
+        for key in list(self._stp_progress):
+            if key not in seen:
+                del self._stp_progress[key]
+        return changed
+
+    def _rapid_peer(self, device_id: str, port: str) -> bool:
+        """The port's link leads to a Rapid PVST+ switch (proposal / agreement)."""
+        from simulator_core.l2.stp import STPMode
+        peer = self._topology.neighbours(device_id, port)
+        return (peer is not None and peer[0] in self._switches
+                and self._switches[peer[0]].stp.mode == STPMode.RAPID_PVST)
+
+    def settle_stp(self) -> None:
+        """
+        Treat every port the election made forwarding as already forwarding:
+        a lab that starts has been running for a while.  Changes made after
+        this go through the timers.
+        """
+        if not self._stp_timers:
+            return
+        self._stp_progress.clear()
+        self.run_stp()
+        self._stp_forwarding |= set(self._stp_progress)
+        self._stp_progress.clear()
+        self.run_stp()
 
     def _log_stp_guard_changes(self) -> None:
         """%SPANTREE-2-ROOTGUARD/LOOPGUARD_BLOCK / _UNBLOCK as ports change."""
