@@ -42,6 +42,7 @@ from simulator_core.cli.engine import (
 )
 from simulator_core.cli.etherchannel import EtherChannelCommands
 from simulator_core.cli.interfaces import InterfaceCommands
+from simulator_core.cli.lldp import LldpCommands
 from simulator_core.cli.routing import RoutingCommands
 from simulator_core.cli.stp import StpCommands
 from simulator_core.cli.switching import SwitchingCommands
@@ -65,6 +66,7 @@ class CLISession(
     SwitchingCommands,
     EtherChannelCommands,
     CdpCommands,
+    LldpCommands,
     RoutingCommands,
     DhcpCommands,
     DhcpSnoopingCommands,

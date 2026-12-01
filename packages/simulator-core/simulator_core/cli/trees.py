@@ -27,6 +27,13 @@ from simulator_core.cli.dhcp_snooping import (
     _source_binding_tree,
 )
 from simulator_core.cli.engine import Cmd, _PRIVILEGED_SHOW, _vlan_arg
+from simulator_core.cli.lldp import (
+    clear_lldp_tree,
+    lldp_global_tree,
+    lldp_iface_tree,
+    no_lldp_global_tree,
+    show_lldp_tree,
+)
 from simulator_core.cli.stp import _stp_global_vlan_tree, _stp_iface_vlan_tree
 from simulator_core.cli.switching import _errdisable_tree, _mac_table_tree, _port_security_tree
 
@@ -138,6 +145,7 @@ class CommandTrees:
                 children=[
                     Cmd("port-security", "Deletes secure addresses",
                         handler=lambda s, t: s._cmd_clear_port_security(t)),
+                    clear_lldp_tree(),
                     Cmd("arp",  "Delete entries from the ARP table",
                         handler=lambda s, t: ""),
                     Cmd("ip",   "IP", children=[_clear_ip_dhcp_tree(),
@@ -314,6 +322,7 @@ class CommandTrees:
                             Cmd("run",  "Disable CDP globally",
                                 handler=lambda s, t: s._cmd_cdp_run(t, False)),
                         ]),
+                    no_lldp_global_tree(),
                 ]),
             Cmd("ip",         "IP configuration",
                 children=[
@@ -356,6 +365,7 @@ class CommandTrees:
                         args_hint="<seconds>",
                         handler=lambda s, t: s._cmd_cdp_holdtime(t)),
                 ]),
+            lldp_global_tree(),
             Cmd("banner",     "Define a login banner",
                 args_hint="motd | login | exec",
                 handler=lambda s, t: s._cmd_banner(t)),
@@ -425,6 +435,7 @@ class CommandTrees:
                             Cmd("enable", "Disable CDP on this interface",
                                 handler=lambda s, t: s._cmd_cdp_iface_enable(t, False)),
                         ]),
+                    lldp_iface_tree(negate=True),
                 ]),
             Cmd("encapsulation", "Set encapsulation type for a subinterface",
                 children=[
@@ -537,6 +548,7 @@ class CommandTrees:
                     Cmd("enable", "Enable CDP on this interface",
                         handler=lambda s, t: s._cmd_cdp_iface_enable(t, True)),
                 ]),
+            lldp_iface_tree(negate=False),
             Cmd("speed",       "Configure interface speed",
                 args_hint="<10|100|1000|10000|auto>",
                 handler=lambda s, t: s._cmd_iface_speed(t)),
@@ -700,6 +712,7 @@ class CommandTrees:
                         handler=lambda s, t: s._cmd_show_cdp_neighbors_detail(t)),
                 ],
                 handler=lambda s, t: s._cmd_show_cdp(t)),
+            show_lldp_tree(),
             Cmd("clock",       "Display the system clock",
                 handler=lambda s, t: f"% Logical clock: tick {self.simulation.clock}"),
             Cmd("history",     "Display the session command history",

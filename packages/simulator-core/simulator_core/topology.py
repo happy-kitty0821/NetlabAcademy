@@ -68,6 +68,10 @@ class Interface:
     default_gateway: Optional[str] = None  # dotted-decimal IPv4 string
     # A PC's DNS server (static setting; DHCP can supply one too).
     dns_server: Optional[str] = None
+    # LLDP per interface ("no lldp transmit" / "no lldp receive"); LLDP
+    # itself is off until "lldp run".
+    lldp_transmit: bool = True
+    lldp_receive: bool = True
 
     # ── Port media type & speed ───────────────────────────────────────────────
     # "ethernet" (10 Mbps), "fastethernet" (100 Mbps), "gigabitethernet" (1 Gbps),

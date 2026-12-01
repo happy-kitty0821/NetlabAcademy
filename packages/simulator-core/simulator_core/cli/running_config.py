@@ -166,6 +166,10 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=No
     if switch is not None:
         from simulator_core.cli.dhcp_snooping import snooping_iface_lines
         lines += snooping_iface_lines(switch, name)
+    if not iface.lldp_transmit:
+        lines.append(" no lldp transmit")
+    if not iface.lldp_receive:
+        lines.append(" no lldp receive")
     if iface.admin_state == InterfaceState.DOWN:
         lines.append(" shutdown")
     lines.append("!")
