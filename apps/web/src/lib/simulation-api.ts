@@ -291,6 +291,8 @@ export interface LiveDevice {
   /** Hosts only: the address now configured (static or from DHCP), CIDR. */
   ip?: string | null;
   gateway?: string | null;
+  /** The DNS server the host uses (static, or from DHCP). */
+  dns?: string | null;
   dhcp?: boolean;
 }
 
@@ -324,4 +326,22 @@ export interface DeviceKeptState extends DeviceSavedState {
 
 export async function getLabConfigs(sessionId: string): Promise<{ devices: Record<string, DeviceKeptState> }> {
   return apiFetch(`/labs/simulations/${sessionId}/configs/`);
+}
+
+// ── Editing a running device ──────────────────────────────────────────────────
+
+export interface LiveDeviceEdit {
+  hostname?: string;
+  /** PCs and servers: static settings, or DHCP (asks for a lease now). */
+  addressing?: { mode: "static"; ip?: string; gateway?: string; dns?: string } | { mode: "dhcp" };
+}
+
+/** Apply the Edit dialog to the running device; rejects with the reason for a bad value. */
+export async function updateLiveDevice(
+  sessionId: string, deviceId: string, edit: LiveDeviceEdit,
+): Promise<LiveDevice & { dhcp_bound?: boolean }> {
+  return apiFetch(`/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/`, {
+    method: "PATCH",
+    body: JSON.stringify(edit),
+  });
 }

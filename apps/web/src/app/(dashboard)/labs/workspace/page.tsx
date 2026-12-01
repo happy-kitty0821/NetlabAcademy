@@ -27,7 +27,7 @@ import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
   addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLiveState, getSyslog,
-  getTraceSince, removeSimulationLink,
+  getTraceSince, removeSimulationLink, updateLiveDevice,
 } from "@/lib/simulation-api";
 import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
 import {
@@ -493,10 +493,34 @@ export default function WorkspacePage() {
 
   const onPaneClick = useCallback(() => setSelection({ kind: "lab" }), []);
 
-  const saveConfig = useCallback((id: string, patch: Partial<DeviceNodeData>) => {
+  // Save the Edit dialog: the canvas (what the next Start uses), and while
+  // the lab runs the running device too (hostname; a PC's addressing:
+  // static, or DHCP, which asks for a lease at once).
+  const saveConfig = useCallback(async (id: string, patch: Partial<DeviceNodeData>) => {
     setNodes((nds) => nds.map((n) => n.id === id ? { ...n, data: { ...n.data, ...patch } } : n));
     setConfigNode(null);
-  }, [setNodes]);
+    if (!running || !sessionId) return;
+    const node = nodes.find((n) => n.id === id);
+    const isHost = node?.data.model === "host";
+    try {
+      const res = await updateLiveDevice(sessionId, id, {
+        hostname: patch.hostname,
+        ...(isHost ? {
+          addressing: patch.dhcp
+            ? { mode: "dhcp" as const }
+            : { mode: "static" as const, ip: patch.ip, gateway: patch.gateway, dns: patch.dns },
+        } : {}),
+      });
+      if (isHost && patch.dhcp && res.dhcp_bound === false) {
+        setSimError(`${patch.hostname}: no DHCP server answered. Check the DHCP pool (and ` +
+          "\"ip helper-address\" across a router); a switch port that just came up forwards " +
+          "only after about 30 s of spanning tree. Then save again, or run ipconfig /renew.");
+      }
+    } catch (err) {
+      setSimError((err as { error?: { message?: string } })?.error?.message
+        ?? "Could not apply the change to the running device.");
+    }
+  }, [setNodes, running, sessionId, nodes]);
 
   // ── Simulation handlers ───────────────────────────────────────────────────
   const handleStart = useCallback(async () => {
@@ -699,7 +723,9 @@ export default function WorkspacePage() {
       {configNode && (
         <NodeConfigPopup
           node={configNode}
-          onSave={saveConfig}
+          live={running ? live?.devices[configNode.id] : undefined}
+          running={running}
+          onSave={(id, patch) => void saveConfig(id, patch)}
           onClose={() => setConfigNode(null)}
         />
       )}
