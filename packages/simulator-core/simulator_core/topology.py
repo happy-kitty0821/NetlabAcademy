@@ -88,11 +88,22 @@ class Interface:
     # "ip dhcp relay information trusted": accept DHCP option 82 with a
     # zero giaddr (as inserted by a DHCP snooping switch) on this interface.
     dhcp_relay_trusted: bool = False
-    # Configured speed in Kbps (auto-detected from port_type, overridable).
-    # None means auto (use port_type default).
+    # The port's rated speed in Kbps (from the port type or the device
+    # catalog): what it can run at, not what it negotiated.
     speed_kbps: Optional[int] = None
+    # "speed <10|100|1000>" in Mb/s; None = "speed auto".
+    speed_config: Optional[int] = None
     # Duplex mode: "auto" | "full" | "half"
     duplex: str = "auto"
+    # What the link runs at (l2/autoneg.py), set while the port is up:
+    # speed in Mb/s, "full" / "half", and whether each was negotiated.
+    oper_speed: Optional[int] = field(default=None, repr=False)
+    oper_duplex: Optional[str] = field(default=None, repr=False)
+    speed_auto: bool = field(default=True, repr=False)
+    duplex_auto: bool = field(default=True, repr=False)
+    # Error counters a duplex mismatch drives up.
+    late_collisions: int = field(default=0, repr=False)
+    crc_errors: int = field(default=0, repr=False)
 
     # ── Switchport configuration ──────────────────────────────────────────────
     # Port mode: "access" | "trunk" | "dynamic_auto" | "dynamic_desirable" | "routed"

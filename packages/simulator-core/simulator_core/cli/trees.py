@@ -146,6 +146,8 @@ class CommandTrees:
                     Cmd("port-security", "Deletes secure addresses",
                         handler=lambda s, t: s._cmd_clear_port_security(t)),
                     clear_lldp_tree(),
+                    Cmd("counters", "Clear counters on one or all interfaces",
+                        handler=lambda s, t: s._cmd_clear_counters(t)),
                     Cmd("arp",  "Delete entries from the ARP table",
                         handler=lambda s, t: ""),
                     Cmd("ip",   "IP", children=[_clear_ip_dhcp_tree(),
