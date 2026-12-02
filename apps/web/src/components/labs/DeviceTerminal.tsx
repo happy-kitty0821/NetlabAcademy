@@ -2,8 +2,9 @@
 
 /**
  * xterm.js console for one simulated device, talking to the CLI API: Tab
- * completion, ? help, history (Up/Down), Ctrl+C / Ctrl+Z, password prompts
- * without echo.  Device messages (%LINK-3-UPDOWN, ...) are printed as they
+ * completion, ? help, history (Up/Down), IOS line editing (arrows, Home /
+ * End, Ctrl+A/E/B/F/D/K/U), Ctrl+C / Ctrl+Z, password prompts without
+ * echo.  The line is always drawn from the text Enter sends.  Device messages (%LINK-3-UPDOWN, ...) are printed as they
  * happen and the line being typed is redrawn ("logging synchronous").
  * The terminal fills its parent and refits whenever the parent resizes.
  *
@@ -91,9 +92,20 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
   // itself (so an empty Enter must still be sent) and/or it is a password.
   const awaitingRef = useRef(false);
   const hiddenRef = useRef(false);
+  // The line being typed and the cursor position in it.  The screen is
+  // always drawn from these (render()), so what is shown is exactly what
+  // Enter sends.
   const inputRef = useRef<string>("");
+  const cursorRef = useRef<number>(0);
+  // Terminal row of the cursor, counted from the prompt's row (long lines wrap).
+  const rowRef = useRef<number>(0);
   const historyRef = useRef<string[]>([]);
   const histIdxRef = useRef<number>(-1);
+  // The line being typed when Up first recalled history (Down past the
+  // newest entry brings it back).
+  const draftRef = useRef<string>("");
+  // Device messages fetched while a command was running (printed after it).
+  const heldMessagesRef = useRef<string[]>([]);
   const loadingRef = useRef<boolean>(false);
   // Pending "let the boot continue" while the device is in its boot window.
   const bootTimerRef = useRef<number | undefined>(undefined);
@@ -102,22 +114,74 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
 
   // ── Write helpers ─────────────────────────────────────────────────────────
 
-  const write = useCallback((text: string) => {
-    // xterm.js requires \r\n for line breaks; \n alone causes a staircase effect
-    termRef.current?.write(text.replace(/\n/g, "\r\n"));
-  }, []);
-
+  // xterm.js requires \r\n for line breaks; \n alone causes a staircase effect
   const writeLine = useCallback((text: string) => {
     termRef.current?.write(text.replace(/\n/g, "\r\n") + "\r\n");
   }, []);
 
-  const redrawLine = useCallback(() => {
+  // ── Line editor ───────────────────────────────────────────────────────────
+  // render() redraws the prompt and the whole input line (it may wrap over
+  // several rows) and puts the cursor at cursorRef; every edit goes through
+  // it.  The prompt is drawn as "SW1# " (colorPrompt adds the space).
+
+  /** Back to the prompt's row, column 0, and clear everything below. */
+  const clearLine = useCallback(() => {
     const term = termRef.current;
     if (!term) return;
-    term.write("\r\x1b[K");  // CR + clear line
-    term.write(colorPrompt(promptRef.current));
-    term.write(inputRef.current);
+    term.write("\r" + (rowRef.current > 0 ? `\x1b[${rowRef.current}A` : "") + "\x1b[J");
+    rowRef.current = 0;
   }, []);
+
+  const render = useCallback(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const cols = Math.max(1, term.cols || 80);
+    const shown = hiddenRef.current ? "" : inputRef.current;
+    const cursor = hiddenRef.current ? 0 : Math.min(cursorRef.current, shown.length);
+    let out = "\r" + (rowRef.current > 0 ? `\x1b[${rowRef.current}A` : "") + "\x1b[J";
+    out += colorPrompt(promptRef.current) + shown;
+    const promptWidth = promptRef.current.length + 1;
+    const end = promptWidth + shown.length;
+    // A line that exactly fills its last row leaves the cursor on that row
+    // (the wrap happens with the next character).
+    const endRow = end > 0 && end % cols === 0 ? end / cols - 1 : Math.floor(end / cols);
+    let row = endRow;
+    const target = promptWidth + cursor;
+    if (target < end) {
+      const targetRow = Math.floor(target / cols);
+      const targetCol = target % cols;
+      if (endRow > targetRow) out += `\x1b[${endRow - targetRow}A`;
+      out += "\r" + (targetCol ? `\x1b[${targetCol}C` : "");
+      row = targetRow;
+    }
+    rowRef.current = row;
+    term.write(out);
+  }, []);
+
+  /** Replace the line (history, Tab completion) with the cursor at its end. */
+  const setLine = useCallback((text: string) => {
+    inputRef.current = text;
+    cursorRef.current = text.length;
+    render();
+  }, [render]);
+
+  /** Leave the line as typed and move to the start of the next row. */
+  const endLine = useCallback((suffix = "") => {
+    cursorRef.current = inputRef.current.length;
+    render();
+    termRef.current?.write(suffix + "\r\n");
+    rowRef.current = 0;
+  }, [render]);
+
+  /** Insert typed or pasted text at the cursor. */
+  const insertText = useCallback((text: string) => {
+    if (!text) return;
+    const line = inputRef.current;
+    const at = Math.min(cursorRef.current, line.length);
+    inputRef.current = line.slice(0, at) + text + line.slice(at);
+    cursorRef.current = at + text.length;
+    if (!hiddenRef.current) render();
+  }, [render]);
 
   const clearBootTimer = useCallback(() => {
     window.clearTimeout(bootTimerRef.current);
@@ -127,19 +191,22 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
   // Print a CLI response and take over its prompt state.  While the device
   // is in its boot window, an empty line is sent once the window passes
   // (through submitRef: submitCommand is defined below).
-  const submitRef = useRef<(cmd: string) => Promise<void>>(async () => {});
+  const submitRef = useRef<(cmd: string, echo?: string) => Promise<void>>(async () => {});
   const applyResponse = useCallback(
     (res: CLIResponse) => {
       if (res.output) {
         writeLine(colorOutput(res.output));
       }
-      for (const message of res.console ?? []) {
+      const messages = [...heldMessagesRef.current, ...(res.console ?? [])];
+      heldMessagesRef.current = [];
+      for (const message of messages) {
         writeLine(colorSyslog(message));
       }
       awaitingRef.current = Boolean(res.awaiting_input);
       hiddenRef.current = Boolean(res.input_hidden);
       promptRef.current = res.prompt;
-      write(colorPrompt(promptRef.current));
+      rowRef.current = 0;
+      render();
       if (res.boot_window) {
         bootTimerRef.current = window.setTimeout(() => {
           bootTimerRef.current = undefined;
@@ -147,29 +214,32 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
         }, BOOT_WINDOW_MS);
       }
     },
-    [write, writeLine],
+    [render, writeLine],
   );
 
   // ── Submit command ────────────────────────────────────────────────────────
 
   const submitCommand = useCallback(
-    async (cmd: string) => {
+    async (cmd: string, echo = "") => {
       if (loadingRef.current) return;
       clearBootTimer();
       const trimmed = cmd.trim();
 
-      write("\r\n");
+      endLine(echo);
 
-      // Never keep passwords in the command history.
-      if (trimmed && !hiddenRef.current) {
+      // Never keep passwords in the command history; a command repeated
+      // straight away is kept once (Up then shows the previous one).
+      if (trimmed && !hiddenRef.current && historyRef.current[0] !== trimmed) {
         historyRef.current.unshift(trimmed);
         if (historyRef.current.length > 50) historyRef.current.pop();
       }
       histIdxRef.current = -1;
+      draftRef.current = "";
       inputRef.current = "";
+      cursorRef.current = 0;
 
       if (!trimmed && !awaitingRef.current) {
-        write(colorPrompt(promptRef.current));
+        render();
         return;
       }
 
@@ -179,12 +249,12 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
         applyResponse(res);
       } catch {
         writeLine(`${C.red}% Connection error — is the simulation server running?${C.reset}`);
-        write(colorPrompt(promptRef.current));
+        render();
       } finally {
         loadingRef.current = false;
       }
     },
-    [applyResponse, clearBootTimer, device.id, sessionId, write, writeLine],
+    [applyResponse, clearBootTimer, device.id, endLine, render, sessionId, writeLine],
   );
   submitRef.current = submitCommand;
 
@@ -195,10 +265,11 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
       if (loadingRef.current || !termRef.current) return;
       const booting = bootTimerRef.current !== undefined;
       clearBootTimer();
-      inputRef.current = "";
       const label = action === "power_cycle" ? "[power cycle]"
         : device.model === "switch" ? "[Mode button]" : "^Break";
-      write(`${C.gray}${label}${C.reset}\r\n`);
+      endLine(`${C.gray}${label}${C.reset}`);
+      inputRef.current = "";
+      cursorRef.current = 0;
       loadingRef.current = true;
       try {
         const res = await sendCLISignal(sessionId, device.id, action);
@@ -211,13 +282,13 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
         applyResponse(res);
       } catch {
         writeLine(`${C.red}% Connection error — is the simulation server running?${C.reset}`);
-        write(colorPrompt(promptRef.current));
+        render();
       } finally {
         loadingRef.current = false;
         termRef.current?.focus();
       }
     },
-    [applyResponse, clearBootTimer, device.id, device.model, sessionId, write, writeLine],
+    [applyResponse, clearBootTimer, device.id, device.model, endLine, render, sessionId, writeLine],
   );
 
   useEffect(() => clearBootTimer, [clearBootTimer]);
@@ -225,67 +296,64 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
   // ── Pasted text ──────────────────────────────────────────────────────────────
   // Text that arrives without a keystroke (clipboard paste, IME): every
   // complete line is run in order, like pasting config into a real console;
-  // whatever follows the last newline stays on the input line.
+  // whatever follows the last newline is inserted at the cursor.
 
   const pasteText = useCallback(
     async (text: string) => {
       const lines = text.replace(/\r\n?/g, "\n").replace(/\t/g, " ").split("\n");
       for (let i = 0; i < lines.length; i++) {
-        const chunk = lines[i].replace(/[\x00-\x1f\x7f]/g, "");
-        inputRef.current += chunk;
-        if (!hiddenRef.current) termRef.current?.write(chunk);
+        insertText(lines[i].replace(/[\x00-\x1f\x7f]/g, ""));
         if (i < lines.length - 1) await submitCommand(inputRef.current);
       }
     },
-    [submitCommand],
+    [insertText, submitCommand],
   );
 
   // ── Tab completion ──────────────────────────────────────────────────────────
 
+  // Completes the line when the cursor is at its end.  The answer is used
+  // only if the line has not changed while it was on its way.
   const doTabComplete = useCallback(async () => {
     if (loadingRef.current) return;
     const partial = inputRef.current;
-    if (!partial.trim()) return;
+    if (!partial.trim() || cursorRef.current !== partial.length) return;
 
     loadingRef.current = true;
     try {
       const res = await completeCLICommand(sessionId, device.id, partial);
-      if (res.completed && res.completed !== partial) {
-        // Replace the current input with the completed version
-        inputRef.current = res.completed + " ";
-        redrawLine();
+      if (res.completed && res.completed !== partial.trimEnd() && inputRef.current === partial) {
+        setLine(res.completed + " ");
       }
     } catch {
       // Silent — tab on error does nothing (IOS behaviour)
     } finally {
       loadingRef.current = false;
     }
-  }, [sessionId, device.id, redrawLine]);
+  }, [sessionId, device.id, setLine]);
 
   // ── ? help ─────────────────────────────────────────────────────────────────
 
+  // As in IOS: "?" is echoed, help for the text before the cursor is
+  // printed, and the line is shown again as it was (without the "?").
   const doHelp = useCallback(async () => {
     if (loadingRef.current) return;
-    const partial = inputRef.current;
+    const cursor = cursorRef.current;
+    const partial = inputRef.current.slice(0, cursor) + "?";
+    endLine("?");
 
     loadingRef.current = true;
     try {
       const res = await getCLIHelp(sessionId, device.id, partial);
-      // Print the help text on a new line, then re-display the prompt + input
-      write("\r\n");
-      if (res.help) {
-        writeLine(colorOutput(res.help));
-      }
-      write(colorPrompt(promptRef.current));
-      write(inputRef.current);
+      if (res.help) writeLine(colorOutput(res.help));
     } catch {
-      write("\r\n");
-      write(colorPrompt(promptRef.current));
-      write(inputRef.current);
+      // No help available: just show the line again.
     } finally {
       loadingRef.current = false;
+      cursorRef.current = cursor;
+      rowRef.current = 0;
+      render();
     }
-  }, [sessionId, device.id, write, writeLine]);
+  }, [sessionId, device.id, endLine, render, writeLine]);
 
   // ── Asynchronous console messages ─────────────────────────────────────────
   // Messages caused elsewhere (a cable plugged in, the peer port shut down)
@@ -296,21 +364,29 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
       if (stopped || loadingRef.current || !termRef.current) return;
       try {
         const res = await getConsoleMessages(sessionId, device.id);
-        if (stopped || !res.console.length || !termRef.current) return;
+        if (stopped || !termRef.current) return;
+        if (!res.console.length && !heldMessagesRef.current.length) return;
+        // A command sent meanwhile: these are printed after its output (or
+        // by the next check, after ? help or Tab).
+        if (loadingRef.current) {
+          heldMessagesRef.current.push(...res.console);
+          return;
+        }
+        const messages = [...heldMessagesRef.current, ...res.console];
+        heldMessagesRef.current = [];
         const term = termRef.current;
-        term.write("\r\x1b[K");
-        for (const message of res.console) {
+        clearLine();
+        for (const message of messages) {
           term.write(colorSyslog(message) + "\r\n");
         }
-        term.write(colorPrompt(promptRef.current));
-        if (!hiddenRef.current) term.write(inputRef.current);
+        render();
       } catch {
         // Session gone or network hiccup: the next tick retries.
       }
     };
     const id = window.setInterval(() => { void tick(); }, CONSOLE_POLL_MS);
     return () => { stopped = true; window.clearInterval(id); };
-  }, [sessionId, device.id]);
+  }, [sessionId, device.id, clearLine, render]);
 
   // ── Initialise xterm.js ───────────────────────────────────────────────────
 
@@ -368,7 +444,7 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
       writeLine(`${C.gray}Connected to: ${device.hostname ?? device.id} (${device.model})${C.reset}`);
       writeLine(`${C.gray}Type ? for available commands. Tab to complete.${C.reset}`);
       writeLine("");
-      write(colorPrompt(promptRef.current));
+      render();
 
       // ── Key handler ─────────────────────────────────────────────────────────
 
@@ -400,92 +476,127 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
         queueMicrotask(() => { fromKey = false; });
         const ev = domEvent;
 
-        // Enter — submit command
+        const ctrl = ev.ctrlKey && !ev.altKey && !ev.metaKey;
+        const ctrlKey = ctrl ? ev.key.toLowerCase() : "";
+
+        // Enter — run the line exactly as shown
         if (ev.key === "Enter") {
-          submitCommand(inputRef.current);
+          void submitCommand(inputRef.current);
           return;
         }
 
-        // Backspace (silent while typing a password)
-        if (ev.key === "Backspace") {
-          if (inputRef.current.length > 0) {
-            inputRef.current = inputRef.current.slice(0, -1);
-            if (!hiddenRef.current) live.write("\b \b");
-          }
-          return;
-        }
-
-        // Password prompt: collect characters without echo, no Tab / ? / history
+        // Password prompt: characters are collected without echo; only
+        // Backspace edits.  No Tab, ? or history.
         if (hiddenRef.current) {
-          if (key && key.length === 1 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+          if (ev.key === "Backspace") {
+            inputRef.current = inputRef.current.slice(0, -1);
+          } else if (key && key.length === 1 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
             inputRef.current += key;
           }
+          cursorRef.current = inputRef.current.length;
           if (ev.key === "Tab") ev.preventDefault();
           return;
         }
 
-        // Tab — tab completion
+        const line = inputRef.current;
+        const at = Math.min(cursorRef.current, line.length);
+        const edit = (text: string, cursor: number) => {
+          inputRef.current = text;
+          cursorRef.current = cursor;
+          render();
+        };
+
+        // IOS line editing: Backspace, Delete / Ctrl+D, Ctrl+K (to the end),
+        // Ctrl+U / Ctrl+X (to the start of the line)
+        if (ev.key === "Backspace") {
+          if (at > 0) edit(line.slice(0, at - 1) + line.slice(at), at - 1);
+          return;
+        }
+        if (ev.key === "Delete" || ctrlKey === "d") {
+          if (at < line.length) edit(line.slice(0, at) + line.slice(at + 1), at);
+          return;
+        }
+        if (ctrlKey === "k") {
+          edit(line.slice(0, at), at);
+          return;
+        }
+        if (ctrlKey === "u" || ctrlKey === "x") {
+          edit(line.slice(at), 0);
+          return;
+        }
+
+        // Cursor movement: arrows, Ctrl+B / Ctrl+F, Home / Ctrl+A, End / Ctrl+E
+        if (ev.key === "ArrowLeft" || ctrlKey === "b") {
+          if (at > 0) edit(line, at - 1);
+          return;
+        }
+        if (ev.key === "ArrowRight" || ctrlKey === "f") {
+          if (at < line.length) edit(line, at + 1);
+          return;
+        }
+        if (ev.key === "Home" || ctrlKey === "a") {
+          edit(line, 0);
+          return;
+        }
+        if (ev.key === "End" || ctrlKey === "e") {
+          edit(line, line.length);
+          return;
+        }
+
+        // Tab — completion
         if (ev.key === "Tab") {
           ev.preventDefault();
-          doTabComplete();
+          void doTabComplete();
           return;
         }
 
-        // ? — inline help (only when ? is the last character on the line)
+        // ? — help for the text before the cursor ("?" is not kept)
         if (key === "?" && !ev.ctrlKey && !ev.altKey) {
-          // Echo the ? then trigger help
-          inputRef.current += "?";
-          live.write("?");
-          doHelp();
+          void doHelp();
           return;
         }
 
-        // Arrow Up — history previous
-        if (ev.key === "ArrowUp") {
+        // History: Up / Ctrl+P older, Down / Ctrl+N newer.  The line being
+        // typed is kept and comes back after the newest entry.
+        if (ev.key === "ArrowUp" || ctrlKey === "p") {
           const hist = historyRef.current;
           if (histIdxRef.current < hist.length - 1) {
+            if (histIdxRef.current === -1) draftRef.current = line;
             histIdxRef.current++;
-            inputRef.current = hist[histIdxRef.current];
-            redrawLine();
+            setLine(hist[histIdxRef.current]);
           }
           return;
         }
-
-        // Arrow Down — history next
-        if (ev.key === "ArrowDown") {
+        if (ev.key === "ArrowDown" || ctrlKey === "n") {
           if (histIdxRef.current > 0) {
             histIdxRef.current--;
-            inputRef.current = historyRef.current[histIdxRef.current];
-          } else {
+            setLine(historyRef.current[histIdxRef.current]);
+          } else if (histIdxRef.current === 0) {
             histIdxRef.current = -1;
-            inputRef.current = "";
+            setLine(draftRef.current);
           }
-          redrawLine();
           return;
         }
 
-        // Ctrl+C — clear current line
-        if (ev.ctrlKey && ev.key === "c") {
+        // Ctrl+C — abandon the line
+        if (ctrlKey === "c") {
+          endLine("^C");
           inputRef.current = "";
-          write("^C\r\n");
-          write(colorPrompt(promptRef.current));
+          cursorRef.current = 0;
+          histIdxRef.current = -1;
+          render();
           return;
         }
 
         // Ctrl+Z — same as 'end'
-        if (ev.ctrlKey && ev.key === "z") {
-          inputRef.current = "";
-          write("^Z\r\n");
-          submitCommand("end");
+        if (ctrlKey === "z") {
+          void submitCommand("end", "^Z");
           return;
         }
 
-        // Printable characters
+        // Printable characters are inserted at the cursor
         if (key && key.length === 1 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
-          // Remove trailing ? if present (user might have triggered help then continues typing)
-          inputRef.current = inputRef.current.replace(/\?$/, "");
-          inputRef.current += key;
-          live.write(key);
+          insertText(key);
         }
       });
 
