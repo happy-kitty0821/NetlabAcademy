@@ -131,6 +131,12 @@ class Interface:
     err_disabled: Optional[str] = None
     err_disabled_at: float = field(default=0.0, repr=False)
 
+    # Storm control (l2/storm_control.py): traffic type ("broadcast",
+    # "multicast", "unicast") -> its StormLevel, and the actions
+    # ("shutdown", "trap") taken when a storm is detected.
+    storm_control: dict = field(default_factory=dict, repr=False)
+    storm_action: set = field(default_factory=set, repr=False)
+
     # EtherChannel: "channel-group N mode <mode>" on a member port, and the
     # bundling state l2/etherchannel.py decided for it: "P" bundled,
     # "I" stand-alone, "s" suspended, "D" down.

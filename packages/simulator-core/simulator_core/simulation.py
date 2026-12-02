@@ -39,6 +39,7 @@ from simulator_core.scheduler import EventScheduler
 from simulator_core.topology import Topology
 from simulator_core import device_state
 from simulator_core.l2 import autoneg, dtp, errdisable, etherchannel, native_vlan
+from simulator_core.l2.storm_control import StormControl
 from simulator_core.types import InterfaceState, PROPAGATION_DELAY
 from dataclasses import dataclass as _dataclass
 
@@ -196,6 +197,8 @@ class Simulation:
         self._native_mismatches: set[tuple] = set()
         # Ports held by root guard / loop guard after the last election.
         self._stp_inconsistent: dict[tuple[str, int, str], str] = {}
+        # Storm-control meters and broadcast storms (l2/storm_control.py).
+        self.storm_control = StormControl(self)
         self._init_devices()
 
     # ------------------------------------------------------------------
@@ -230,6 +233,7 @@ class Simulation:
         self._recover_err_disabled()
         if self._stp_timers and self._stp_progress:
             self.run_stp()      # ports on their way to forwarding move on
+        self.storm_control.tick()
         self.run_cdp()
         self.run_lldp()
         self.deliver_syslog()
@@ -370,6 +374,7 @@ class Simulation:
         self._iface_states.clear()
         self._native_mismatches.clear()
         self._stp_inconsistent = {}
+        self.storm_control.clear()
         self._init_devices()
 
     # ------------------------------------------------------------------
@@ -598,6 +603,8 @@ class Simulation:
         if self._stp_timers:
             self._apply_stp_timers()
         self._log_stp_guard_changes()
+        # A loop may have opened or closed: storms start or end.
+        self.storm_control.evaluate()
 
     # ------------------------------------------------------------------
     # Spanning-tree timers (lab time)
@@ -939,6 +946,7 @@ class Simulation:
             table.pop(device_id, None)
         self._offline.discard(device_id)
         self.cancel_boot_timer(device_id)
+        self.storm_control.forget_device(device_id)
         for keyed in (self._cdp_last_tx, self._lldp_last_tx, self._iface_states):
             for key in [k for k in keyed if k[0] == device_id]:
                 del keyed[key]
