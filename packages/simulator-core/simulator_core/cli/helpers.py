@@ -69,6 +69,24 @@ def _mask_prefix(mask_int: int) -> Optional[int]:
     return 32 - inverted.bit_length()
 
 
+_DOTTED_QUAD = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$")
+
+
+def _parse_ipv4(text: str) -> Optional[IPv4Address]:
+    """
+    A dotted-quad address as IOS reads it, or None.  IOS takes octets with
+    leading zeros as decimal ("192.168.001.010" is 192.168.1.10), which
+    Python's ipaddress refuses.
+    """
+    m = _DOTTED_QUAD.match(text.strip())
+    if not m:
+        return None
+    octets = [int(o) for o in m.groups()]
+    if any(o > 255 for o in octets):
+        return None
+    return IPv4Address(".".join(map(str, octets)))
+
+
 def _is_valid_host_address(ip: IPv4Address) -> bool:
     """IOS rejects loopback, 0.x, multicast and class E as interface addresses."""
     first = int(ip) >> 24

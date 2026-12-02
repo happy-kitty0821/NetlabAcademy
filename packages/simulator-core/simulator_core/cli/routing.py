@@ -17,6 +17,7 @@ from simulator_core.cli.helpers import (
     _long_name,
     _mask_prefix,
     _match_iface,
+    _parse_ipv4,
 )
 
 
@@ -226,9 +227,10 @@ class RoutingCommands:
                 except ValueError:
                     pass
         translated = ""
-        try:
-            IPv4Address(target)
-        except ValueError:
+        address = _parse_ipv4(target)
+        if address is not None:
+            target = str(address)
+        else:
             if not self._is_host():
                 return "% Unrecognized host or address, or protocol not running."
             # A PC resolves a name with its DNS server first.
