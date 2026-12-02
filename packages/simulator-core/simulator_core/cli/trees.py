@@ -36,6 +36,7 @@ from simulator_core.cli.lldp import (
     show_lldp_tree,
 )
 from simulator_core.cli.stp import _stp_global_vlan_tree, _stp_iface_vlan_tree
+from simulator_core.cli.storm_control import show_storm_control_tree, storm_control_iface_tree
 from simulator_core.cli.switching import _errdisable_tree, _mac_table_tree, _port_security_tree
 
 
@@ -447,6 +448,7 @@ class CommandTrees:
                                 handler=lambda s, t: s._cmd_cdp_iface_enable(t, False)),
                         ]),
                     lldp_iface_tree(negate=True),
+                    storm_control_iface_tree(negate=True),
                 ]),
             Cmd("encapsulation", "Set encapsulation type for a subinterface",
                 children=[
@@ -566,6 +568,7 @@ class CommandTrees:
                         handler=lambda s, t: s._cmd_cdp_iface_enable(t, True)),
                 ]),
             lldp_iface_tree(negate=False),
+            storm_control_iface_tree(negate=False),
             Cmd("speed",       "Configure interface speed",
                 args_hint="<10|100|1000|10000|auto>",
                 handler=lambda s, t: s._cmd_iface_speed(t)),
@@ -730,6 +733,7 @@ class CommandTrees:
                 ],
                 handler=lambda s, t: s._cmd_show_cdp(t)),
             show_lldp_tree(),
+            show_storm_control_tree(),
             show_vtp_tree(),
             Cmd("clock",       "Display the system clock",
                 handler=lambda s, t: f"% Logical clock: tick {self.simulation.clock}"),

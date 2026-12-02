@@ -163,6 +163,9 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=No
         lines += dai_iface_lines(switch, name)
     if is_switchport and iface.channel_group is not None:
         lines.append(f" channel-group {iface.channel_group} mode {iface.channel_mode}")
+    if is_switchport and not iface.is_port_channel:
+        from simulator_core.cli.storm_control import storm_control_lines
+        lines += storm_control_lines(iface)
     if is_switchport and stp is not None:
         lines += _stp_iface_lines(stp, name)
     if switch is not None:

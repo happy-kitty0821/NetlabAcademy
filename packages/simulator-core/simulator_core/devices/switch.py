@@ -904,6 +904,18 @@ class Switch:
             self._process_bpdu(ingress_iface, frame)
             return  # BPDUs are not forwarded as user frames
 
+        # Storm control meters (and may drop) traffic on the port it arrives on.
+        suppressed = self._sim.storm_control.on_ingress(self.device_id, ingress_iface, frame)
+        if suppressed:
+            self._sim._record(FrameDropped(
+                time=arrive_time, seq=self._sim.next_seq(),
+                device_id=self.device_id,
+                interface_name=ingress_iface,
+                frame=frame,
+                reason=suppressed,
+            ))
+            return
+
         # EtherChannel: a bundled member's frames arrive on its port-channel;
         # a suspended or down member carries nothing.
         if iface.channel_group is not None and iface.ec_state != "I":
@@ -993,6 +1005,8 @@ class Switch:
                 frame=frame,
                 reason="switching loop: frame seen repeatedly",
             ))
+            # On a real network it would circulate at line rate: a storm.
+            self._sim.storm_control.loop_detected(self.device_id, vlan, frame)
             return
 
         # Port security: an unknown or misplaced source address on a secure
