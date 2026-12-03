@@ -147,3 +147,32 @@ export async function register(data: {
 export async function getMe(): Promise<User> {
   return apiFetch<User>("/auth/me/");
 }
+
+/** Fields a user may change on their own account. */
+export interface ProfileChanges {
+  first_name?: string;
+  last_name?: string;
+  timezone?: string;
+  bio?: string;
+}
+
+export async function updateMe(changes: ProfileChanges): Promise<User> {
+  return apiFetch<User>("/auth/me/", {
+    method: "PATCH",
+    body: JSON.stringify(changes),
+  });
+}
+
+/**
+ * Change the signed-in user's password.  The API revokes every earlier
+ * token and returns a new pair for this browser.
+ */
+export async function changePassword(
+  current_password: string,
+  new_password: string
+): Promise<AuthTokens> {
+  return apiFetch<AuthTokens>("/auth/password/", {
+    method: "POST",
+    body: JSON.stringify({ current_password, new_password }),
+  });
+}

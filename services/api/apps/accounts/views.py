@@ -20,6 +20,7 @@ from .serializers import (
     AdminUserSerializer,
     NetlabTokenObtainPairSerializer,
     NetlabTokenRefreshSerializer,
+    PasswordChangeSerializer,
     UserRegistrationSerializer,
     UserSerializer,
     UserUpdateSerializer,
@@ -69,7 +70,7 @@ class RegisterView(generics.CreateAPIView):
 class MeView(APIView):
     """
     GET  /api/v1/auth/me/   — return the authenticated user's own data.
-    PATCH /api/v1/auth/me/  — update name fields.
+    PATCH /api/v1/auth/me/  — update names, time zone and bio.
     """
 
     permission_classes = [permissions.IsAuthenticated]
@@ -84,7 +85,27 @@ class MeView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(UserSerializer(request.user).data)
+        user = User.objects.select_related("profile").get(pk=request.user.pk)
+        return Response(UserSerializer(user).data)
+
+
+class PasswordChangeView(APIView):
+    """
+    POST /api/v1/auth/password/  {current_password, new_password}
+
+    Changes the signed-in user's password.  Every token issued before stops
+    working (other browsers are signed out), so the response carries a new
+    access/refresh pair for this client.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = PasswordChangeSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        refresh = NetlabTokenObtainPairSerializer.get_token(user)
+        return Response({"access": str(refresh.access_token), "refresh": str(refresh)})
 
 
 # ---------------------------------------------------------------------------

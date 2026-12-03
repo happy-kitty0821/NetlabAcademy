@@ -99,6 +99,91 @@ class LoginTests(TestCase):
         self.assertEqual(user.first_name, "Sam")
 
 
+
+class OwnSettingsTests(TestCase):
+    """A user edits their own profile and changes their own password."""
+
+    def setUp(self):
+        self.user = make_user("self@example.com")
+        self.client = APIClient()
+        self.tokens = login(self.client, "self@example.com").json()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.tokens['access']}")
+
+    def test_update_names_timezone_and_bio(self):
+        res = self.client.patch("/api/v1/auth/me/", {
+            "first_name": "Ada", "last_name": "Lovelace",
+            "timezone": "Asia/Kathmandu", "bio": "Studying for the CCNA.",
+        }, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        body = res.json()
+        self.assertEqual((body["first_name"], body["full_name"]), ("Ada", "Ada Lovelace"))
+        self.assertEqual(body["profile"]["timezone"], "Asia/Kathmandu")
+        self.assertEqual(body["profile"]["bio"], "Studying for the CCNA.")
+        self.assertEqual(self.client.get("/api/v1/auth/me/").json()["profile"]["timezone"],
+                         "Asia/Kathmandu")
+
+    def test_profile_is_created_when_missing(self):
+        self.assertFalse(UserProfile.objects.filter(user=self.user).exists())
+        self.assertIsNone(self.client.get("/api/v1/auth/me/").json()["profile"])
+        res = self.client.patch("/api/v1/auth/me/", {"bio": "Hi"}, format="json")
+        self.assertEqual(res.json()["profile"]["bio"], "Hi")
+        self.assertEqual(res.json()["profile"]["timezone"], "UTC")
+
+    def test_invalid_timezone_and_blank_name_rejected(self):
+        res = self.client.patch("/api/v1/auth/me/", {"timezone": "Mars/Olympus"}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("timezone", res.json()["error"]["detail"])
+        res = self.client.patch("/api/v1/auth/me/", {"first_name": "  "}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("first_name", res.json()["error"]["detail"])
+
+    def test_email_cannot_be_changed(self):
+        self.client.patch("/api/v1/auth/me/", {"email": "other@example.com"}, format="json")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "self@example.com")
+
+    def change_password(self, current: str, new: str):
+        return self.client.post("/api/v1/auth/password/",
+                                {"current_password": current, "new_password": new}, format="json")
+
+    def test_change_password(self):
+        res = self.change_password(PASSWORD, "An0ther-Lab-Passw0rd!")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(login(APIClient(), "self@example.com").status_code, 401)
+        self.assertEqual(login(APIClient(), "self@example.com", "An0ther-Lab-Passw0rd!").status_code, 200)
+        # The tokens returned work.
+        fresh = APIClient()
+        fresh.credentials(HTTP_AUTHORIZATION=f"Bearer {res.json()['access']}")
+        self.assertEqual(fresh.get("/api/v1/auth/me/").status_code, 200)
+
+    def test_change_password_revokes_older_tokens(self):
+        other_browser = login(APIClient(), "self@example.com").json()
+        self.change_password(PASSWORD, "An0ther-Lab-Passw0rd!")
+        # The access token this client used before is refused...
+        self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, 401)
+        # ...and neither browser's refresh token renews.
+        for tokens in (self.tokens, other_browser):
+            res = APIClient().post("/api/v1/auth/token/refresh/", {"refresh": tokens["refresh"]},
+                                   format="json")
+            self.assertEqual(res.status_code, 400, res.content)
+
+    def test_wrong_current_password(self):
+        res = self.change_password("not-my-password", "An0ther-Lab-Passw0rd!")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("current_password", res.json()["error"]["detail"])
+        self.assertEqual(login(APIClient(), "self@example.com").status_code, 200)
+
+    def test_weak_or_unchanged_password_rejected(self):
+        for new in ("short", PASSWORD):
+            res = self.change_password(PASSWORD, new)
+            self.assertEqual(res.status_code, 400, new)
+            self.assertIn("new_password", res.json()["error"]["detail"])
+
+    def test_requires_sign_in(self):
+        res = APIClient().post("/api/v1/auth/password/",
+                               {"current_password": PASSWORD, "new_password": "x"}, format="json")
+        self.assertEqual(res.status_code, 401)
+
 class StatusSyncTests(TestCase):
     def test_is_active_follows_status_with_update_fields(self):
         user = make_user("sync@example.com")

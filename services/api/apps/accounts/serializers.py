@@ -7,14 +7,19 @@ The correct answer (e.g. password, hidden fields) is never returned
 in any response serializer.
 """
 
+from zoneinfo import available_timezones
+
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import (
     TokenObtainPairSerializer,
     TokenRefreshSerializer,
 )
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from .models import AccountStatus, Role, User, UserProfile
 
@@ -62,11 +67,79 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class UserUpdateSerializer(serializers.ModelSerializer):
-    """Allows a user to update their own non-sensitive fields."""
+    """
+    Allows a user to update their own non-sensitive fields: their names, and
+    their profile's time zone and bio (sent flat, next to the names, so field
+    errors come back flat too).
+    """
+
+    timezone = serializers.CharField(required=False, max_length=64)
+    bio = serializers.CharField(required=False, allow_blank=True, max_length=500)
+
+    PROFILE_FIELDS = ("timezone", "bio")
 
     class Meta:
         model = User
-        fields = ["first_name", "last_name"]
+        fields = ["first_name", "last_name", "timezone", "bio"]
+        extra_kwargs = {
+            "first_name": {"allow_blank": False},
+            "last_name": {"allow_blank": False},
+        }
+
+    def validate_timezone(self, value: str) -> str:
+        if value not in available_timezones():
+            raise serializers.ValidationError("Unknown time zone.")
+        return value
+
+    def update(self, instance, validated_data):
+        profile_changes = {
+            field: validated_data.pop(field)
+            for field in self.PROFILE_FIELDS
+            if field in validated_data
+        }
+        with transaction.atomic():
+            instance = super().update(instance, validated_data)
+            if profile_changes:
+                profile, _ = UserProfile.objects.get_or_create(user=instance)
+                for field, value in profile_changes.items():
+                    setattr(profile, field, value)
+                profile.save()
+        return instance
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    """
+    The signed-in user changes their own password.  The current password is
+    required; the new one must pass the password validators and differ from
+    the current one.  Changing it revokes every token issued before (see
+    SIMPLE_JWT["CHECK_REVOKE_TOKEN"]).
+    """
+
+    current_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate_current_password(self, value: str) -> str:
+        if not self.context["request"].user.check_password(value):
+            raise serializers.ValidationError("Your current password is incorrect.")
+        return value
+
+    def validate(self, attrs):
+        user = self.context["request"].user
+        if attrs["new_password"] == attrs["current_password"]:
+            raise serializers.ValidationError(
+                {"new_password": "Choose a password different from your current one."}
+            )
+        try:
+            validate_password(attrs["new_password"], user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"new_password": list(exc.messages)})
+        return attrs
+
+    def save(self, **kwargs):
+        user = self.context["request"].user
+        user.set_password(self.validated_data["new_password"])
+        user.save(update_fields=["password"])
+        return user
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +165,10 @@ class NetlabTokenObtainPairSerializer(TokenObtainPairSerializer):
 
 
 class NetlabTokenRefreshSerializer(TokenRefreshSerializer):
-    """Refuses to refresh tokens for accounts that are no longer active."""
+    """
+    Refuses to refresh tokens for accounts that are no longer active, and
+    tokens issued before the account's password last changed.
+    """
 
     def validate(self, attrs):
         refresh = RefreshToken(attrs["refresh"])
@@ -101,6 +177,13 @@ class NetlabTokenRefreshSerializer(TokenRefreshSerializer):
         if user is None or not user.is_active:
             raise serializers.ValidationError(
                 {"refresh": "This account is not active."}, code="account_inactive"
+            )
+        if api_settings.CHECK_REVOKE_TOKEN and refresh.payload.get(
+            api_settings.REVOKE_TOKEN_CLAIM
+        ) != get_md5_hash_password(user.password):
+            raise serializers.ValidationError(
+                {"refresh": "The password has been changed. Sign in again."},
+                code="password_changed",
             )
         return super().validate(attrs)
 
