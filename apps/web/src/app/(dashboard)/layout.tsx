@@ -11,6 +11,7 @@
 import { useRouter, usePathname } from "next/navigation";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { AuthGuard } from "@/components/auth/AuthGuard";
+import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
 import { useAuth } from "@/lib/auth-context";
 
 // Map pathname -> page title shown in the TopBar.
@@ -41,14 +42,16 @@ export default function DashboardLayout({
 
   return (
     <AuthGuard>
-      <DashboardShell
-        user={user}
-        title={isWorkspace ? "" : title}
-        onLogout={handleLogout}
-        fullscreen={isWorkspace}
-      >
-        {children}
-      </DashboardShell>
+      <ConfirmProvider>
+        <DashboardShell
+          user={user}
+          title={isWorkspace ? "" : title}
+          onLogout={handleLogout}
+          fullscreen={isWorkspace}
+        >
+          {children}
+        </DashboardShell>
+      </ConfirmProvider>
     </AuthGuard>
   );
 }

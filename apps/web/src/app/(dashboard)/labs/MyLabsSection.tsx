@@ -12,9 +12,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CopyPlus, FolderOpen, Globe, LayoutGrid, List, Lock, Plus, Search, Trash2 } from "lucide-react";
+import {
+  CopyPlus, FolderOpen, Globe, LayoutGrid, List, Lock, Network, Plus, Search, Trash2, Users,
+} from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import {
   deleteLab, labErrorText, listLabs, setLabVisibility, type LabSummary,
 } from "@/lib/lab-api";
@@ -37,6 +40,7 @@ function plural(n: number, word: string) {
 }
 
 export function MyLabsSection() {
+  const confirm = useConfirm();
   const [labs, setLabs] = useState<LabSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +77,21 @@ export function MyLabsSection() {
   useEffect(() => { void load(); }, [load]);
 
   async function remove(lab: LabSummary) {
-    if (!window.confirm(`Delete "${lab.name}"? This cannot be undone.`)) return;
+    const ok = await confirm({
+      tone: "danger",
+      title: `Delete "${lab.name}"?`,
+      message: <>The lab and its saved device configurations are removed for good. This can&apos;t be undone.
+        {lab.copy_count > 0 && <> The {copiesText(lab.copy_count)} other people made stay with them.</>}</>,
+      confirmLabel: "Delete lab",
+      from: { label: "Lab", icon: Network },
+      to: { label: "Deleted", icon: Trash2 },
+      details: [
+        { label: "Topology", value: `${plural(lab.device_count, "device")}, ${plural(lab.link_count, "link")}` },
+        { label: "Sharing", value: lab.visibility === "public" ? `Shared · ${copiesText(lab.copy_count)}` : "Private" },
+      ],
+      log: `%LAB-3-DELETE: ${lab.name} will be removed`,
+    });
+    if (!ok) return;
     setDeletingId(lab.id);
     try {
       await deleteLab(lab.id);
@@ -87,9 +105,17 @@ export function MyLabsSection() {
 
   async function toggleShare(lab: LabSummary) {
     const next = lab.visibility === "public" ? "private" : "public";
-    if (next === "private" && lab.copy_count > 0 && !window.confirm(
-      `Unshare "${lab.name}"? Nobody else will be able to open it. ` +
-      `The ${copiesText(lab.copy_count)} already made stay with their owners.`)) return;
+    if (next === "private" && lab.copy_count > 0 && !(await confirm({
+      tone: "accent",
+      title: `Unshare "${lab.name}"?`,
+      message: <>Nobody else will be able to open it or make new copies.
+        The {copiesText(lab.copy_count)} already made stay with their owners.</>,
+      confirmLabel: "Unshare",
+      from: { label: "Your lab", icon: Network },
+      to: { label: "Everyone", icon: Users },
+      details: [{ label: "Copies made", value: lab.copy_count }],
+      log: "%LAB-5-UNSHARE: Shared link going down",
+    }))) return;
     setSharingId(lab.id);
     setError(null);
     try {
