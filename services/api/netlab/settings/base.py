@@ -197,6 +197,10 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": False,
     "AUTH_HEADER_TYPES": ("Bearer",),
     "UPDATE_LAST_LOGIN": True,
+    # Tokens carry a hash of the password they were issued under; changing
+    # the password revokes them (access: JWTAuthentication; refresh:
+    # NetlabTokenRefreshSerializer).
+    "CHECK_REVOKE_TOKEN": True,
 }
 
 # ---------------------------------------------------------------------------

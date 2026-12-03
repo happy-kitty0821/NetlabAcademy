@@ -26,6 +26,7 @@ import {
 } from "react";
 
 import {
+  changePassword as apiChangePassword,
   clearTokens,
   getAccessToken,
   getMe,
@@ -33,6 +34,8 @@ import {
   register as apiRegister,
   SESSION_EXPIRED_EVENT,
   setTokens,
+  updateMe,
+  type ProfileChanges,
 } from "./api";
 import type { User } from "@/types/api";
 
@@ -51,6 +54,10 @@ interface AuthContextValue {
     password_confirm: string;
   }) => Promise<void>;
   logout: () => void;
+  /** Save changes to the user's own account; the context user is updated. */
+  updateProfile: (changes: ProfileChanges) => Promise<void>;
+  /** Change the password; this browser switches to the new tokens. */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 }
 
 interface AuthState {
@@ -130,6 +137,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ user: null, isLoading: false });
   }, []);
 
+  const updateProfile = useCallback(async (changes: ProfileChanges) => {
+    const user = await updateMe(changes);
+    setState({ user, isLoading: false });
+  }, []);
+
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    setTokens(await apiChangePassword(currentPassword, newPassword));
+  }, []);
+
   const value: AuthContextValue = {
     user: state.user,
     isLoading: state.isLoading,
@@ -137,6 +153,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     login,
     register,
     logout,
+    updateProfile,
+    changePassword,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
