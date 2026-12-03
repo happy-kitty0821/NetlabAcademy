@@ -2,7 +2,7 @@
 
 import {
   Play, Square, RotateCcw, Trash2, AlertTriangle, Network,
-  Save, CopyPlus, FolderOpen, FilePlus2, CheckCircle2,
+  Save, CopyPlus, FolderOpen, FilePlus2, CheckCircle2, Eye,
 } from "lucide-react";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
 
@@ -34,6 +34,8 @@ interface WorkspaceToolbarProps {
   error:     string | null;
   /** Saved-lab name; null for an unsaved canvas. */
   labName:   string | null;
+  /** Owner of the open lab when it is someone else's shared lab (Save makes a copy). */
+  labOwner?: string | null;
   /** Canvas differs from what was last saved/opened. */
   dirty:     boolean;
   saving:    boolean;
@@ -48,7 +50,7 @@ interface WorkspaceToolbarProps {
 export function WorkspaceToolbar({
   simState, sessionId, nodeCount,
   onStart, onStop, onWipe, canWipe, onClear, error,
-  labName, dirty, saving, notice, onSave, onSaveAs, onOpen, onNew,
+  labName, labOwner, dirty, saving, notice, onSave, onSaveAs, onOpen, onNew,
 }: WorkspaceToolbarProps) {
   const badge     = BADGE[simState];
   const isRunning = simState === "running";
@@ -65,13 +67,22 @@ export function WorkspaceToolbar({
           {labName ?? "Untitled Lab"}
         </span>
         {dirty && <span title="Unsaved changes" aria-label="Unsaved changes" className="size-1.5 rounded-full bg-warn" />}
+        {labOwner && (
+          <span title={`Shared by ${labOwner}. You can change and run it here; Save makes your own copy.`}
+            className="flex shrink-0 items-center gap-1 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-fg-muted">
+            <Eye size={11} aria-hidden="true" />
+            <span className="max-w-32 truncate">by {labOwner}</span>
+          </span>
+        )}
       </div>
 
       {/* Lab file actions */}
       <div className="flex gap-1">
         <Btn onClick={onSave} disabled={saving || nodeCount === 0} tone="accent"
-          title={labName ? "Save changes (Ctrl+S)" : "Save as a new lab (Ctrl+S)"}
-          icon={<Save size={12} />} label={saving ? "Saving…" : "Save"} />
+          title={labOwner ? "Save your own copy of this lab (Ctrl+S)"
+            : labName ? "Save changes (Ctrl+S)" : "Save as a new lab (Ctrl+S)"}
+          icon={labOwner ? <CopyPlus size={12} /> : <Save size={12} />}
+          label={saving ? "Saving…" : labOwner ? "Save a copy" : "Save"} />
         <Btn onClick={onSaveAs} disabled={saving || nodeCount === 0} tone="neutral"
           title="Save a copy as a new lab" icon={<CopyPlus size={12} />} label="Save as" />
         <Btn onClick={onOpen} tone="neutral" title="Open a saved lab" icon={<FolderOpen size={12} />} label="Open" />

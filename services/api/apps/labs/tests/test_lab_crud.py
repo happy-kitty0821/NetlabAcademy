@@ -113,9 +113,8 @@ class LabCRUDTests(TestCase):
         # list items expose derived counts
         self.assertEqual(item["device_count"], 2)
         self.assertEqual(item["link_count"], 1)
-        # list items omit the heavy payload and owner_name
+        # list items omit the heavy payload
         self.assertNotIn("topology", item)
-        self.assertNotIn("owner_name", item)
 
     def test_list_is_ordered_by_updated_at_desc(self):
         import time

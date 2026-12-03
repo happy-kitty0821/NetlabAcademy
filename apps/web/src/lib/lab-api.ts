@@ -3,14 +3,40 @@
  *
  * A saved lab stores the workspace canvas exactly as drawn (React Flow
  * nodes with positions, and edges), so reopening it restores the layout.
- * Labs are private to their owner; another user's lab returns 404.
+ *
+ * A lab is private to its owner until they share it; then every signed-in
+ * user can open it and make their own copy (another user's private lab
+ * returns 404).  Only the owner can save changes to a lab: a copy is a new
+ * lab of the copier's, with ``parent`` naming the lab it came from.
  */
 
 import type { Edge } from "@xyflow/react";
 import { apiFetch } from "./api";
 import type { DeviceNode } from "./deviceTypes";
+import type { PaginatedResponse, Role } from "@/types/api";
 
-export interface LabSummary {
+/** "public" is shown as "Shared": every signed-in user can open and copy it. */
+export type LabVisibility = "private" | "public";
+
+/** The lab a copy was made from. */
+export interface LabParent {
+  id: string;
+  name: string;
+  owner_name: string;
+  /** The caller can still open it (theirs, or still shared). */
+  available: boolean;
+}
+
+interface LabMeta {
+  visibility: LabVisibility;
+  owner_name: string;
+  owner_role: Role;
+  is_owner: boolean;
+  parent: LabParent | null;
+  copy_count: number;
+}
+
+export interface LabSummary extends LabMeta {
   id: string;
   name: string;
   description: string;
@@ -25,18 +51,48 @@ export interface LabTopology {
   edges: Edge[];
 }
 
-export interface Lab {
+export interface Lab extends LabMeta {
   id: string;
   name: string;
   description: string;
   topology: LabTopology;
   created_at: string;
   updated_at: string;
-  owner_name: string;
 }
 
+/** The caller's own labs (copies they made included). */
 export async function listLabs(): Promise<LabSummary[]> {
   return apiFetch<LabSummary[]>("/labs/labs/");
+}
+
+export interface SharedLabFilters {
+  q?: string;
+  role?: Role | "";
+  /** Leave out the caller's own shared labs. */
+  excludeMine?: boolean;
+  page?: number;
+}
+
+/** Every shared lab, newest change first, 20 to a page. */
+export async function listSharedLabs(filters: SharedLabFilters = {}): Promise<PaginatedResponse<LabSummary>> {
+  const params = new URLSearchParams();
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  if (filters.role) params.set("role", filters.role);
+  if (filters.excludeMine) params.set("mine", "0");
+  if (filters.page && filters.page > 1) params.set("page", String(filters.page));
+  const query = params.toString();
+  return apiFetch<PaginatedResponse<LabSummary>>(`/labs/labs/shared/${query ? `?${query}` : ""}`);
+}
+
+/** Copy a lab (your own, or a shared one) into your labs.  Returns the copy. */
+export async function copyLab(id: string, name?: string): Promise<Lab> {
+  return apiFetch<Lab>(`/labs/labs/${id}/copy/`, {
+    method: "POST", body: JSON.stringify(name ? { name } : {}),
+  });
+}
+
+export async function setLabVisibility(id: string, visibility: LabVisibility): Promise<Lab> {
+  return apiFetch<Lab>(`/labs/labs/${id}/`, { method: "PATCH", body: JSON.stringify({ visibility }) });
 }
 
 export async function getLab(id: string): Promise<Lab> {
@@ -47,6 +103,8 @@ export async function createLab(data: {
   name: string;
   description?: string;
   topology: LabTopology;
+  /** The lab this one is a copy of (e.g. "Save a copy" of a shared lab). */
+  parent_id?: string;
 }): Promise<Lab> {
   return apiFetch<Lab>("/labs/labs/", { method: "POST", body: JSON.stringify(data) });
 }

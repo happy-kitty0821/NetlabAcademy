@@ -6,19 +6,27 @@ API views for simulation sessions and device CLI.
 
 from __future__ import annotations
 
+import copy as copy_module
+
+from django.db.models import Count, Q
+from django.shortcuts import get_object_or_404
 from rest_framework import generics
 from rest_framework import serializers as drf_serializers
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulator_core import ConfigurationError, TopologyError
 
-from .models import Lab
+from apps.accounts.models import Role
+
+from .models import Lab, LabVisibility
 from .serializers import (
     LinkSpecSerializer,
     NodeSpecSerializer,
+    LabCopySerializer,
     LabListSerializer,
     LabSerializer,
     PingRequestSerializer,
@@ -557,10 +565,20 @@ class SimulationLinkDetailView(APIView):
 # ── Lab persistence (CRUD) ─────────────────────────────────────────────────────
 
 
+def _lab_queryset():
+    """Labs with what the serializers read joined in and copies counted."""
+    return (
+        Lab.objects.select_related("owner", "parent__owner")
+        .annotate(copy_count=Count("copies"))
+        # Grouping drops Meta.ordering, so order here (id breaks ties for paging).
+        .order_by("-updated_at", "-id")
+    )
+
+
 class LabListCreateView(generics.ListCreateAPIView):
     """GET / POST /api/v1/labs/labs/
 
-    Lists the caller's labs as a plain array (pagination disabled) and
+    Lists the caller's own labs as a plain array (pagination disabled) and
     creates a new lab owned by the caller. The list endpoint uses the
     compact ``LabListSerializer`` (no topology payload, with device/link
     counts); writes use the full ``LabSerializer``.
@@ -570,7 +588,7 @@ class LabListCreateView(generics.ListCreateAPIView):
     pagination_class = None
 
     def get_queryset(self):
-        return Lab.objects.filter(owner=self.request.user)
+        return _lab_queryset().filter(owner=self.request.user)
 
     def get_serializer_class(self):
         if self.request.method == "GET":
@@ -581,8 +599,44 @@ class LabListCreateView(generics.ListCreateAPIView):
         serializer.save(owner=self.request.user)
 
 
+class SharedLabListView(generics.ListAPIView):
+    """GET /api/v1/labs/labs/shared/ — every shared lab, newest change first.
+
+    Paginated (``?page=``).  ``?q=`` matches the name, description or the
+    owner's name; ``?role=instructor|student|admin`` keeps labs shared by
+    users with that role; ``?mine=0`` leaves out the caller's own labs.
+    """
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = LabListSerializer
+
+    def get_queryset(self):
+        qs = _lab_queryset().filter(visibility=LabVisibility.PUBLIC)
+        params = self.request.query_params
+        q = params.get("q", "").strip()
+        if q:
+            qs = qs.filter(
+                Q(name__icontains=q)
+                | Q(description__icontains=q)
+                | Q(owner__first_name__icontains=q)
+                | Q(owner__last_name__icontains=q)
+            )
+        role = params.get("role", "").strip()
+        if role in Role.values:
+            qs = qs.filter(owner__role=role)
+        if params.get("mine") == "0":
+            qs = qs.exclude(owner=self.request.user)
+        return qs
+
+
 class LabDetailView(generics.RetrieveUpdateDestroyAPIView):
-    """GET / PATCH / DELETE /api/v1/labs/labs/<lab_id>/"""
+    """GET / PATCH / DELETE /api/v1/labs/labs/<lab_id>/
+
+    Anyone signed in can open their own labs and shared ones; another user's
+    private lab is a 404.  Only the owner can change or delete a lab, except
+    that an admin may unshare (``{"visibility": "private"}``) or delete a
+    shared lab.  Everyone else gets a 403 and should make a copy instead.
+    """
 
     permission_classes = [IsAuthenticated]
     serializer_class = LabSerializer
@@ -590,4 +644,60 @@ class LabDetailView(generics.RetrieveUpdateDestroyAPIView):
     lookup_field = "id"
 
     def get_queryset(self):
-        return Lab.objects.filter(owner=self.request.user)
+        return _lab_queryset().visible_to(self.request.user)
+
+    def _is_admin(self) -> bool:
+        return getattr(self.request.user, "role", None) == Role.ADMIN
+
+    def get_object(self):
+        lab = super().get_object()
+        # Refuse a non-owner's change before validating what they sent.
+        if self.request.method not in SAFE_METHODS and lab.owner_id != self.request.user.pk:
+            if not self._is_admin():
+                verb = "delete" if self.request.method == "DELETE" else "change"
+                raise PermissionDenied(
+                    f"Only the owner can {verb} this lab. Make a copy to edit it.")
+        return lab
+
+    def perform_update(self, serializer):
+        lab = serializer.instance
+        if lab.owner_id != self.request.user.pk:
+            unshare_only = (
+                set(serializer.validated_data) == {"visibility"}
+                and serializer.validated_data["visibility"] == LabVisibility.PRIVATE
+            )
+            if not unshare_only:
+                raise PermissionDenied("An admin can only unshare another user's lab.")
+        serializer.save()
+
+
+class LabCopyView(APIView):
+    """POST /api/v1/labs/labs/<lab_id>/copy/ — copy a lab into your own labs.
+
+    Works on your own labs and on shared ones.  The copy is private, owned by
+    the caller, and records the source as its ``parent``; it is independent
+    of the source from then on.  Body: optional ``{"name": ...}`` (default
+    "<name> (copy)").
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, lab_id):
+        source = get_object_or_404(Lab.objects.visible_to(request.user), id=lab_id)
+        body = LabCopySerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        name = (body.validated_data.get("name") or "").strip()
+        if not name:
+            name = f"{source.name} (copy)"[:200]
+        copy = Lab.objects.create(
+            owner=request.user,
+            name=name,
+            description=source.description,
+            topology=copy_module.deepcopy(source.topology),
+            parent=source,
+        )
+        copy = _lab_queryset().get(pk=copy.pk)
+        return Response(
+            LabSerializer(copy, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )

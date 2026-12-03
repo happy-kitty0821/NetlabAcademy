@@ -7,8 +7,10 @@ URL routing for the labs / simulation API.
 from django.urls import path
 
 from .views import (
+    LabCopyView,
     LabDetailView,
     LabListCreateView,
+    SharedLabListView,
     SimulationDetailView,
     SimulationDeviceStateView,
     SimulationDevicesView,
@@ -29,7 +31,9 @@ from .views import (
 urlpatterns = [
     # ── Lab persistence ───────────────────────────────────────────────
     path("labs/", LabListCreateView.as_view(), name="lab-list-create"),
+    path("labs/shared/", SharedLabListView.as_view(), name="lab-shared-list"),
     path("labs/<uuid:lab_id>/", LabDetailView.as_view(), name="lab-detail"),
+    path("labs/<uuid:lab_id>/copy/", LabCopyView.as_view(), name="lab-copy"),
 
     # ── Simulation sessions ───────────────────────────────────────────
     path("simulations/", SimulationListCreateView.as_view(), name="sim-list-create"),

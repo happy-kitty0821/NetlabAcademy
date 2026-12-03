@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MyLabsSection } from "./MyLabsSection";
+import { SharedLabsSection } from "./SharedLabsSection";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Play, Plus } from "lucide-react";
@@ -114,8 +115,9 @@ const DIFFICULTY_BADGE: Record<LabDifficulty, "success" | "warning" | "error"> =
 };
 
 // ── Page ──────────────────────────────────────────────────────────────────────
-// Dashboard layout: the user's labs first (tiles or table), then sample labs
-// as a compact table. "New lab" opens an empty workspace.
+// Dashboard layout: the user's labs first (tiles or table), then labs other
+// users shared, then sample labs as a compact table. "New lab" opens an
+// empty workspace.
 
 export default function LabsPage() {
   const samples = [...LABS].sort((a, b) =>
@@ -139,6 +141,8 @@ export default function LabsPage() {
       </header>
 
       <MyLabsSection />
+
+      <SharedLabsSection />
 
       <section aria-labelledby="sample-labs-heading" className="space-y-3">
         <div>
