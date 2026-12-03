@@ -36,6 +36,7 @@ from simulator_core.cli.lldp import (
     show_lldp_tree,
 )
 from simulator_core.cli.stp import _stp_global_vlan_tree, _stp_iface_vlan_tree
+from simulator_core.cli.span import monitor_global_tree, no_monitor_global_tree, show_monitor_tree
 from simulator_core.cli.storm_control import show_storm_control_tree, storm_control_iface_tree
 from simulator_core.cli.switching import _errdisable_tree, _mac_table_tree, _port_security_tree
 
@@ -328,6 +329,7 @@ class CommandTrees:
                         ]),
                     no_lldp_global_tree(),
                     no_vtp_global_tree(),
+                    no_monitor_global_tree(),
                 ]),
             Cmd("ip",         "IP configuration",
                 children=[
@@ -372,6 +374,7 @@ class CommandTrees:
                 ]),
             lldp_global_tree(),
             vtp_global_tree(),
+            monitor_global_tree(),
             Cmd("banner",     "Define a login banner",
                 args_hint="motd | login | exec",
                 handler=lambda s, t: s._cmd_banner(t)),
@@ -734,6 +737,7 @@ class CommandTrees:
                 handler=lambda s, t: s._cmd_show_cdp(t)),
             show_lldp_tree(),
             show_storm_control_tree(),
+            show_monitor_tree(),
             show_vtp_tree(),
             Cmd("clock",       "Display the system clock",
                 handler=lambda s, t: f"% Logical clock: tick {self.simulation.clock}"),

@@ -43,6 +43,7 @@ from simulator_core.cli.engine import (
 from simulator_core.cli.etherchannel import EtherChannelCommands
 from simulator_core.cli.interfaces import InterfaceCommands
 from simulator_core.cli.lldp import LldpCommands
+from simulator_core.cli.span import SpanCommands
 from simulator_core.cli.storm_control import StormControlCommands
 from simulator_core.cli.vtp import VtpCommands
 from simulator_core.cli.routing import RoutingCommands
@@ -70,6 +71,7 @@ class CLISession(
     CdpCommands,
     LldpCommands,
     StormControlCommands,
+    SpanCommands,
     VtpCommands,
     RoutingCommands,
     DhcpCommands,

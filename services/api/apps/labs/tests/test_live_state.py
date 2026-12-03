@@ -73,6 +73,26 @@ class LiveStateTests(TestCase):
         self.assertEqual(live["devices"]["sw1"]["hostname"], "CORE")
         self.assertEqual(live["links"]["l-pc"], {"state": "admin-down", "a": "down", "b": "admin-down"})
 
+    def test_span_destination_is_monitoring(self):
+        self.cli("sw1", "", "enable", "configure terminal",
+                 "monitor session 1 source interface gi0/1",
+                 "monitor session 1 destination interface fa0/1", "end")
+        self.assertEqual(self.live()["links"]["l-pc"],
+                         {"state": "monitoring", "a": "up", "b": "monitoring"})
+        self.cli("sw1", "configure terminal", "no monitor session 1", "end")
+        self.assertEqual(self.live()["links"]["l-pc"]["b"], "up")
+
+    def test_span_copy_in_trace_summary(self):
+        from dataclasses import replace
+        from apps.labs.services.simulation_adapter import _frame_summary
+        from simulator_core.frames import EthernetFrame
+        from simulator_core.addresses import MACAddress
+        frame = EthernetFrame(src_mac=MACAddress("00:00:00:00:00:01"),
+                              dst_mac=MACAddress("00:00:00:00:00:02"),
+                              ethertype=EthernetFrame.ETHERTYPE_IPV4, frame_id="f")
+        self.assertFalse(_frame_summary(frame)[1].endswith("(SPAN copy)"))
+        self.assertTrue(_frame_summary(replace(frame, span_copy=True))[1].endswith("(SPAN copy)"))
+
     def test_host_address_changed_from_its_console(self):
         self.cli("pc1", "", "ipconfig 10.0.0.5 255.255.255.0 10.0.0.1")
         pc = self.live()["devices"]["pc1"]

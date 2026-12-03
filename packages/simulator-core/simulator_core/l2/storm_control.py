@@ -321,7 +321,8 @@ class StormControl:
             for dev_id, port in (link.endpoint_a, link.endpoint_b):
                 switch = sim._switches.get(dev_id)
                 iface = devices[dev_id].interfaces.get(port) if switch else None
-                if iface is None or iface.oper_state != InterfaceState.UP:
+                if (iface is None or iface.oper_state != InterfaceState.UP
+                        or iface.span_destination is not None):
                     break
                 logical = f"Po{iface.channel_group}" if iface.in_bundle else port
                 if iface.in_bundle and iface.ec_state != "P":

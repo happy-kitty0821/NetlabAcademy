@@ -33,6 +33,7 @@ import type { PortLiveState } from "@/lib/simulation-api";
 export const LINK_STYLE: Record<PortLiveState, { color: string; dash?: string; label: string }> = {
   "up":           { color: "var(--status-success)", label: "up" },
   "learning":     { color: "var(--status-warning)", dash: "6 4", label: "STP learning" },
+  "monitoring":   { color: "var(--status-info)", dash: "2 3", label: "SPAN monitoring" },
   "blocking":     { color: "var(--status-warning)", dash: "6 4", label: "STP blocking" },
   "down":         { color: "var(--status-error)", label: "down" },
   "err-disabled": { color: "var(--status-error)", dash: "2 4", label: "err-disabled" },

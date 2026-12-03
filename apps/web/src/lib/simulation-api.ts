@@ -299,8 +299,12 @@ export async function clearServerSyslog(sessionId: string, deviceId: string): Pr
 
 // ── Live state (what the canvas shows while the lab runs) ─────────────────────
 
-/** A cabled port's state: shut down, err-disabled, down, STP blocking / learning, or up. */
-export type PortLiveState = "admin-down" | "err-disabled" | "down" | "blocking" | "learning" | "up";
+/**
+ * A cabled port's state: shut down, err-disabled, down, STP blocking /
+ * learning, monitoring (a SPAN destination), or up.
+ */
+export type PortLiveState =
+  "admin-down" | "err-disabled" | "down" | "blocking" | "learning" | "monitoring" | "up";
 
 export interface LiveDevice {
   hostname: string;

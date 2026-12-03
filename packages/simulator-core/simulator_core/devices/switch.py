@@ -38,6 +38,7 @@ from ipaddress import IPv4Address
 
 from simulator_core.frames import ARPMessage, DHCPMessage, EthernetFrame, IPv4Packet
 from simulator_core.l2.dhcp_snooping import ArpInspection, DHCPSnooping, SnoopingBinding, ios_time
+from simulator_core.l2.span import SpanSession, mirrorable, span_copy
 from simulator_core.l2.stp import STPManager, STPMode, PortState
 from simulator_core.naming import short_name
 from simulator_core.topology import Device
@@ -110,6 +111,9 @@ class Switch:
         # how many seconds ("errdisable recovery cause/interval").
         self.errdisable_recovery: set[str] = set()
         self.errdisable_interval: int = 300
+
+        # SPAN: monitor sessions by number (l2/span.py).
+        self.span_sessions: dict[int, SpanSession] = {}
 
         # switchport port-security, per port (created on first use).
         self._psec: dict[str, PortSecurity] = {}
@@ -888,6 +892,22 @@ class Switch:
         if iface is None:
             return
 
+        # SPAN: a mirrored copy is for an analyzer and is not switched, and a
+        # monitor destination port takes no traffic in ("Ingress: Disabled").
+        if frame.span_copy or iface.span_destination is not None:
+            if frame.span_copy or mirrorable(frame):
+                reason = ("SPAN copy: mirrored traffic is not switched" if frame.span_copy
+                          else f"SPAN destination port (monitor session "
+                               f"{iface.span_destination}): ingress disabled")
+                self._sim._record(FrameDropped(
+                    time=arrive_time, seq=self._sim.next_seq(),
+                    device_id=self.device_id,
+                    interface_name=ingress_iface,
+                    frame=frame,
+                    reason=reason,
+                ))
+            return
+
         # CDP frames bypass all forwarding, MAC learning, and STP checks.
         # They are never forwarded — consumed locally only.
         if frame.cdp_payload is not None:
@@ -1008,6 +1028,10 @@ class Switch:
             # On a real network it would circulate at line rate: a storm.
             self._sim.storm_control.loop_detected(self.device_id, vlan, frame)
             return
+
+        # SPAN: frames received on a source port, or in a source VLAN.
+        self._span_mirror(arrive_time, frame, "rx",
+                          (event.interface_name, ingress_iface), vlan)
 
         # Port security: an unknown or misplaced source address on a secure
         # port is a violation.
@@ -1224,6 +1248,9 @@ class Switch:
         exists in the VLAN database and the port carries it (its access
         VLAN, or allowed on its trunk).
         """
+        iface = self._device.interfaces.get(iface_name)
+        if iface is not None and iface.span_destination is not None:
+            return False        # a SPAN destination takes no part in STP
         return vlan_id in self._vlans and self._port_carries_vlan(iface_name, vlan_id)
 
     def _port_carries_vlan(self, iface_name: str, vlan_id: int) -> bool:
@@ -1301,7 +1328,8 @@ class Switch:
         # Resolve EtherChannel if needed
         physical_ports = self._get_logical_egress(egress_iface, src_mac, dst_mac, frame)
         for port in physical_ports:
-            self._send_on_port(time, self._encapsulate_for_egress(frame, port, frame_vlan), port)
+            self._send_on_port(time, self._encapsulate_for_egress(frame, port, frame_vlan), port,
+                               vlan=frame_vlan)
 
     def _encapsulate_for_egress(self, frame: EthernetFrame, egress_iface: str,
                                 frame_vlan: Optional[int]) -> EthernetFrame:
@@ -1326,7 +1354,7 @@ class Switch:
         return replace(frame, vlan_tag=tag)
 
     def _send_on_port(self, time: int, frame: EthernetFrame,
-                      egress_iface: str) -> None:
+                      egress_iface: str, vlan: Optional[int] = None) -> None:
         iface = self._device.interfaces.get(egress_iface)
         if iface is None:
             return
@@ -1345,6 +1373,50 @@ class Switch:
             interface_name=egress_iface,
             frame=frame,
         ))
+        # SPAN: frames sent out of a source port, or in a source VLAN.
+        if self.span_sessions:
+            ports = (egress_iface,) if not iface.in_bundle else (
+                egress_iface, f"Po{iface.channel_group}")
+            self._span_mirror(time, frame, "tx", ports, vlan)
+
+    def _span_mirror(self, time: int, frame: EthernetFrame, direction: str,
+                     ports: tuple[str, ...], vlan: Optional[int]) -> None:
+        """
+        Copy a frame to the destination ports of every monitor session that
+        watches it: received ("rx") or sent ("tx") on one of *ports* (the
+        physical port and its port-channel), or in VLAN *vlan*.
+        """
+        if not self.span_sessions or not mirrorable(frame):
+            return
+        for session in self.span_sessions.values():
+            if not session.active:
+                continue
+            if not (any(session.watches_port(p, direction) for p in ports)
+                    or session.watches_vlan(vlan, direction)):
+                continue
+            copy = span_copy(frame, session.encapsulation)
+            for dest in session.destinations:
+                if dest in ports:
+                    continue
+                self._sim.schedule(FrameTransmit(
+                    time=time + 1, seq=self._sim.next_seq(),
+                    device_id=self.device_id,
+                    interface_name=dest,
+                    frame=copy,
+                ))
+
+    def span_refresh(self) -> None:
+        """
+        Re-derive which ports are monitor destinations after the sessions
+        change.  A port that becomes a destination forgets the addresses it
+        had learned: it no longer switches traffic.
+        """
+        dests = {port: s.number for s in self.span_sessions.values() for port in s.destinations}
+        for name, iface in self._device.interfaces.items():
+            number = dests.get(name)
+            if number is not None and iface.span_destination is None:
+                self.flush_port_macs(name)
+            iface.span_destination = number
 
     def _flood_in_vlan(self, time: int, frame: EthernetFrame,
                        ingress_iface: str, vlan: int) -> None:
@@ -1353,6 +1425,8 @@ class Switch:
                 continue
             if port.in_bundle:
                 continue        # reached through its port-channel
+            if port.span_destination is not None:
+                continue        # a SPAN destination carries only the copies
             if not self._port_carries_vlan(iface_name, vlan):
                 continue
             if not self._stp.is_port_forwarding(iface_name, vlan):

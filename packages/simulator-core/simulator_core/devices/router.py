@@ -183,6 +183,9 @@ class Router:
     def handle_frame_arrival(self, event: FrameArrival) -> None:
         """Process a frame arriving at the router."""
         frame = event.frame
+        # A SPAN copy is mirrored traffic for an analyzer: not routed.
+        if frame.span_copy:
+            return
 
         # CDP frames are consumed locally — never forwarded.
         if frame.cdp_payload is not None:

@@ -319,6 +319,10 @@ class Host:
     def handle_frame_arrival(self, event: FrameArrival) -> None:
         """Dispatch an incoming frame to the correct protocol handler."""
         frame = event.frame
+        # A SPAN copy is captured traffic for an analyzer, not addressed to
+        # this host: it shows in the trace but is not processed.
+        if frame.span_copy:
+            return
         # CDP frames are consumed locally — never forwarded.
         if frame.cdp_payload is not None:
             self.cdp_manager.update_neighbor(
