@@ -43,6 +43,8 @@ import { BottomPanel, type BottomTab } from "@/components/labs/workspace/BottomP
 import { LinkDialog }       from "@/components/labs/workspace/LinkDialog";
 import { LabRunningContext, LiveStateContext } from "@/components/labs/FlowNodes";
 import { SaveLabDialog }    from "@/components/labs/workspace/SaveLabDialog";
+import { useConfirm, type ConfirmOptions } from "@/components/ui/ConfirmDialog";
+import { FilePlus2, LayoutGrid, Network } from "lucide-react";
 
 export type SimState = "stopped" | "starting" | "running" | "stopping";
 
@@ -104,6 +106,35 @@ function storeCurrentLab(lab: CurrentLab | null) {
 const snapshot = (nodes: DeviceNode[], edges: Edge[]) =>
   JSON.stringify(canvasForSaving(nodes, edges));
 
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * The question asked before unsaved work on the canvas is thrown away:
+ * by starting a new lab, or by leaving for the lab list.
+ */
+function discardQuestion(
+  kind: "new" | "leave", devices: number, links: number, labName: string | null,
+): ConfirmOptions {
+  return {
+    tone: "warning",
+    title: kind === "new" ? "Start a new lab?" : "Leave without saving?",
+    message: kind === "new"
+      ? "The canvas has changes that aren't saved. Starting a new lab clears them."
+      : "The canvas has changes that aren't saved. Leaving now discards them.",
+    confirmLabel: kind === "new" ? "Discard and start new" : "Discard and leave",
+    cancelLabel: "Keep editing",
+    from: { label: "Canvas", icon: Network },
+    to: kind === "new"
+      ? { label: "New lab", icon: FilePlus2 }
+      : { label: "My labs", icon: LayoutGrid },
+    details: [
+      { label: "Lab", value: labName ?? "Untitled (never saved)" },
+      { label: "On canvas", value: `${count(devices, "device")}, ${count(links, "link")}` },
+    ],
+    log: "%LAB-4-UNSAVED: Canvas changes not saved, will be discarded",
+  };
+}
+
 // ── ID counter ────────────────────────────────────────────────────────────────
 let _counter = 100;
 function bumpCounter(nodes: DeviceNode[]) {
@@ -121,6 +152,7 @@ export default function WorkspacePage() {
   useEffect(() => { clearOldStorage(); }, []);
 
   const router = useRouter();
+  const confirm = useConfirm();
   const [nodes, setNodes, onNodesChange] = useNodesState<DeviceNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
@@ -165,18 +197,34 @@ export default function WorkspacePage() {
       const hasNodes = !!saved?.nodes?.length;
       const unsaved = hasNodes && (!storedLab ||
         snapshot(saved!.nodes, saved!.edges ?? []) !== storedLab.savedSnapshot);
-      if (!unsaved || window.confirm("Start a new lab? Unsaved changes on the current canvas will be lost.")) {
+      if (!unsaved) {
         sessionStorage.removeItem(STORAGE_KEY);
         storeCurrentLab(null);
         return;
       }
+      // Show the unsaved canvas behind the question; clear it on "discard".
+      restoreTab();
+      void confirm(discardQuestion("new", saved!.nodes.length, saved!.edges?.length ?? 0,
+                                   storedLab?.name ?? null))
+        .then((discard) => {
+          if (!discard) return;
+          setNodes([]);
+          setEdges([]);
+          sessionStorage.removeItem(STORAGE_KEY);
+          rememberLab(null);
+        });
+      return;
     }
-    if (saved?.nodes?.length) {
-      bumpCounter(saved.nodes);
-      setNodes(saved.nodes);
-      setEdges(saved.edges ?? []);
+    restoreTab();
+
+    function restoreTab() {
+      if (saved?.nodes?.length) {
+        bumpCounter(saved.nodes);
+        setNodes(saved.nodes);
+        setEdges(saved.edges ?? []);
+      }
+      setCurrentLab(storedLab);
     }
-    setCurrentLab(storedLab);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -227,12 +275,13 @@ export default function WorkspacePage() {
   }, [currentLab, persistLab]);
 
   const confirmDiscard = useCallback(
-    () => !dirty || window.confirm("You have unsaved changes. Discard them?"),
-    [dirty],
+    async (kind: "new" | "leave") => !dirty ||
+      confirm(discardQuestion(kind, nodes.length, edges.length, currentLab?.name ?? null)),
+    [dirty, confirm, nodes.length, edges.length, currentLab],
   );
 
-  const handleOpenLabs = useCallback(() => {
-    if (confirmDiscard()) router.push("/labs");
+  const handleOpenLabs = useCallback(async () => {
+    if (await confirmDiscard("leave")) router.push("/labs");
   }, [confirmDiscard, router]);
 
   // Ctrl/Cmd+S saves
@@ -604,8 +653,8 @@ export default function WorkspacePage() {
   }, [setNodes, setEdges, handleWipe]);
 
   // New: empty canvas, no longer linked to a saved lab.
-  const handleNewLab = useCallback(() => {
-    if (!confirmDiscard()) return;
+  const handleNewLab = useCallback(async () => {
+    if (!(await confirmDiscard("new"))) return;
     handleClearCanvas();
     rememberLab(null);
     setLabError(null);
@@ -624,7 +673,7 @@ export default function WorkspacePage() {
         labName={currentLab?.name ?? null} dirty={dirty} saving={saving} notice={labNotice}
         labOwner={currentLab?.readOnly ? currentLab.ownerName ?? "another user" : null}
         onSave={handleSave} onSaveAs={() => setSaveDialog("saveAs")}
-        onOpen={handleOpenLabs} onNew={handleNewLab}
+        onOpen={() => void handleOpenLabs()} onNew={() => void handleNewLab()}
       />
 
       {/* Middle: palette + canvas + right panel */}
