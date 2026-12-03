@@ -9,6 +9,8 @@ from django.urls import path
 from .views import (
     LabCopyView,
     LabDetailView,
+    LabFolderDetailView,
+    LabFolderListCreateView,
     LabListCreateView,
     SharedLabListView,
     SimulationDetailView,
@@ -34,6 +36,8 @@ urlpatterns = [
     path("labs/shared/", SharedLabListView.as_view(), name="lab-shared-list"),
     path("labs/<uuid:lab_id>/", LabDetailView.as_view(), name="lab-detail"),
     path("labs/<uuid:lab_id>/copy/", LabCopyView.as_view(), name="lab-copy"),
+    path("folders/", LabFolderListCreateView.as_view(), name="lab-folder-list-create"),
+    path("folders/<uuid:folder_id>/", LabFolderDetailView.as_view(), name="lab-folder-detail"),
 
     # ── Simulation sessions ───────────────────────────────────────────
     path("simulations/", SimulationListCreateView.as_view(), name="sim-list-create"),

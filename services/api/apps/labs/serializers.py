@@ -9,7 +9,7 @@ from __future__ import annotations
 from rest_framework import serializers
 from simulator_core.startup import MAX_CONFIG_TEXT
 
-from .models import Lab
+from .models import MAX_FOLDER_DEPTH, Lab, LabFolder
 
 
 class InterfaceSpecSerializer(serializers.Serializer):
@@ -98,6 +98,23 @@ class _LabMetaMixin(serializers.Serializer):
     owner_name = serializers.CharField(source="owner.full_name", read_only=True)
     owner_role = serializers.CharField(source="owner.role", read_only=True)
     is_owner = serializers.SerializerMethodField()
+    # The owner's folder for the lab: writable on LabSerializer, read-only in
+    # lists, and hidden (None) from anyone but the owner.
+    folder = serializers.PrimaryKeyRelatedField(
+        queryset=LabFolder.objects.none(), allow_null=True, required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        user = self._user()
+        if user is not None and user.is_authenticated and "folder" in self.fields                 and not self.fields["folder"].read_only:
+            # Only your own folders can hold your labs.
+            self.fields["folder"].queryset = LabFolder.objects.filter(owner=user)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "folder" in data and not self.get_is_owner(instance):
+            data["folder"] = None
+        return data
     parent = serializers.SerializerMethodField()
     copy_count = serializers.SerializerMethodField()
 
@@ -162,6 +179,7 @@ class LabSerializer(_LabMetaMixin, serializers.ModelSerializer):
             "parent",
             "parent_id",
             "copy_count",
+            "folder",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
@@ -209,6 +227,7 @@ class LabListSerializer(_LabMetaMixin, serializers.ModelSerializer):
             "is_owner",
             "parent",
             "copy_count",
+            "folder",
         ]
         read_only_fields = fields
 
@@ -225,3 +244,86 @@ class LabCopySerializer(serializers.Serializer):
     """Body of ``POST .../labs/<id>/copy/``: an optional name for the copy."""
 
     name = serializers.CharField(max_length=200, required=False, allow_blank=True)
+
+
+# ── Folders ────────────────────────────────────────────────────────────────────
+
+
+class LabFolderSerializer(serializers.ModelSerializer):
+    """One of the caller's folders.  ``parent`` is None at the top.
+
+    Names are trimmed and must be unique (ignoring case) among the folders
+    next to it.  A folder can't be moved inside itself or one of its own
+    folders, and folders nest at most ``MAX_FOLDER_DEPTH`` deep.
+
+    Needs ``request`` in the context: the owner is the requesting user.
+    """
+
+    parent = serializers.PrimaryKeyRelatedField(
+        queryset=LabFolder.objects.none(), allow_null=True, required=False)
+
+    class Meta:
+        model = LabFolder
+        fields = ["id", "name", "parent", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["parent"].queryset = LabFolder.objects.filter(owner=self._owner())
+
+    def _owner(self):
+        return self.context["request"].user
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Give the folder a name.")
+        return value
+
+    def validate(self, attrs):
+        instance = self.instance
+        parent = attrs["parent"] if "parent" in attrs else (instance.parent if instance else None)
+        name = attrs.get("name", instance.name if instance else "")
+
+        # All of the owner's folders, to walk the tree in memory.
+        parents = dict(LabFolder.objects.filter(owner=self._owner()).values_list("id", "parent_id"))
+
+        if instance is not None and parent is not None:
+            node = parent.id
+            while node is not None:
+                if node == instance.id:
+                    raise serializers.ValidationError(
+                        {"parent": "A folder can't go inside itself or one of its own folders."})
+                node = parents.get(node)
+
+        depth = 0                                   # depth of the new parent
+        node = parent.id if parent else None
+        while node is not None:
+            depth += 1
+            node = parents.get(node)
+        height = self._height(instance.id, parents) if instance else 1
+        if depth + height > MAX_FOLDER_DEPTH:
+            raise serializers.ValidationError(
+                {"parent": f"Folders can nest at most {MAX_FOLDER_DEPTH} deep."})
+
+        siblings = LabFolder.objects.filter(owner=self._owner(), parent=parent, name__iexact=name)
+        if instance is not None:
+            siblings = siblings.exclude(pk=instance.pk)
+        if siblings.exists():
+            raise serializers.ValidationError({"name": "There's already a folder with that name here."})
+        return attrs
+
+    @staticmethod
+    def _height(folder_id, parents: dict) -> int:
+        """Levels in the subtree under (and including) ``folder_id``."""
+        children: dict = {}
+        for child, parent in parents.items():
+            children.setdefault(parent, []).append(child)
+
+        def walk(node) -> int:
+            return 1 + max((walk(c) for c in children.get(node, [])), default=0)
+
+        return walk(folder_id)
+
+    def create(self, validated_data):
+        return LabFolder.objects.create(owner=self._owner(), **validated_data)

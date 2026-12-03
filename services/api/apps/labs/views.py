@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import copy as copy_module
 
+from django.db import transaction
 from django.db.models import Count, Q
+from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import generics
 from rest_framework import serializers as drf_serializers
@@ -22,11 +24,12 @@ from simulator_core import ConfigurationError, TopologyError
 
 from apps.accounts.models import Role
 
-from .models import Lab, LabVisibility
+from .models import Lab, LabFolder, LabVisibility
 from .serializers import (
     LinkSpecSerializer,
     NodeSpecSerializer,
     LabCopySerializer,
+    LabFolderSerializer,
     LabListSerializer,
     LabSerializer,
     PingRequestSerializer,
@@ -668,6 +671,12 @@ class LabDetailView(generics.RetrieveUpdateDestroyAPIView):
             )
             if not unshare_only:
                 raise PermissionDenied("An admin can only unshare another user's lab.")
+        if set(serializer.validated_data) == {"folder"}:
+            # Moving a lab between folders doesn't change the lab itself, so
+            # it keeps its "modified" time.
+            Lab.objects.filter(pk=lab.pk).update(folder=serializer.validated_data["folder"])
+            lab.folder = serializer.validated_data["folder"]
+            return
         serializer.save()
 
 
@@ -701,3 +710,45 @@ class LabCopyView(APIView):
             LabSerializer(copy, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+# ── Folders ────────────────────────────────────────────────────────────────────
+
+
+class LabFolderListCreateView(generics.ListCreateAPIView):
+    """GET / POST /api/v1/labs/folders/ — the caller's folders.
+
+    The list is every folder as a plain array (``parent`` links them into a
+    tree); the client shows one level at a time.
+    """
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = LabFolderSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return LabFolder.objects.filter(owner=self.request.user)
+
+
+class LabFolderDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """GET / PATCH / DELETE /api/v1/labs/folders/<folder_id>/
+
+    PATCH renames (``name``) or moves (``parent``) a folder.  DELETE removes
+    the folder but keeps what it holds: its labs and folders move up to its
+    parent.  Another user's folder is a 404.
+    """
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = LabFolderSerializer
+    lookup_url_kwarg = "folder_id"
+    lookup_field = "id"
+
+    def get_queryset(self):
+        return LabFolder.objects.filter(owner=self.request.user)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        Lab.objects.filter(folder=instance).update(folder=instance.parent)
+        LabFolder.objects.filter(parent=instance).update(
+            parent=instance.parent, updated_at=timezone.now())
+        instance.delete()

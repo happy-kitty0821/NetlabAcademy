@@ -34,6 +34,8 @@ interface LabMeta {
   is_owner: boolean;
   parent: LabParent | null;
   copy_count: number;
+  /** The owner's folder for it (null at the top, and for anyone else's lab). */
+  folder: string | null;
 }
 
 export interface LabSummary extends LabMeta {
@@ -105,6 +107,8 @@ export async function createLab(data: {
   topology: LabTopology;
   /** The lab this one is a copy of (e.g. "Save a copy" of a shared lab). */
   parent_id?: string;
+  /** One of the caller's folders; null or absent: at the top. */
+  folder?: string | null;
 }): Promise<Lab> {
   return apiFetch<Lab>("/labs/labs/", { method: "POST", body: JSON.stringify(data) });
 }
@@ -136,6 +140,42 @@ export function canvasForSaving(nodes: DeviceNode[], edges: Edge[]): LabTopology
 /** True when the id looks like a saved-lab UUID (curated labs use slugs). */
 export function isLabId(value: string | null): value is string {
   return !!value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+/** Move one of your labs into a folder (null: to the top).  Keeps its modified time. */
+export async function moveLab(id: string, folder: string | null): Promise<Lab> {
+  return apiFetch<Lab>(`/labs/labs/${id}/`, { method: "PATCH", body: JSON.stringify({ folder }) });
+}
+
+// ── Folders ───────────────────────────────────────────────────────────────────
+
+/** A folder in the caller's labs; ``parent`` is null at the top. */
+export interface LabFolder {
+  id: string;
+  name: string;
+  parent: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Every folder of the caller's, as a flat list (``parent`` makes the tree). */
+export async function listFolders(): Promise<LabFolder[]> {
+  return apiFetch<LabFolder[]>("/labs/folders/");
+}
+
+export async function createFolder(name: string, parent: string | null): Promise<LabFolder> {
+  return apiFetch<LabFolder>("/labs/folders/", { method: "POST", body: JSON.stringify({ name, parent }) });
+}
+
+export async function updateFolder(
+  id: string, changes: Partial<{ name: string; parent: string | null }>,
+): Promise<LabFolder> {
+  return apiFetch<LabFolder>(`/labs/folders/${id}/`, { method: "PATCH", body: JSON.stringify(changes) });
+}
+
+/** Delete a folder; its labs and folders move up to its parent. */
+export async function deleteFolder(id: string): Promise<void> {
+  return apiFetch<void>(`/labs/folders/${id}/`, { method: "DELETE" });
 }
 
 /** Human-readable message from an API error. */
