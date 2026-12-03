@@ -321,6 +321,8 @@ class EthernetFrame:
     bpdu_payload: Optional["BPDU"] = None
     cdp_payload: Optional["CDPEntry"] = None
     vlan_tag: Optional[int] = None
+    #: A SPAN copy sent out of a monitor destination port (l2/span.py).
+    span_copy: bool = False
 
     ETHERTYPE_IPV4: int = 0x0800
     ETHERTYPE_ARP: int = 0x0806

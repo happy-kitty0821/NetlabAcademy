@@ -571,6 +571,9 @@ class SystemCommands:
                     ) if part
                 )
                 lines.append(f"ip route {r.network.network_address} {r.network.netmask} {target}")
+        if switch is not None and switch.span_sessions:
+            from simulator_core.cli.span import span_running_config
+            lines += ["!"] + span_running_config(switch, device)
         from simulator_core.types import DeviceModel
         if device.model == DeviceModel.ROUTER and device.config.next_config_register != 0x2102:
             lines += ["!", f"config-register {device.config.next_config_register:#x}"]

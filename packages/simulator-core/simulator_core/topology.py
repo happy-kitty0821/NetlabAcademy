@@ -137,6 +137,10 @@ class Interface:
     storm_control: dict = field(default_factory=dict, repr=False)
     storm_action: set = field(default_factory=set, repr=False)
 
+    # SPAN: the monitor session this port is the destination of (derived
+    # from the switch's sessions, l2/span.py), or None.
+    span_destination: Optional[int] = field(default=None, repr=False)
+
     # EtherChannel: "channel-group N mode <mode>" on a member port, and the
     # bundling state l2/etherchannel.py decided for it: "P" bundled,
     # "I" stand-alone, "s" suspended, "D" down.

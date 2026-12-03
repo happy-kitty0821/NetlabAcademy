@@ -220,7 +220,7 @@ def _frame_to_dict(frame: EthernetFrame) -> dict[str, Any]:
     else:
         payload_dict = _ipv4_packet_to_dict(frame.payload)  # type: ignore[arg-type]
         payload_type = "ipv4"
-    return {
+    d = {
         "src_mac": _mac_to_str(frame.src_mac),
         "dst_mac": _mac_to_str(frame.dst_mac),
         "ethertype": frame.ethertype,
@@ -229,15 +229,19 @@ def _frame_to_dict(frame: EthernetFrame) -> dict[str, Any]:
         "frame_id": frame.frame_id,
         "vlan_tag": frame.vlan_tag,
     }
+    if frame.span_copy:
+        d["span_copy"] = True
+    return d
 
 
 def _frame_from_dict(d: dict[str, Any]) -> EthernetFrame:
     frame = _untagged_frame_from_dict(d)
     tag = d.get("vlan_tag")
-    if tag is None:
+    span = bool(d.get("span_copy", False))
+    if tag is None and not span:
         return frame
     from dataclasses import replace
-    return replace(frame, vlan_tag=tag)
+    return replace(frame, vlan_tag=tag, span_copy=span)
 
 
 def _untagged_frame_from_dict(d: dict[str, Any]) -> EthernetFrame:

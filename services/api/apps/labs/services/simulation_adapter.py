@@ -542,14 +542,15 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
 # ---------------------------------------------------------------------------
 
 #: Port states the canvas draws, most severe first (a link shows its worse end).
-_PORT_ORDER = ("admin-down", "err-disabled", "down", "blocking", "learning", "up")
+_PORT_ORDER = ("admin-down", "err-disabled", "down", "blocking", "learning", "monitoring", "up")
 
 
 def _port_live_state(sim, device_id: str, name: str) -> str:
     """
     What a cabled port is doing, for the canvas: "up", "down", "admin-down"
-    (shutdown), "err-disabled", or on a switch "blocking" / "learning" when
-    spanning tree forwards none of the VLANs the port carries.
+    (shutdown), "err-disabled", on a switch "blocking" / "learning" when
+    spanning tree forwards none of the VLANs the port carries, or
+    "monitoring" for a SPAN destination port (it sends only mirrored copies).
     """
     from simulator_core.l2.stp import PortState
     device = sim.topology.devices.get(device_id)
@@ -562,6 +563,8 @@ def _port_live_state(sim, device_id: str, name: str) -> str:
         return "admin-down"
     if iface.oper_state != InterfaceState.UP:
         return "down"
+    if iface.span_destination is not None:
+        return "monitoring"
     if device.model != DeviceModel.SWITCH or not iface.is_physical_switchport:
         return "up"
     switch = sim.get_switch(device_id)
@@ -899,6 +902,8 @@ def _frame_summary(frame) -> tuple[str, str]:
         ARPMessage, DHCPMessage, DNSMessage, ICMPMessage, IPv4Packet, SyslogMessage,
     )
     tag = f" [VLAN {frame.vlan_tag}]" if getattr(frame, "vlan_tag", None) is not None else ""
+    if getattr(frame, "span_copy", False):
+        tag += " (SPAN copy)"
     if getattr(frame, "cdp_payload", None) is not None:
         return "CDP", f"CDP from {frame.cdp_payload.device_id}{tag}"
     if getattr(frame, "bpdu_payload", None) is not None:

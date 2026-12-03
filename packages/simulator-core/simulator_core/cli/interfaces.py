@@ -469,7 +469,7 @@ class InterfaceCommands:
         if not iface:
             return f"% Interface {iface_name!r} not found."
         from simulator_core.types import InterfaceState
-        status, proto = _status_words(iface)
+        status, proto = _status_words(iface, detail=True)
         lines = [
             f"{_long_name(iface_name)} is {status}, line protocol is {proto}",
         ]
@@ -522,7 +522,7 @@ class InterfaceCommands:
         if not iface:
             return ""
         from simulator_core.types import DeviceModel
-        status, proto = _status_words(iface)
+        status, proto = _status_words(iface, detail=True)
         desc  = getattr(iface, "_description", "")
         port_type = detect_port_type(iface_name)
         speed_kbps = (iface.oper_speed * 1000 if iface.oper_speed

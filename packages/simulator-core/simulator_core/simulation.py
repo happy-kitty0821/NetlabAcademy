@@ -1188,6 +1188,10 @@ class Simulation:
                 reason=DROP_INTERFACE_ERR_DISABLED,
             )
             return
+        # A SPAN destination port sends only the mirrored copies: no BPDUs,
+        # CDP or switched traffic (l2/span.py).
+        if iface.span_destination is not None and not frame.span_copy:
+            return
 
         # --- Look up the link ---
         link = self._topology.get_link(device_id, iface_name)

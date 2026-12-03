@@ -24,11 +24,16 @@ def _speed_to_stp_cost(speed_kbps: int) -> int:
     return 2
 
 
-def _status_words(iface) -> tuple[str, str]:
-    """IOS (status, protocol) words for an interface."""
+def _status_words(iface, detail: bool = False) -> tuple[str, str]:
+    """
+    IOS (status, protocol) words for an interface.  A SPAN destination's
+    line protocol is down; *detail* (show interfaces) adds "(monitoring)".
+    """
     if iface.admin_state == InterfaceState.DOWN:
         return "administratively down", "down"
     if iface.oper_state == InterfaceState.UP:
+        if getattr(iface, "span_destination", None) is not None:
+            return "up", "down (monitoring)" if detail else "down"
         return "up", "up"
     return "down", "down"
 
@@ -149,6 +154,8 @@ def _switch_port_status(iface, vlans=None) -> str:
     if vlans is not None and iface.is_access and iface.vlan not in vlans:
         return "inactive"
     if iface.oper_state == InterfaceState.UP:
+        if getattr(iface, "span_destination", None) is not None:
+            return "monitoring"
         return "connected"
     return "notconnect"
 
