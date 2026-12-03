@@ -8,10 +8,12 @@ const LABEL = "text-[11px] font-semibold uppercase tracking-wide text-fg-muted";
 
 /** Name / description dialog for saving the workspace as a lab (Enter saves, Escape cancels). */
 export function SaveLabDialog({
-  title, initialName = "", initialDescription = "", saving = false, error,
+  title, note, initialName = "", initialDescription = "", saving = false, error,
   onSubmit, onClose,
 }: {
   title: string;
+  /** Short explanation shown under the title. */
+  note?: string;
   initialName?: string;
   initialDescription?: string;
   saving?: boolean;
@@ -47,6 +49,8 @@ export function SaveLabDialog({
             <X size={14} />
           </button>
         </div>
+
+        {note && <p className="-mt-1 text-xs text-fg-muted">{note}</p>}
 
         <label className="flex flex-col gap-1">
           <span className={LABEL}>Name</span>

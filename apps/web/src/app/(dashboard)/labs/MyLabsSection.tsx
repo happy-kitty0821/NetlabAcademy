@@ -1,26 +1,35 @@
 "use client";
 
 /**
- * Lab dashboard: the signed-in user's saved labs (private to them), shown
- * as tiles or as a table, with a name/description filter.
+ * Lab dashboard: the signed-in user's own labs (copies they made included),
+ * shown as tiles or as a table, with a name/description filter.
  *
- * Open loads a lab into the workspace; Delete removes it after confirmation.
- * The chosen view is remembered per browser.
+ * Open loads a lab into the workspace; Share makes it visible to every
+ * signed-in user (who can open it and make their own copy), Unshare makes
+ * it private again; Delete removes it after confirmation.  A copy names the
+ * lab it came from.  The chosen view is remembered per browser.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { FolderOpen, LayoutGrid, List, Plus, Search, Trash2 } from "lucide-react";
+import { CopyPlus, FolderOpen, Globe, LayoutGrid, List, Lock, Plus, Search, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { deleteLab, labErrorText, listLabs, type LabSummary } from "@/lib/lab-api";
+import {
+  deleteLab, labErrorText, listLabs, setLabVisibility, type LabSummary,
+} from "@/lib/lab-api";
 
 type View = "tiles" | "list";
 const VIEW_KEY = "netlab_labs_view";
 
-function formatUpdated(iso: string): string {
+export function formatUpdated(iso: string): string {
   return new Date(iso).toLocaleString(undefined, {
     year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
+}
+
+export function copiesText(n: number) {
+  return n === 1 ? "1 copy" : `${n} copies`;
 }
 
 function plural(n: number, word: string) {
@@ -32,6 +41,7 @@ export function MyLabsSection() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [sharingId, setSharingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>("tiles");
 
@@ -72,6 +82,23 @@ export function MyLabsSection() {
       setError(`Could not delete "${lab.name}": ${labErrorText(err)}`);
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function toggleShare(lab: LabSummary) {
+    const next = lab.visibility === "public" ? "private" : "public";
+    if (next === "private" && lab.copy_count > 0 && !window.confirm(
+      `Unshare "${lab.name}"? Nobody else will be able to open it. ` +
+      `The ${copiesText(lab.copy_count)} already made stay with their owners.`)) return;
+    setSharingId(lab.id);
+    setError(null);
+    try {
+      const saved = await setLabVisibility(lab.id, next);
+      setLabs((list) => list.map((l) => (l.id === lab.id ? { ...l, visibility: saved.visibility } : l)));
+    } catch (err) {
+      setError(`Could not ${next === "public" ? "share" : "unshare"} "${lab.name}": ${labErrorText(err)}`);
+    } finally {
+      setSharingId(null);
     }
   }
 
@@ -137,12 +164,14 @@ export function MyLabsSection() {
         <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {shown.map((lab) => (
             <li key={lab.id}>
-              <LabTile lab={lab} deleting={deletingId === lab.id} onDelete={() => void remove(lab)} />
+              <LabTile lab={lab} deleting={deletingId === lab.id} onDelete={() => void remove(lab)}
+                sharing={sharingId === lab.id} onToggleShare={() => void toggleShare(lab)} />
             </li>
           ))}
         </ul>
       ) : (
-        <LabTable labs={shown} deletingId={deletingId} onDelete={(l) => void remove(l)} />
+        <LabTable labs={shown} deletingId={deletingId} onDelete={(l) => void remove(l)}
+          sharingId={sharingId} onToggleShare={(l) => void toggleShare(l)} />
       )}
     </section>
   );
@@ -162,15 +191,69 @@ function ViewButton({ active, onClick, icon: Icon, label }: {
   );
 }
 
-function LabTile({ lab, deleting, onDelete }: { lab: LabSummary; deleting: boolean; onDelete: () => void }) {
+/** "Shared" badge for a shared lab; nothing for a private one. */
+export function SharedBadge({ lab }: { lab: Pick<LabSummary, "visibility"> }) {
+  if (lab.visibility !== "public") return null;
+  return (
+    <Badge variant="success" className="shrink-0">
+      <Globe size={10} aria-hidden="true" className="mr-0.5" />Shared
+    </Badge>
+  );
+}
+
+/** "Copy of <lab> by <owner>", linking to the source while it can be opened. */
+export function CopiedFrom({ lab }: { lab: Pick<LabSummary, "parent"> }) {
+  const parent = lab.parent;
+  if (!parent) return null;
+  return (
+    <p className="flex min-w-0 items-center gap-1 text-[11px] text-fg-subtle">
+      <CopyPlus size={11} aria-hidden="true" className="shrink-0" />
+      <span className="truncate">
+        Copy of{" "}
+        {parent.available ? (
+          <Link href={`/labs/workspace?lab=${parent.id}`} className="text-fg-muted hover:text-accent hover:underline">
+            {parent.name}
+          </Link>
+        ) : (
+          <span className="text-fg-muted" title="No longer shared">{parent.name}</span>
+        )}
+        {" "}by {parent.owner_name}
+      </span>
+    </p>
+  );
+}
+
+function ShareButton({ lab, sharing, onToggle, iconOnly = false }: {
+  lab: LabSummary; sharing: boolean; onToggle: () => void; iconOnly?: boolean;
+}) {
+  const shared = lab.visibility === "public";
+  const label = sharing ? (shared ? "Unsharing…" : "Sharing…") : shared ? "Unshare" : "Share";
+  return (
+    <Button size="sm" variant="ghost" onClick={onToggle} disabled={sharing}
+      aria-label={`${shared ? "Unshare" : "Share"} ${lab.name}`}
+      title={shared
+        ? "Make private: only you can open it"
+        : "Share: every signed-in user can open it and make their own copy"}>
+      {shared ? <Lock size={12} aria-hidden="true" /> : <Globe size={12} aria-hidden="true" />}
+      {!iconOnly && <span className="sr-only sm:not-sr-only">{label}</span>}
+    </Button>
+  );
+}
+
+function LabTile({ lab, deleting, onDelete, sharing, onToggleShare }: {
+  lab: LabSummary; deleting: boolean; onDelete: () => void; sharing: boolean; onToggleShare: () => void;
+}) {
   return (
     <article className="group flex h-full flex-col rounded-md border border-line bg-panel transition-colors hover:border-accent">
       <Link href={`/labs/workspace?lab=${lab.id}`} className="block flex-1 px-4 pb-2 pt-3">
-        <h3 className="truncate text-sm font-semibold text-fg" title={lab.name}>{lab.name}</h3>
+        <div className="flex items-center gap-2">
+          <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-fg" title={lab.name}>{lab.name}</h3>
+          <SharedBadge lab={lab} />
+        </div>
         <p className="mt-1 line-clamp-2 min-h-[2rem] text-xs text-fg-muted">
           {lab.description || <span className="text-fg-subtle">No description</span>}
         </p>
-        <dl className="mt-3 grid grid-cols-2 gap-x-3 text-xs">
+        <dl className="mt-3 grid grid-cols-3 gap-x-3 text-xs">
           <div>
             <dt className="text-[10px] uppercase tracking-wide text-fg-subtle">Nodes</dt>
             <dd className="font-mono text-fg">{lab.device_count}</dd>
@@ -179,26 +262,38 @@ function LabTile({ lab, deleting, onDelete }: { lab: LabSummary; deleting: boole
             <dt className="text-[10px] uppercase tracking-wide text-fg-subtle">Links</dt>
             <dd className="font-mono text-fg">{lab.link_count}</dd>
           </div>
+          {(lab.visibility === "public" || lab.copy_count > 0) && (
+            <div>
+              <dt className="text-[10px] uppercase tracking-wide text-fg-subtle">Copies</dt>
+              <dd className="font-mono text-fg">{lab.copy_count}</dd>
+            </div>
+          )}
         </dl>
       </Link>
+      {lab.parent && <div className="px-4 pb-2"><CopiedFrom lab={lab} /></div>}
       <div className="flex items-center gap-1 border-t border-line px-2 py-1.5">
         <span className="ml-2 mr-auto truncate text-[11px] text-fg-subtle">
           Modified {formatUpdated(lab.updated_at)}
         </span>
         <Link href={`/labs/workspace?lab=${lab.id}`}>
-          <Button size="sm" variant="ghost"><FolderOpen size={12} aria-hidden="true" /> Open</Button>
+          <Button size="sm" variant="ghost" aria-label={`Open ${lab.name}`}>
+            <FolderOpen size={12} aria-hidden="true" />
+          </Button>
         </Link>
-        <Button size="sm" variant="ghost" onClick={onDelete} disabled={deleting} aria-label={`Delete ${lab.name}`}>
+        <ShareButton lab={lab} sharing={sharing} onToggle={onToggleShare} />
+        <Button size="sm" variant="ghost" onClick={onDelete} disabled={deleting} aria-label={`Delete ${lab.name}`}
+          title="Delete">
           <Trash2 size={12} aria-hidden="true" />
-          <span className="sr-only sm:not-sr-only">{deleting ? "Deleting…" : "Delete"}</span>
+          {deleting && <span>Deleting…</span>}
         </Button>
       </div>
     </article>
   );
 }
 
-function LabTable({ labs, deletingId, onDelete }: {
+function LabTable({ labs, deletingId, onDelete, sharingId, onToggleShare }: {
   labs: LabSummary[]; deletingId: string | null; onDelete: (l: LabSummary) => void;
+  sharingId: string | null; onToggleShare: (l: LabSummary) => void;
 }) {
   return (
     <div className="overflow-x-auto rounded-md border border-line bg-panel">
@@ -207,6 +302,7 @@ function LabTable({ labs, deletingId, onDelete }: {
           <tr>
             <th className="px-4 py-2 font-semibold">Name</th>
             <th className="px-4 py-2 font-semibold">Description</th>
+            <th className="px-3 py-2 font-semibold">Sharing</th>
             <th className="px-3 py-2 text-right font-semibold">Nodes</th>
             <th className="px-3 py-2 text-right font-semibold">Links</th>
             <th className="px-4 py-2 font-semibold">Modified</th>
@@ -221,8 +317,14 @@ function LabTable({ labs, deletingId, onDelete }: {
                   className="block truncate font-medium text-fg hover:text-accent hover:underline">
                   {lab.name}
                 </Link>
+                <CopiedFrom lab={lab} />
               </td>
               <td className="max-w-[18rem] truncate px-4 py-2 text-fg-muted">{lab.description || "—"}</td>
+              <td className="whitespace-nowrap px-3 py-2">
+                {lab.visibility === "public"
+                  ? <span className="text-ok">Shared · {copiesText(lab.copy_count)}</span>
+                  : <span className="text-fg-subtle">Private</span>}
+              </td>
               <td className="px-3 py-2 text-right font-mono">{lab.device_count}</td>
               <td className="px-3 py-2 text-right font-mono">{lab.link_count}</td>
               <td className="whitespace-nowrap px-4 py-2 text-fg-subtle">{formatUpdated(lab.updated_at)}</td>
@@ -230,6 +332,7 @@ function LabTable({ labs, deletingId, onDelete }: {
                 <Link href={`/labs/workspace?lab=${lab.id}`}>
                   <Button size="sm" variant="ghost" aria-label={`Open ${lab.name}`}><FolderOpen size={12} aria-hidden="true" /></Button>
                 </Link>
+                <ShareButton lab={lab} sharing={sharingId === lab.id} onToggle={() => onToggleShare(lab)} iconOnly />
                 <Button size="sm" variant="ghost" onClick={() => onDelete(lab)} disabled={deletingId === lab.id}
                   aria-label={`Delete ${lab.name}`}>
                   <Trash2 size={12} aria-hidden="true" />

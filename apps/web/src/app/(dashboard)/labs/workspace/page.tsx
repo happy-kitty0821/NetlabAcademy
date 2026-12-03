@@ -80,7 +80,12 @@ function saveCanvas(nodes: DeviceNode[], edges: Edge[]) {
 // The saved lab this tab is editing, so a page refresh keeps the association.
 const CURRENT_LAB_KEY = "netlab_current_lab";
 
-interface CurrentLab { id: string; name: string; description: string; savedSnapshot: string }
+interface CurrentLab {
+  id: string; name: string; description: string; savedSnapshot: string;
+  /** Someone else's shared lab: changes can only be saved as the user's own copy. */
+  readOnly?: boolean;
+  ownerName?: string;
+}
 
 function loadCurrentLab(): CurrentLab | null {
   try {
@@ -121,7 +126,8 @@ export default function WorkspacePage() {
 
   // ── Saved-lab state ─────────────────────────────────────────────────────
   const [currentLab, setCurrentLab] = useState<CurrentLab | null>(null);
-  const [saveDialog, setSaveDialog] = useState<null | "save" | "saveAs">(null);
+  // "copy": save someone else's shared lab as the user's own copy.
+  const [saveDialog, setSaveDialog] = useState<null | "save" | "saveAs" | "copy">(null);
   const [saving,     setSaving]     = useState(false);
   const [labError,   setLabError]   = useState<string | null>(null);
   const [labNotice,  setLabNotice]  = useState<string | null>(null);
@@ -143,7 +149,8 @@ export default function WorkspacePage() {
           setNodes(loaded.nodes);
           setEdges(loaded.edges);
           rememberLab({ id: lab.id, name: lab.name, description: lab.description,
-                        savedSnapshot: JSON.stringify(loaded) });
+                        savedSnapshot: JSON.stringify(loaded),
+                        readOnly: !lab.is_owner, ownerName: lab.owner_name });
           setLabError(null);
         })
         .catch((err) => setLabError(`Could not open lab: ${labErrorText(err)}`));
@@ -195,9 +202,12 @@ export default function WorkspacePage() {
     const current = await keepStateRef.current();
     const topology = canvasForSaving(current, edges);
     try {
-      const lab = mode === "update" && currentLab
+      // A lab of someone else's is never updated: saving makes a copy that
+      // records where it came from.
+      const lab = mode === "update" && currentLab && !currentLab.readOnly
         ? await updateLab(currentLab.id, { name, description, topology })
-        : await createLab({ name, description, topology });
+        : await createLab({ name, description, topology,
+                            parent_id: currentLab?.readOnly ? currentLab.id : undefined });
       rememberLab({ id: lab.id, name: lab.name, description: lab.description,
                     savedSnapshot: JSON.stringify(topology) });
       window.history.replaceState(null, "", `/labs/workspace?lab=${lab.id}`);
@@ -211,7 +221,8 @@ export default function WorkspacePage() {
   }, [edges, currentLab, rememberLab]);
 
   const handleSave = useCallback(() => {
-    if (currentLab) void persistLab("update", currentLab.name, currentLab.description);
+    if (currentLab?.readOnly) setSaveDialog("copy");
+    else if (currentLab) void persistLab("update", currentLab.name, currentLab.description);
     else setSaveDialog("save");
   }, [currentLab, persistLab]);
 
@@ -611,6 +622,7 @@ export default function WorkspacePage() {
         onStart={handleStart} onStop={handleStop} onWipe={handleWipe} canWipe={hasKeptState}
         onClear={handleClearCanvas} error={simError ?? labError}
         labName={currentLab?.name ?? null} dirty={dirty} saving={saving} notice={labNotice}
+        labOwner={currentLab?.readOnly ? currentLab.ownerName ?? "another user" : null}
         onSave={handleSave} onSaveAs={() => setSaveDialog("saveAs")}
         onOpen={handleOpenLabs} onNew={handleNewLab}
       />
@@ -741,8 +753,12 @@ export default function WorkspacePage() {
 
       {saveDialog && (
         <SaveLabDialog
-          title={saveDialog === "saveAs" ? "Save as new lab" : "Save lab"}
-          initialName={saveDialog === "saveAs" && currentLab ? `${currentLab.name} (copy)` : currentLab?.name ?? ""}
+          title={saveDialog === "copy" ? "Save your own copy"
+            : saveDialog === "saveAs" ? "Save as new lab" : "Save lab"}
+          note={currentLab?.readOnly
+            ? `This lab belongs to ${currentLab.ownerName ?? "another user"}. Your changes are saved as a new lab of yours; the original stays as it is.`
+            : undefined}
+          initialName={saveDialog !== "save" && currentLab ? `${currentLab.name} (copy)` : currentLab?.name ?? ""}
           initialDescription={currentLab?.description ?? ""}
           saving={saving}
           error={labError}
