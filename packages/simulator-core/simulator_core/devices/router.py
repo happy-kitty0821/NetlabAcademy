@@ -44,6 +44,7 @@ from simulator_core.frames import (
     ICMPMessage,
     IPv4Packet,
 )
+from simulator_core.l3 import traceroute
 from simulator_core.l3.dhcp import DHCPServer
 from simulator_core.l3.routing import RoutingTable, RouteSource
 from simulator_core.topology import Device
@@ -104,6 +105,8 @@ class Router:
         ] = {}
         # Echo requests in flight: (sequence, identifier) → (send_tick, result)
         self._pending_echo: dict[tuple[int, int], tuple[int, "PingResult"]] = {}
+        # traceroute probes this router sent and the answers (l3/traceroute.py)
+        self.trace = traceroute.ProbeTracker()
 
         # DHCP server ("ip dhcp pool ...") and relay ("ip helper-address").
         self.dhcp = DHCPServer()
@@ -363,12 +366,17 @@ class Router:
                         self._send_icmp_echo_reply(event, pkt)
                     elif pkt.payload.type == ICMPMessage.ECHO_REPLY:
                         self._complete_echo(event.time, pkt.payload)
+                    elif pkt.payload.is_error:
+                        self.trace.on_icmp(pkt, event.time)
+                elif pkt.udp_probe is not None:
+                    # No service on a traceroute port: the trace has arrived.
+                    self._send_routed(traceroute.port_unreachable(pkt))
                 return
 
         # Decrement TTL
         new_ttl = pkt.ttl - 1
         if new_ttl <= 0:
-            # TTL exceeded — drop
+            # TTL exceeded — drop, and tell the sender (traceroute relies on it)
             self._sim._record(FrameDropped(
                 time=event.time, seq=self._sim.next_seq(),
                 device_id=self.device_id,
@@ -376,12 +384,13 @@ class Router:
                 frame=event.frame,
                 reason=DROP_TTL_EXCEEDED,
             ))
+            self._send_icmp_error(event, pkt, ICMPMessage.TIME_EXCEEDED, 0)
             return
 
         # Look up route
         route = self._routing_table.lookup(pkt.dst)
         if route is None:
-            # No route — drop
+            # No route — drop, and answer host unreachable
             self._sim._record(FrameDropped(
                 time=event.time, seq=self._sim.next_seq(),
                 device_id=self.device_id,
@@ -389,6 +398,8 @@ class Router:
                 frame=event.frame,
                 reason=DROP_NO_ROUTE,
             ))
+            self._send_icmp_error(event, pkt, ICMPMessage.DEST_UNREACHABLE,
+                                  ICMPMessage.HOST_UNREACHABLE)
             return
 
         # Determine next-hop
@@ -725,22 +736,70 @@ class Router:
         Route a UDP message to *dst*: DHCP to a helper address or a relay's
         giaddr, or syslog to a logging host.
         """
+        egress = self._egress_for(dst)
+        if isinstance(egress, str):
+            return
+        self._send_routed(IPv4Packet(src=src or egress.ip_config.address, dst=dst,
+                                     protocol=IPv4Packet.PROTOCOL_UDP, ttl=255,
+                                     payload=msg))
+
+    def _egress_for(self, dst: IPv4Address):
+        """The up, addressed interface towards *dst*, or why there is none."""
         route = self._routing_table.lookup(dst)
         if route is None or route.outgoing_interface is None:
-            return
+            return "no route to the destination"
         egress = self._device.interfaces.get(route.outgoing_interface)
         if (egress is None or egress.ip_config is None
                 or egress.admin_state == InterfaceState.DOWN):
-            return
-        pkt = IPv4Packet(src=src or egress.ip_config.address, dst=dst,
-                         protocol=IPv4Packet.PROTOCOL_UDP, ttl=255, payload=msg)
-        next_hop = route.next_hop if route.next_hop is not None else dst
+            return "egress interface down"
+        return egress
+
+    def _send_routed(self, pkt: IPv4Packet) -> Optional[str]:
+        """
+        Send a packet this router originates (an ICMP error, a traceroute
+        probe, DHCP, syslog) towards ``pkt.dst``, resolving the next hop
+        with ARP first if needed.  Returns why it cannot be sent, or None.
+        """
+        route = self._routing_table.lookup(pkt.dst)
+        egress = self._egress_for(pkt.dst)
+        if isinstance(egress, str):
+            return egress
+        next_hop = route.next_hop if route.next_hop is not None else pkt.dst
         mac = self._arp_cache.get(next_hop)
         if mac is not None:
-            self._forward_packet(pkt, mac, route.outgoing_interface)
+            self._forward_packet(pkt, mac, egress.name)
         else:
-            self._pending_arp.setdefault(next_hop, []).append((pkt, route.outgoing_interface))
-            self._send_arp_request(next_hop, route.outgoing_interface)
+            self._pending_arp.setdefault(next_hop, []).append((pkt, egress.name))
+            self._send_arp_request(next_hop, egress.name)
+        return None
+
+    def _send_icmp_error(self, event: FrameArrival, pkt: IPv4Packet,
+                         icmp_type: int, code: int) -> None:
+        """
+        Answer *pkt* with an ICMP error from the interface it arrived on
+        (time exceeded, unreachable), as IOS does with "ip unreachables".
+        """
+        iface = self._device.interfaces.get(event.interface_name)
+        if (iface is None or iface.ip_config is None
+                or not traceroute.may_send_error(pkt)):
+            return
+        self._send_routed(traceroute.icmp_error(pkt, icmp_type, code,
+                                                iface.ip_config.address))
+
+    def trace_send(self, dst: IPv4Address, ttl: int, n: int):
+        """
+        Send traceroute probe *n* (UDP to port 33434 + n) with *ttl*; returns
+        its key, or why it cannot be sent.
+        """
+        egress = self._egress_for(dst)
+        if isinstance(egress, str):
+            return egress
+        probe = traceroute.udp_probe(egress.ip_config.address, dst, ttl,
+                                     traceroute.BASE_PORT + n)
+        key = traceroute.probe_key(probe)
+        self.trace.sent(key, self._sim.clock + 1)
+        error = self._send_routed(probe)
+        return error if error else key
 
     # ------------------------------------------------------------------
     # 802.1Q subinterfaces

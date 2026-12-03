@@ -45,6 +45,7 @@ from simulator_core.cli.interfaces import InterfaceCommands
 from simulator_core.cli.lldp import LldpCommands
 from simulator_core.cli.span import SpanCommands
 from simulator_core.cli.storm_control import StormControlCommands
+from simulator_core.cli.traceroute import TracerouteCommands, tracert_cmd
 from simulator_core.cli.vtp import VtpCommands
 from simulator_core.cli.routing import RoutingCommands
 from simulator_core.cli.stp import StpCommands
@@ -72,6 +73,7 @@ class CLISession(
     LldpCommands,
     StormControlCommands,
     SpanCommands,
+    TracerouteCommands,
     VtpCommands,
     RoutingCommands,
     DhcpCommands,
@@ -409,6 +411,7 @@ class CLISession(
                     Cmd("nslookup", "Look up a host name with the DNS server",
                         args_hint="<host-name>",
                         handler=lambda s, t: s._cmd_nslookup(t)),
+                    tracert_cmd(),
                 ]
             return tree
         if self.mode == CLIMode.GLOBAL_CONFIG:

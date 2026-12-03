@@ -40,6 +40,7 @@ from simulator_core.events import (
 )
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
+    UDPProbe,
 )
 
 
@@ -85,23 +86,36 @@ def _arp_from_dict(d: dict[str, Any]) -> ARPMessage:
 
 
 def _icmp_to_dict(icmp: ICMPMessage) -> dict[str, Any]:
-    return {
+    d = {
         "type": icmp.type,
         "code": icmp.code,
         "sequence": icmp.sequence,
         "identifier": icmp.identifier,
         "payload": icmp.payload.hex(),
     }
+    if icmp.original is not None:
+        d["original"] = _ipv4_packet_to_dict(icmp.original)
+    return d
 
 
 def _icmp_from_dict(d: dict[str, Any]) -> ICMPMessage:
+    original = d.get("original")
     return ICMPMessage(
         type=d["type"],
         code=d["code"],
         sequence=d["sequence"],
         identifier=d["identifier"],
         payload=bytes.fromhex(d["payload"]),
+        original=_ipv4_packet_from_dict(original) if original is not None else None,
     )
+
+
+def _udp_probe_to_dict(m: UDPProbe) -> dict[str, Any]:
+    return {"src_port": m.src_port, "dst_port": m.dst_port}
+
+
+def _udp_probe_from_dict(d: dict[str, Any]) -> UDPProbe:
+    return UDPProbe(src_port=d["src_port"], dst_port=d["dst_port"])
 
 
 def _opt_ip(ip) -> Any:
@@ -172,6 +186,7 @@ _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "dhcp": (DHCPMessage, _dhcp_to_dict, _dhcp_from_dict),
     "dns": (DNSMessage, _dns_to_dict, _dns_from_dict),
     "syslog": (SyslogMessage, _syslog_to_dict, _syslog_from_dict),
+    "udp": (UDPProbe, _udp_probe_to_dict, _udp_probe_from_dict),
 }
 
 

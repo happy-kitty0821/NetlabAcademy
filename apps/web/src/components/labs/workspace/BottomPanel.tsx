@@ -323,7 +323,7 @@ function LabLogPane({ entries, running }: { entries: SyslogEntry[]; running: boo
   );
 }
 
-const PROTOCOLS = ["ARP", "ICMP", "DHCP", "DNS", "Syslog", "CDP", "STP"] as const;
+const PROTOCOLS = ["ARP", "ICMP", "UDP", "DHCP", "DNS", "Syslog", "CDP", "STP"] as const;
 const FRAME_EVENTS = new Set(["FrameTransmit", "FrameDropped"]);
 
 /** What an event did, in a word or two. */

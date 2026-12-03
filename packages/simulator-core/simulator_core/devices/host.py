@@ -46,6 +46,7 @@ from simulator_core.frames import (
     IPv4Packet,
     SyslogMessage,
 )
+from simulator_core.l3 import traceroute
 from simulator_core.l3.dhcp import addresses_in_use
 from simulator_core.l3.server import ServerServices
 from simulator_core.topology import Device
@@ -167,6 +168,9 @@ class Host:
         # Packets other than pings waiting for ARP to resolve their next
         # hop (DNS queries): next_hop_ip -> [IPv4Packet].
         self._pending_ip: dict[IPv4Address, list[IPv4Packet]] = {}
+        self._arp_asked: dict[IPv4Address, int] = {}
+        # tracert probes this PC sent and the answers (l3/traceroute.py)
+        self.trace = traceroute.ProbeTracker()
         # DNS client: queries by ID.
         self._dns_lookups: dict[int, DNSLookup] = {}
         self._dns_count: int = 0
@@ -385,13 +389,24 @@ class Host:
                                            msg.text, self._sim.lab_time)
             return
 
+        if pkt.udp_probe is not None:
+            # A traceroute probe: no service on that port, so the trace has
+            # reached us.
+            self._send_packet(traceroute.port_unreachable(pkt))
+            return
+
         if pkt.protocol == IPv4Packet.PROTOCOL_ICMP:
             assert isinstance(pkt.payload, ICMPMessage)
             icmp = pkt.payload
             if icmp.type == ICMPMessage.ECHO_REQUEST:
                 self._schedule_icmp_reply(event, pkt, icmp)
             elif icmp.type == ICMPMessage.ECHO_REPLY:
-                self._complete_echo(event.time, icmp)
+                if icmp.identifier == traceroute.TRACERT_IDENTIFIER:
+                    self.trace.on_icmp(pkt, event.time)
+                else:
+                    self._complete_echo(event.time, icmp)
+            elif icmp.is_error:
+                self.trace.on_icmp(pkt, event.time)
 
     # ------------------------------------------------------------------
     # DHCP client
@@ -489,24 +504,55 @@ class Host:
         gateway, resolving the next hop with ARP first if needed.  False
         when there is no address or no way to reach *dst*.
         """
-        iface = self._primary_interface()
         own = self._own_ip()
         if own is None:
             return False
-        next_hop = dst
-        if dst not in iface.ip_config.network:
-            if not iface.default_gateway:
-                return False
-            next_hop = IPv4Address(iface.default_gateway)
         pkt = IPv4Packet(src=own, dst=dst, protocol=IPv4Packet.PROTOCOL_UDP,
                          ttl=64, payload=payload)
+        return self._send_packet(pkt) is None
+
+    def _send_packet(self, pkt: IPv4Packet) -> Optional[str]:
+        """
+        Send an IPv4 packet on-link or through the default gateway, after
+        ARP for the next hop if needed.  Returns why it cannot be sent, or
+        None.
+        """
+        iface = self._primary_interface()
+        own = self._own_ip()
+        if own is None:
+            return "no IP address configured"
+        next_hop = pkt.dst
+        if pkt.dst not in iface.ip_config.network:
+            if not iface.default_gateway:
+                return "no default gateway configured"
+            next_hop = IPv4Address(iface.default_gateway)
         mac = self._arp_cache.get(next_hop)
         if mac is not None:
             self._transmit_ip(pkt, mac)
         else:
             self._pending_ip.setdefault(next_hop, []).append(pkt)
-            self._schedule_arp_request(next_hop, own)
-        return True
+            # One ARP request per tick for a next hop (probes sent together
+            # share it); a later send asks again if nobody answered.
+            if self._arp_asked.get(next_hop) != self._sim.clock:
+                self._arp_asked[next_hop] = self._sim.clock
+                self._schedule_arp_request(next_hop, own)
+        return None
+
+    def trace_send(self, dst: IPv4Address, ttl: int, n: int):
+        """
+        Send tracert probe *n* (an ICMP echo request) with *ttl*; returns its
+        key, or why it cannot be sent.
+        """
+        own = self._own_ip()
+        if own is None:
+            return "Unable to contact IP driver. General failure."
+        probe = traceroute.echo_probe(own, dst, ttl, n)
+        key = traceroute.probe_key(probe)
+        self.trace.sent(key, self._sim.clock + 1)
+        error = self._send_packet(probe)
+        if error == "no default gateway configured":
+            return "Transmit error: code 1231."
+        return error if error else key
 
     def _transmit_ip(self, pkt: IPv4Packet, dst_mac: MACAddress,
                      time: Optional[int] = None) -> None:
