@@ -31,7 +31,8 @@ import {
 } from "@/lib/simulation-api";
 import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
 import {
-  canvasForSaving, createLab, getLab, isLabId, labErrorText, updateLab,
+  canvasForSaving, createLab, getLab, isLabId, labErrorText, listFolders, updateLab,
+  type LabFolder,
 } from "@/lib/lab-api";
 import type { LiveState, PortLiveState, SyslogEntry, TopologyDocument, TraceEvent } from "@/lib/simulation-api";
 
@@ -87,6 +88,22 @@ interface CurrentLab {
   /** Someone else's shared lab: changes can only be saved as the user's own copy. */
   readOnly?: boolean;
   ownerName?: string;
+  /** The owner's folder for it (where "Save as" puts the new lab by default). */
+  folder?: string | null;
+}
+
+// The folder a new lab is saved into by default ("New lab here" on the Labs page).
+const NEW_LAB_FOLDER_KEY = "netlab_new_lab_folder";
+
+function loadNewLabFolder(): string | null {
+  try { return sessionStorage.getItem(NEW_LAB_FOLDER_KEY); } catch { return null; }
+}
+
+function storeNewLabFolder(folder: string | null) {
+  try {
+    if (folder) sessionStorage.setItem(NEW_LAB_FOLDER_KEY, folder);
+    else sessionStorage.removeItem(NEW_LAB_FOLDER_KEY);
+  } catch { /* storage unavailable */ }
 }
 
 function loadCurrentLab(): CurrentLab | null {
@@ -182,7 +199,7 @@ export default function WorkspacePage() {
           setEdges(loaded.edges);
           rememberLab({ id: lab.id, name: lab.name, description: lab.description,
                         savedSnapshot: JSON.stringify(loaded),
-                        readOnly: !lab.is_owner, ownerName: lab.owner_name });
+                        readOnly: !lab.is_owner, ownerName: lab.owner_name, folder: lab.folder });
           setLabError(null);
         })
         .catch((err) => setLabError(`Could not open lab: ${labErrorText(err)}`));
@@ -192,7 +209,8 @@ export default function WorkspacePage() {
     const storedLab = loadCurrentLab();
     if (new URLSearchParams(window.location.search).get("new") === "1") {
       // "Create New Lab": start empty, unless this tab holds unsaved work
-      // the user wants to keep.
+      // the user wants to keep.  ?folder=<id> is where it will be saved.
+      storeNewLabFolder(new URLSearchParams(window.location.search).get("folder"));
       window.history.replaceState(null, "", "/labs/workspace");
       const hasNodes = !!saved?.nodes?.length;
       const unsaved = hasNodes && (!storedLab ||
@@ -244,7 +262,19 @@ export default function WorkspacePage() {
   // once the simulation state is declared).
   const keepStateRef = useRef<() => Promise<DeviceNode[]>>(async () => []);
 
-  const persistLab = useCallback(async (mode: "update" | "create", name: string, description: string) => {
+  // The user's folders, for the Save dialog (read when it opens).
+  const [folders, setFolders] = useState<LabFolder[] | null>(null);
+  useEffect(() => {
+    if (!saveDialog) return;
+    let live = true;
+    listFolders().then((list) => { if (live) setFolders(list); })
+      .catch(() => { if (live) setFolders([]); });
+    return () => { live = false; };
+  }, [saveDialog]);
+
+  const persistLab = useCallback(async (
+    mode: "update" | "create", name: string, description: string, folder: string | null = null,
+  ) => {
     setSaving(true);
     setLabError(null);
     const current = await keepStateRef.current();
@@ -254,10 +284,11 @@ export default function WorkspacePage() {
       // records where it came from.
       const lab = mode === "update" && currentLab && !currentLab.readOnly
         ? await updateLab(currentLab.id, { name, description, topology })
-        : await createLab({ name, description, topology,
+        : await createLab({ name, description, topology, folder,
                             parent_id: currentLab?.readOnly ? currentLab.id : undefined });
       rememberLab({ id: lab.id, name: lab.name, description: lab.description,
-                    savedSnapshot: JSON.stringify(topology) });
+                    savedSnapshot: JSON.stringify(topology), folder: lab.folder });
+      if (mode === "create") storeNewLabFolder(null);
       window.history.replaceState(null, "", `/labs/workspace?lab=${lab.id}`);
       setSaveDialog(null);
       setLabNotice(mode === "update" ? "Saved" : `Saved as "${lab.name}"`);
@@ -657,6 +688,7 @@ export default function WorkspacePage() {
     if (!(await confirmDiscard("new"))) return;
     handleClearCanvas();
     rememberLab(null);
+    storeNewLabFolder(null);
     setLabError(null);
     window.history.replaceState(null, "", "/labs/workspace");
   }, [confirmDiscard, handleClearCanvas, rememberLab]);
@@ -809,9 +841,13 @@ export default function WorkspacePage() {
             : undefined}
           initialName={saveDialog !== "save" && currentLab ? `${currentLab.name} (copy)` : currentLab?.name ?? ""}
           initialDescription={currentLab?.description ?? ""}
+          folders={folders}
+          initialFolder={saveDialog === "saveAs" && !currentLab?.readOnly
+            ? currentLab?.folder ?? null
+            : loadNewLabFolder()}
           saving={saving}
           error={labError}
-          onSubmit={(name, description) => void persistLab("create", name, description)}
+          onSubmit={(name, description, folder) => void persistLab("create", name, description, folder)}
           onClose={() => { setSaveDialog(null); setLabError(null); }}
         />
       )}

@@ -34,6 +34,45 @@ class LabQuerySet(models.QuerySet):
         return self.filter(Q(owner=user) | Q(visibility=LabVisibility.PUBLIC))
 
 
+# How deep folders may nest (a folder at the top is at depth 1).
+MAX_FOLDER_DEPTH = 8
+
+
+class LabFolder(models.Model):
+    """
+    A folder in a user's own labs, like a directory: it holds labs and other
+    folders.  Folders are private to their owner and only organise the
+    owner's view; sharing and copying ignore them (a copy starts at the top).
+
+    Deleting a folder through the API moves what it holds up to its parent
+    (see ``LabFolderDetailView``); it never deletes labs.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="lab_folders",
+    )
+    name = models.CharField(max_length=100)
+    # None: at the top of "My labs".
+    parent = models.ForeignKey(
+        "self",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="children",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:  # pragma: no cover - trivial
+        return self.name
+
+
 class Lab(models.Model):
     """
     A saved lab.
@@ -74,6 +113,14 @@ class Lab(models.Model):
         null=True,
         blank=True,
         related_name="copies",
+    )
+    # Where the owner keeps it; None: at the top of "My labs".
+    folder = models.ForeignKey(
+        LabFolder,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="labs",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
