@@ -84,20 +84,29 @@ class ARPMessage:
 @dataclass(frozen=True)
 class ICMPMessage:
     """
-    An ICMP echo request or echo reply payload (type 8 or type 0).
+    An ICMP message: echo request / reply (type 8 / 0), or an error a router
+    or the destination sends back about a packet: destination unreachable
+    (type 3) or time exceeded (type 11).
 
     Attributes
     ----------
     type:
-        8 = echo request, 0 = echo reply.
+        8 = echo request, 0 = echo reply, 3 = destination unreachable,
+        11 = time exceeded.
     code:
-        Always 0 for echo request/reply.
+        0 for echoes.  For unreachables: 0 network, 1 host, 2 protocol,
+        3 port, 13 administratively prohibited.  0 for time exceeded in
+        transit.
     sequence:
         Echo sequence number (monotonically increasing per ping session).
     identifier:
         Echo identifier — used to associate replies with the originating host.
     payload:
         Optional data bytes (not inspected by the simulator in this PoC).
+    original:
+        For an error: the packet it is about, as it arrived (real ICMP quotes
+        its IP header and first 8 bytes).  Traceroute matches its probes
+        with it.
     """
 
     type: int       # 8 = echo request, 0 = echo reply
@@ -105,9 +114,36 @@ class ICMPMessage:
     sequence: int
     identifier: int
     payload: bytes = b""
+    original: Optional["IPv4Packet"] = None
 
     ECHO_REQUEST: int = 8
     ECHO_REPLY: int = 0
+    DEST_UNREACHABLE: int = 3
+    TIME_EXCEEDED: int = 11
+
+    # Destination-unreachable codes
+    NET_UNREACHABLE: int = 0
+    HOST_UNREACHABLE: int = 1
+    PROTOCOL_UNREACHABLE: int = 2
+    PORT_UNREACHABLE: int = 3
+    ADMIN_PROHIBITED: int = 13
+
+    @property
+    def is_error(self) -> bool:
+        """Destination unreachable or time exceeded."""
+        return self.type in (self.DEST_UNREACHABLE, self.TIME_EXCEEDED)
+
+
+@dataclass(frozen=True)
+class UDPProbe:
+    """
+    A UDP datagram with no application data: what IOS traceroute sends,
+    to an unused high port (33434 and up), so the destination answers
+    with ICMP port unreachable.
+    """
+
+    src_port: int
+    dst_port: int
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +262,7 @@ class SyslogMessage:
 
 # Type alias for payloads carried inside an IPv4 packet.  DHCP, DNS and
 # syslog messages each stand for a UDP datagram carrying them.
-IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage]
+IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe]
 
 
 @dataclass(frozen=True)
@@ -273,6 +309,16 @@ class IPv4Packet:
     def syslog(self) -> Optional[SyslogMessage]:
         """The syslog message this packet carries, if any."""
         return self.payload if isinstance(self.payload, SyslogMessage) else None
+
+    @property
+    def udp_probe(self) -> Optional[UDPProbe]:
+        """The traceroute probe this packet carries, if any."""
+        return self.payload if isinstance(self.payload, UDPProbe) else None
+
+    @property
+    def icmp(self) -> Optional[ICMPMessage]:
+        """The ICMP message this packet carries, if any."""
+        return self.payload if isinstance(self.payload, ICMPMessage) else None
 
 
 # ---------------------------------------------------------------------------

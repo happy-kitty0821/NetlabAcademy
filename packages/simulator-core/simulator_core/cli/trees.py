@@ -38,6 +38,7 @@ from simulator_core.cli.lldp import (
 from simulator_core.cli.stp import _stp_global_vlan_tree, _stp_iface_vlan_tree
 from simulator_core.cli.span import monitor_global_tree, no_monitor_global_tree, show_monitor_tree
 from simulator_core.cli.storm_control import show_storm_control_tree, storm_control_iface_tree
+from simulator_core.cli.traceroute import traceroute_cmd
 from simulator_core.cli.switching import _errdisable_tree, _mac_table_tree, _port_security_tree
 
 
@@ -51,8 +52,7 @@ class CommandTrees:
             Cmd("ping",      "Send ICMP echo messages",
                 args_hint="<ip-address> [repeat <n>]",
                 handler=lambda s, t: s._cmd_ping(t)),
-            Cmd("traceroute","Trace route to destination (not yet supported)",
-                handler=lambda s, t: "% traceroute: not yet supported in this simulator."),
+            traceroute_cmd(),
             Cmd("show",      "Show running system information",
                 children=[c for c in self._show_subcmds()
                           if c.keyword not in _PRIVILEGED_SHOW],
@@ -107,8 +107,7 @@ class CommandTrees:
             Cmd("ping",      "Send ICMP echo messages",
                 args_hint="<ip-address> [repeat <n>]",
                 handler=lambda s, t: s._cmd_ping(t)),
-            Cmd("traceroute","Trace route (not yet supported)",
-                handler=lambda s, t: "% traceroute: not yet supported."),
+            traceroute_cmd(),
             Cmd("show",      "Show running system information",
                 children=self._show_subcmds(), handler=None),
             Cmd("debug",     "Debugging functions (not supported)",

@@ -896,10 +896,15 @@ LIVE_TRACE_LIMIT = 20_000
 MAX_TRACE_PAGE = 2_000
 
 
+#: How the trace names each ICMP destination-unreachable code.
+_UNREACHABLE = {0: "network unreachable", 1: "host unreachable", 2: "protocol unreachable",
+                3: "port unreachable", 13: "administratively prohibited"}
+
+
 def _frame_summary(frame) -> tuple[str, str]:
     """(protocol, one-line description) of a frame, as a packet capture shows it."""
     from simulator_core.frames import (
-        ARPMessage, DHCPMessage, DNSMessage, ICMPMessage, IPv4Packet, SyslogMessage,
+        ARPMessage, DHCPMessage, DNSMessage, ICMPMessage, IPv4Packet, SyslogMessage, UDPProbe,
     )
     tag = f" [VLAN {frame.vlan_tag}]" if getattr(frame, "vlan_tag", None) is not None else ""
     if getattr(frame, "span_copy", False):
@@ -917,9 +922,20 @@ def _frame_summary(frame) -> tuple[str, str]:
         route = f"{payload.src} → {payload.dst}"
         inner = payload.payload
         if isinstance(inner, ICMPMessage):
+            if inner.type == ICMPMessage.TIME_EXCEEDED:
+                return "ICMP", f"time exceeded {route} (TTL expired in transit){tag}"
+            if inner.type == ICMPMessage.DEST_UNREACHABLE:
+                why = _UNREACHABLE.get(inner.code, f"unreachable code {inner.code}")
+                return "ICMP", f"{why} {route}{tag}"
             kind = {ICMPMessage.ECHO_REQUEST: "echo request",
                     ICMPMessage.ECHO_REPLY: "echo reply"}.get(inner.type, f"type {inner.type}")
+            from simulator_core.l3.traceroute import TRACERT_IDENTIFIER
+            if inner.identifier == TRACERT_IDENTIFIER and inner.type == ICMPMessage.ECHO_REQUEST:
+                return "ICMP", f"tracert probe {route} seq={inner.sequence} ttl={payload.ttl}{tag}"
             return "ICMP", f"{kind} {route} seq={inner.sequence}{tag}"
+        if isinstance(inner, UDPProbe):
+            return "UDP", (f"traceroute probe {route} port {inner.dst_port} "
+                           f"ttl={payload.ttl}{tag}")
         if isinstance(inner, DHCPMessage):
             offered = (f" ({inner.yiaddr})"
                        if inner.msg_type in (DHCPMessage.OFFER, DHCPMessage.ACK) else "")

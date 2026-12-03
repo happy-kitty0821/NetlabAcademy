@@ -176,7 +176,10 @@ class Switch:
         # Management plane (SVI) state.
         self._mgmt_arp: dict = {}            # IPv4Address -> MACAddress
         self._mgmt_pending_arp: dict = {}    # next hop -> [(seq, result, dst, src, vlan)]
-        self._mgmt_pending_udp: dict = {}    # next hop -> [(IPv4Packet, vlan)] (syslog)
+        self._mgmt_pending_udp: dict = {}    # next hop -> [(IPv4Packet, vlan)] (syslog, traceroute)
+        # traceroute probes the switch sent and the answers (l3/traceroute.py)
+        from simulator_core.l3.traceroute import ProbeTracker
+        self.trace = ProbeTracker()
         self._mgmt_pending_echo: dict = {}   # (seq, ident) -> (send_tick, result)
 
     # ------------------------------------------------------------------
@@ -1488,6 +1491,21 @@ class Switch:
         if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet)
                 and frame.payload.dst == own_ip
+                and frame.payload.udp_probe is not None):
+            # A traceroute probe for the switch: no service on that port.
+            from simulator_core.l3.traceroute import port_unreachable
+            self._mgmt_send(port_unreachable(frame.payload))
+            return True
+        if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet)
+                and frame.payload.dst == own_ip
+                and frame.payload.protocol == IPv4Packet.PROTOCOL_ICMP
+                and frame.payload.payload.is_error):
+            self.trace.on_icmp(frame.payload, time)
+            return True
+        if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet)
+                and frame.payload.dst == own_ip
                 and frame.payload.protocol == IPv4Packet.PROTOCOL_ICMP):
             pkt = frame.payload
             icmp = pkt.payload
@@ -1636,18 +1654,52 @@ class Switch:
 
     def send_syslog(self, dst, msg) -> None:
         """Send a syslog message to a ``logging host`` from the management SVI."""
+        from simulator_core.frames import IPv4Packet
+        self._mgmt_send(IPv4Packet(src=None, dst=dst, protocol=IPv4Packet.PROTOCOL_UDP,
+                                   ttl=255, payload=msg))
+
+    def trace_send(self, dst, ttl: int, n: int):
+        """
+        Send traceroute probe *n* (UDP to port 33434 + n) from the management
+        SVI with *ttl*; returns its key, or why it cannot be sent.
+        """
+        from simulator_core.l3 import traceroute
+        svis = self._mgmt_svis()
+        if not svis:
+            return ("no management interface is up - configure 'interface vlan N' "
+                    "with an IP address and 'no shutdown'")
+        path = self._mgmt_next_hop(dst, svis)
+        if isinstance(path, str):
+            return path
+        (_vlan, svi), _next_hop = path
+        probe = traceroute.udp_probe(svi.ip_config.address, dst, ttl,
+                                     traceroute.BASE_PORT + n)
+        key = traceroute.probe_key(probe)
+        self.trace.sent(key, self._sim.clock + 1)
+        error = self._mgmt_send(probe)
+        return error if error else key
+
+    def _mgmt_send(self, pkt):
+        """
+        Send a packet the switch originates from its management SVI (syslog,
+        traceroute probes, ICMP errors), after ARP for the next hop if
+        needed.  A packet with no source takes the SVI's address.  Returns
+        why it cannot be sent, or None.
+        """
+        from dataclasses import replace as _replace
         from simulator_core.addresses import BROADCAST_MAC, ZERO_MAC
-        from simulator_core.frames import ARPMessage, IPv4Packet
+        from simulator_core.frames import ARPMessage
+        dst = pkt.dst
         path = self._mgmt_next_hop(dst, self._mgmt_svis())
         if isinstance(path, str):
-            return
+            return path
         (vlan, svi), next_hop = path
-        pkt = IPv4Packet(src=svi.ip_config.address, dst=dst,
-                         protocol=IPv4Packet.PROTOCOL_UDP, ttl=255, payload=msg)
+        if pkt.src is None:
+            pkt = _replace(pkt, src=svi.ip_config.address)
         mac = self._mgmt_arp.get(next_hop)
         if mac is not None:
             self._mgmt_send_udp(pkt, mac, vlan, self._sim.clock + 1)
-            return
+            return None
         waiting = self._mgmt_pending_udp.setdefault(next_hop, [])
         waiting.append((pkt, vlan))
         if len(waiting) == 1:
@@ -1659,6 +1711,7 @@ class Switch:
                                    target_mac=ZERO_MAC, target_ip=next_hop),
                 frame_id=self._frame_id(),
             ), vlan)
+        return None
 
     def _mgmt_send_udp(self, pkt, dst_mac, vlan, t) -> None:
         svi = self._device.interfaces[f"Vlan{vlan}"]

@@ -93,6 +93,29 @@ class LiveStateTests(TestCase):
         self.assertFalse(_frame_summary(frame)[1].endswith("(SPAN copy)"))
         self.assertTrue(_frame_summary(replace(frame, span_copy=True))[1].endswith("(SPAN copy)"))
 
+    def test_traceroute_traffic_in_trace_summary(self):
+        from ipaddress import IPv4Address
+        from apps.labs.services.simulation_adapter import _frame_summary
+        from simulator_core.addresses import MACAddress
+        from simulator_core.frames import EthernetFrame, ICMPMessage
+        from simulator_core.l3.traceroute import echo_probe, icmp_error, udp_probe
+
+        def summary(pkt):
+            return _frame_summary(EthernetFrame(
+                src_mac=MACAddress("00:00:00:00:00:01"), dst_mac=MACAddress("00:00:00:00:00:02"),
+                ethertype=EthernetFrame.ETHERTYPE_IPV4, frame_id="f", payload=pkt))
+
+        a, b, r = IPv4Address("10.0.0.1"), IPv4Address("10.0.9.9"), IPv4Address("10.0.0.254")
+        probe = udp_probe(a, b, 2, 33435)
+        self.assertEqual(summary(probe),
+                         ("UDP", "traceroute probe 10.0.0.1 → 10.0.9.9 port 33435 ttl=2"))
+        self.assertEqual(summary(icmp_error(probe, ICMPMessage.TIME_EXCEEDED, 0, r)),
+                         ("ICMP", "time exceeded 10.0.0.254 → 10.0.0.1 (TTL expired in transit)"))
+        self.assertEqual(summary(icmp_error(probe, 3, ICMPMessage.PORT_UNREACHABLE, b)),
+                         ("ICMP", "port unreachable 10.0.9.9 → 10.0.0.1"))
+        self.assertEqual(summary(echo_probe(a, b, 1, 0)),
+                         ("ICMP", "tracert probe 10.0.0.1 → 10.0.9.9 seq=0 ttl=1"))
+
     def test_host_address_changed_from_its_console(self):
         self.cli("pc1", "", "ipconfig 10.0.0.5 255.255.255.0 10.0.0.1")
         pc = self.live()["devices"]["pc1"]
