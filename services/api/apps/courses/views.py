@@ -15,6 +15,7 @@ Courses and enrolment, mounted at /api/v1/courses/.
     DELETE /<id>/members/<user>/  remove a student; a student may remove themself
     GET    /admin/                every course, paginated (admins)
     GET    /admin/stats/          totals for the admin overview (admins)
+    POST   /admin/enrol/          enrol many students, or move them between courses (admins)
 
 Someone who is neither the course's instructor, one of its students nor an
 admin gets 404 for it, so course ids reveal nothing.
@@ -33,12 +34,13 @@ from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import Role
+from apps.accounts.models import AccountStatus, Role, User
 from apps.accounts.permissions import IsInstructorOrAdmin, IsPlatformAdmin
 
 from .models import Course, CourseStatus, Enrollment, generate_join_code
 from .serializers import (
     AddMemberSerializer,
+    BulkEnrolSerializer,
     CourseSerializer,
     JoinCourseSerializer,
     MemberSerializer,
@@ -272,3 +274,83 @@ class AdminCourseStatsView(APIView):
             students=Count("student", distinct=True),
         )
         return Response({**totals, **enrollments})
+
+
+def _course_ref(course: Course | None) -> dict | None:
+    if course is None:
+        return None
+    return {"id": str(course.pk), "name": course.name, "code": course.code}
+
+
+class AdminBulkEnrolView(APIView):
+    """
+    POST /courses/admin/enrol/  {student_ids, course_id, from_course_id?}
+
+    Enrols many students in ``course_id`` at once.  With ``from_course_id``
+    it moves them: they are also removed from that course.  Their labs and
+    any work in the old course stay theirs.
+
+    Only active student accounts are enrolled; anyone else is reported in
+    ``skipped`` with the reason.  Students already in the course count as
+    ``already_enrolled`` (and are still moved out of ``from_course_id``).
+    """
+
+    permission_classes = [IsPlatformAdmin]
+
+    def post(self, request):
+        serializer = BulkEnrolSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        course = Course.objects.filter(pk=data["course_id"]).first()
+        if course is None:
+            raise ValidationError({"course_id": ["Course not found."]})
+        if course.status == CourseStatus.ARCHIVED:
+            raise ValidationError({"course_id": ["Restore the course before adding students."]})
+        source = None
+        if data.get("from_course_id"):
+            if data["from_course_id"] == course.pk:
+                raise ValidationError({"from_course_id": ["Pick a different course to move them to."]})
+            source = Course.objects.filter(pk=data["from_course_id"]).first()
+            if source is None:
+                raise ValidationError({"from_course_id": ["Course not found."]})
+
+        ids = list(dict.fromkeys(data["student_ids"]))
+        found = {u.pk: u for u in User.objects.filter(pk__in=ids)}
+        eligible, skipped = [], []
+        for user_id in ids:
+            user = found.get(user_id)
+            reason = None
+            if user is None:
+                reason = "No such account."
+            elif user.role != Role.STUDENT:
+                reason = "Not a student account."
+            elif user.status != AccountStatus.ACTIVE:
+                reason = "Account is not active."
+            if reason:
+                skipped.append({
+                    "id": str(user_id), "email": user.email if user else None, "reason": reason,
+                })
+            else:
+                eligible.append(user)
+
+        with transaction.atomic():
+            already = set(
+                course.enrollments.filter(student__in=eligible).values_list("student_id", flat=True))
+            new = [
+                Enrollment(course=course, student=u, added_by=request.user)
+                for u in eligible if u.pk not in already
+            ]
+            Enrollment.objects.bulk_create(new, ignore_conflicts=True)
+            removed = 0
+            if source is not None:
+                removed, _ = source.enrollments.filter(student__in=eligible).delete()
+
+        return Response({
+            "course": _course_ref(course),
+            "from_course": _course_ref(source),
+            "enrolled": len(new),
+            "already_enrolled": len(already),
+            "removed": removed,
+            "skipped": skipped,
+        })

@@ -124,6 +124,15 @@ class MemberSerializer(serializers.ModelSerializer):
         return obj.added_by.full_name or obj.added_by.email
 
 
+class BulkEnrolSerializer(serializers.Serializer):
+    """Enrol many students in a course, optionally moving them out of another."""
+
+    student_ids = serializers.ListField(
+        child=serializers.UUIDField(), min_length=1, max_length=500)
+    course_id = serializers.UUIDField()
+    from_course_id = serializers.UUIDField(required=False, allow_null=True)
+
+
 class AddMemberSerializer(serializers.Serializer):
     email = serializers.EmailField()
 

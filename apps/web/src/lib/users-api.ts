@@ -17,7 +17,23 @@ export interface UserFilters {
   search?: string;
   role?: Role | "";
   status?: AccountStatus | "";
+  /** A course id (its students) or "none" (students in no course). */
+  course?: string;
   page?: number;
+}
+
+/** One account a bulk action left alone, and why. */
+export interface BulkSkip {
+  id: string;
+  email: string | null;
+  reason: string;
+}
+
+export interface BulkStatusResult {
+  status: "active" | "suspended";
+  updated: number;
+  unchanged: number;
+  skipped: BulkSkip[];
 }
 
 export async function listUsers(filters: UserFilters = {}): Promise<PaginatedResponse<AdminUser>> {
@@ -25,6 +41,7 @@ export async function listUsers(filters: UserFilters = {}): Promise<PaginatedRes
   if (filters.search) params.set("search", filters.search);
   if (filters.role) params.set("role", filters.role);
   if (filters.status) params.set("status", filters.status);
+  if (filters.course) params.set("course", filters.course);
   if (filters.page && filters.page > 1) params.set("page", String(filters.page));
   const query = params.toString();
   return apiFetch<PaginatedResponse<AdminUser>>(`/users/${query ? `?${query}` : ""}`);
@@ -37,6 +54,14 @@ export async function updateUser(
   return apiFetch<AdminUser>(`/users/${id}/`, {
     method: "PATCH",
     body: JSON.stringify(changes),
+  });
+}
+
+/** Activate or deactivate many accounts; your own is always skipped. */
+export function bulkSetStatus(userIds: string[], status: "active" | "suspended"): Promise<BulkStatusResult> {
+  return apiFetch<BulkStatusResult>("/users/bulk-status/", {
+    method: "POST",
+    body: JSON.stringify({ user_ids: userIds, status }),
   });
 }
 

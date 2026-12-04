@@ -7,17 +7,22 @@ All views enforce server-side authorization — no reliance on frontend
 route guards.
 """
 
+import uuid
+
+from django.db import transaction
 from django.db.models import Q
 from rest_framework import generics, permissions, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .models import User, UserProfile
+from .models import AccountStatus, Role, User, UserProfile
 from .permissions import IsPlatformAdmin
 from .serializers import (
     AdminUserCreateSerializer,
     AdminUserSerializer,
+    BulkStatusSerializer,
     NetlabTokenObtainPairSerializer,
     NetlabTokenRefreshSerializer,
     PasswordChangeSerializer,
@@ -114,8 +119,11 @@ class PasswordChangeView(APIView):
 
 class UserListCreateView(generics.ListCreateAPIView):
     """
-    GET  /api/v1/users/?role=&status=&search=   — list users (admin only)
-    POST /api/v1/users/                          — create a user with any role
+    GET  /api/v1/users/?role=&status=&search=&course=   — list users (admin only)
+    POST /api/v1/users/                                  — create a user with any role
+
+    ``course`` is a course id (its students) or ``none`` (students who are
+    in no course).
     """
 
     permission_classes = [IsPlatformAdmin]
@@ -126,8 +134,17 @@ class UserListCreateView(generics.ListCreateAPIView):
         return AdminUserSerializer
 
     def get_queryset(self):
-        qs = User.objects.all().order_by("email")
+        qs = User.objects.prefetch_related("enrollments__course").order_by("email")
         params = self.request.query_params
+        course = params.get("course")
+        if course == "none":
+            qs = qs.filter(role=Role.STUDENT, enrollments__isnull=True)
+        elif course:
+            try:
+                uuid.UUID(course)
+            except ValueError:
+                raise ValidationError({"course": ["Not a valid course id."]})
+            qs = qs.filter(enrollments__course_id=course)
         if params.get("role"):
             qs = qs.filter(role=params["role"])
         if params.get("status"):
@@ -148,6 +165,43 @@ class UserListCreateView(generics.ListCreateAPIView):
         return Response(AdminUserSerializer(user).data, status=status.HTTP_201_CREATED)
 
 
+class UserBulkStatusView(APIView):
+    """
+    POST /api/v1/users/bulk-status/  {user_ids: [...], status: "active"|"suspended"}
+
+    Activates or deactivates many accounts at once (admin only).  Your own
+    account is always skipped, so at least one active administrator (you)
+    remains.  Deactivated users are signed out on their next request.
+    """
+
+    permission_classes = [IsPlatformAdmin]
+
+    def post(self, request):
+        serializer = BulkStatusSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ids = list(dict.fromkeys(serializer.validated_data["user_ids"]))
+        new_status = serializer.validated_data["status"]
+        updated, unchanged, skipped = 0, 0, []
+        with transaction.atomic():
+            users = {u.pk: u for u in User.objects.select_for_update().filter(pk__in=ids)}
+            for user_id in ids:
+                user = users.get(user_id)
+                if user is None:
+                    skipped.append({"id": str(user_id), "email": None, "reason": "No such account."})
+                elif user.pk == request.user.pk:
+                    skipped.append({"id": str(user.pk), "email": user.email,
+                                    "reason": "You can't change your own account."})
+                elif user.status == new_status:
+                    unchanged += 1
+                else:
+                    user.status = new_status
+                    user.save(update_fields=["status"])
+                    updated += 1
+        return Response({
+            "status": new_status, "updated": updated, "unchanged": unchanged, "skipped": skipped,
+        })
+
+
 class UserDetailView(generics.RetrieveUpdateAPIView):
     """
     GET   /api/v1/users/<id>/  — one user (admin only)
@@ -158,6 +212,6 @@ class UserDetailView(generics.RetrieveUpdateAPIView):
 
     permission_classes = [IsPlatformAdmin]
     serializer_class = AdminUserSerializer
-    queryset = User.objects.all()
+    queryset = User.objects.prefetch_related("enrollments__course")
     lookup_url_kwarg = "user_id"
     http_method_names = ["get", "patch", "head", "options"]

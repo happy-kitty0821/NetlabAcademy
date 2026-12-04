@@ -3,29 +3,39 @@
 /**
  * Administrator user management backed by /api/v1/users/.
  *
- * - Search and filter by role / status, paginated (20 per page).
+ * - Search and filter by role, status and course, paginated (20 per page).
  * - Change a user's role or status inline (saved immediately).
+ * - Select many users (across pages) to enrol them in a course, move them
+ *   from one course to another, or activate / deactivate their accounts.
  * - Create accounts with any role (e.g. instructors).
  *
  * The API enforces everything (admin-only, no self-demotion, last-admin
- * protection); this component mirrors those rules only to explain them.
+ * protection, only active students are enrolled); this component mirrors
+ * those rules only to explain them.
  */
 
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Search, ShieldAlert, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  BookOpen, Plus, Search, ShieldAlert, Shuffle, UserCheck, UserX, Users, X,
+} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useAuth } from "@/lib/auth-context";
+import { courseLabel, listEveryCourse, type BulkEnrolResult, type Course } from "@/lib/courses-api";
 import {
+  bulkSetStatus,
   createUser,
   errorText,
   fieldErrors,
   listUsers,
   updateUser,
+  type BulkSkip,
   type UserFilters,
 } from "@/lib/users-api";
 import type { AccountStatus, AdminUser, Role } from "@/types/api";
+import { BulkEnrolDialog, type BulkEnrolMode } from "./BulkEnrolDialog";
 
 const PAGE_SIZE = 20;
 
@@ -47,6 +57,8 @@ const selectClass =
   "border border-line focus:outline-none focus:border-accent " +
   "disabled:opacity-60 disabled:cursor-not-allowed";
 
+const checkboxClass = "h-3.5 w-3.5 cursor-pointer accent-[var(--accent)] disabled:cursor-not-allowed";
+
 function formatDate(iso: string | null): string {
   if (!iso) return "Never";
   return new Date(iso).toLocaleDateString(undefined, {
@@ -54,18 +66,37 @@ function formatDate(iso: string | null): string {
   });
 }
 
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** "a@x.com: Not a student account." lines for the notice, capped. */
+function skippedLines(skipped: BulkSkip[]): string[] {
+  const lines = skipped.slice(0, 5).map((s) => `${s.email ?? "Unknown account"}: ${s.reason}`);
+  if (skipped.length > 5) lines.push(`…and ${skipped.length - 5} more`);
+  return lines;
+}
+
+interface Notice { kind: "ok" | "error"; text: string; details?: string[] }
+
 export function UsersAdmin() {
   const { user: me, isLoading: authLoading } = useAuth();
+  const confirm = useConfirm();
 
-  const [filters, setFilters] = useState<UserFilters>({ search: "", role: "", status: "", page: 1 });
+  const [filters, setFilters] = useState<UserFilters>({ search: "", role: "", status: "", course: "", page: 1 });
   const [searchInput, setSearchInput] = useState("");
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [courses, setCourses] = useState<Course[]>([]);
+  // Kept across pages and filters, so a selection can be built up.
+  const [selected, setSelected] = useState<Map<string, AdminUser>>(new Map());
+  const [enrolMode, setEnrolMode] = useState<BulkEnrolMode | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const isAdmin = me?.role === "admin";
 
@@ -83,9 +114,21 @@ export function UsersAdmin() {
     }
   }, [filters]);
 
+  const loadCourses = useCallback(async () => {
+    try {
+      setCourses(await listEveryCourse());
+    } catch {
+      // The course filter and bulk enrol just have nothing to offer.
+    }
+  }, []);
+
   useEffect(() => {
     if (isAdmin) void load();
   }, [isAdmin, load]);
+
+  useEffect(() => {
+    if (isAdmin) void loadCourses();
+  }, [isAdmin, loadCourses]);
 
   // Debounce the search box into the filters.
   useEffect(() => {
@@ -101,12 +144,94 @@ export function UsersAdmin() {
     try {
       const updated = await updateUser(target.id, changes);
       setUsers((list) => list.map((u) => (u.id === updated.id ? updated : u)));
+      setSelected((sel) => (sel.has(updated.id) ? new Map(sel).set(updated.id, updated) : sel));
       setNotice({ kind: "ok", text: `Updated ${updated.email}.` });
     } catch (err) {
       setNotice({ kind: "error", text: `Could not update ${target.email}: ${errorText(err)}` });
     } finally {
       setSavingId(null);
     }
+  }
+
+  function toggle(u: AdminUser) {
+    setSelected((sel) => {
+      const next = new Map(sel);
+      if (next.has(u.id)) next.delete(u.id); else next.set(u.id, u);
+      return next;
+    });
+  }
+
+  const selectable = users.filter((u) => u.id !== me?.id);
+  const pageSelected = selectable.filter((u) => selected.has(u.id)).length;
+  const allOnPage = selectable.length > 0 && pageSelected === selectable.length;
+
+  function togglePage() {
+    setSelected((sel) => {
+      const next = new Map(sel);
+      for (const u of selectable) {
+        if (allOnPage) next.delete(u.id); else next.set(u.id, u);
+      }
+      return next;
+    });
+  }
+
+  const pageBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (pageBox.current) pageBox.current.indeterminate = pageSelected > 0 && !allOnPage;
+  }, [pageSelected, allOnPage]);
+
+  async function afterBulk(next: Notice) {
+    setNotice(next);
+    setSelected(new Map());
+    await Promise.all([load(), loadCourses()]);
+  }
+
+  async function setStatusFor(status: "active" | "suspended") {
+    const people = [...selected.values()];
+    const already = people.filter((u) => u.status === status).length;
+    const deactivate = status === "suspended";
+    const ok = await confirm({
+      title: deactivate ? `Deactivate ${plural(people.length, "account")}?` : `Activate ${plural(people.length, "account")}?`,
+      message: deactivate
+        ? "They're signed out straight away and can't sign in until they're activated again. Their labs, courses and work are kept."
+        : "They can sign in again with their existing password.",
+      confirmLabel: deactivate ? "Deactivate" : "Activate",
+      tone: deactivate ? "warning" : "accent",
+      from: { label: plural(people.length, "account"), icon: Users },
+      to: { label: deactivate ? "Suspended" : "Active", icon: deactivate ? UserX : UserCheck },
+      details: [
+        { label: "Selected", value: people.length },
+        ...(already ? [{ label: deactivate ? "Already suspended" : "Already active", value: already }] : []),
+      ],
+      log: `%AAA-${deactivate ? 4 : 6}-${deactivate ? "SUSPEND" : "ACTIVATE"}: ${plural(people.length - already, "account")} ${deactivate ? "suspended" : "activated"}`,
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    try {
+      const res = await bulkSetStatus(people.map((u) => u.id), status);
+      const parts = [`${deactivate ? "Deactivated" : "Activated"} ${plural(res.updated, "account")}`];
+      if (res.unchanged) parts.push(`${res.unchanged} already ${deactivate ? "suspended" : "active"}`);
+      if (res.skipped.length) parts.push(`${res.skipped.length} skipped`);
+      await afterBulk({ kind: "ok", text: parts.join(" · ") + ".", details: skippedLines(res.skipped) });
+    } catch (err) {
+      setNotice({ kind: "error", text: `Could not change the accounts: ${errorText(err)}` });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  function enrolled(res: BulkEnrolResult) {
+    setEnrolMode(null);
+    const target = res.course.code || res.course.name;
+    const parts = [
+      res.from_course
+        ? `Moved ${plural(res.enrolled + res.already_enrolled, "student")} to ${target}`
+        : `Enrolled ${plural(res.enrolled, "student")} in ${target}`,
+    ];
+    if (!res.from_course && res.already_enrolled) parts.push(`${res.already_enrolled} already in it`);
+    if (res.from_course) parts.push(`${res.removed} removed from ${res.from_course.code || res.from_course.name}`);
+    if (res.skipped.length) parts.push(`${res.skipped.length} skipped`);
+    void afterBulk({ kind: "ok", text: parts.join(" · ") + ".", details: skippedLines(res.skipped) });
   }
 
   if (authLoading) return null;
@@ -129,9 +254,12 @@ export function UsersAdmin() {
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   const page = filters.page ?? 1;
+  const picked = [...selected.values()];
+  const nonStudents = picked.filter((u) => u.role !== "student").length;
+  const courseFilter = filters.course && filters.course !== "none" ? filters.course : undefined;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-16">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-fg">User Management</h1>
@@ -159,13 +287,23 @@ export function UsersAdmin() {
         <div
           role={notice.kind === "error" ? "alert" : "status"}
           className={
-            "text-sm rounded-md px-3 py-2 border " +
+            "flex items-start gap-2 text-sm rounded-md px-3 py-2 border " +
             (notice.kind === "error"
               ? "text-danger border-danger bg-danger/5"
               : "text-ok border-ok bg-ok/5")
           }
         >
-          {notice.text}
+          <div className="flex-1">
+            {notice.text}
+            {notice.details && notice.details.length > 0 && (
+              <ul className="mt-1 list-disc pl-5 text-xs text-fg-muted">
+                {notice.details.map((d) => <li key={d}>{d}</li>)}
+              </ul>
+            )}
+          </div>
+          <button onClick={() => setNotice(null)} aria-label="Dismiss" className="rounded p-0.5 hover:bg-overlay">
+            <X size={13} />
+          </button>
         </div>
       )}
 
@@ -204,6 +342,22 @@ export function UsersAdmin() {
                 {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
               </select>
             </label>
+            <label>
+              <span className="sr-only">Filter by course</span>
+              <select
+                value={filters.course}
+                onChange={(e) => setFilters((f) => ({ ...f, course: e.target.value, page: 1 }))}
+                className={selectClass + " max-w-[220px]"}
+              >
+                <option value="">All courses</option>
+                <option value="none">Not in any course</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {courseLabel(c)}{c.status === "archived" ? " (archived)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           {loadError ? (
@@ -216,9 +370,15 @@ export function UsersAdmin() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs uppercase tracking-wide text-fg-muted border-b border-line">
+                    <th className="w-8 py-2 pr-2">
+                      <input ref={pageBox} type="checkbox" className={checkboxClass}
+                        aria-label="Select everyone on this page"
+                        checked={allOnPage} disabled={selectable.length === 0} onChange={togglePage} />
+                    </th>
                     <th className="py-2 pr-3 font-medium">User</th>
                     <th className="py-2 pr-3 font-medium">Role</th>
                     <th className="py-2 pr-3 font-medium">Status</th>
+                    <th className="py-2 pr-3 font-medium">Courses</th>
                     <th className="py-2 pr-3 font-medium whitespace-nowrap">Joined</th>
                     <th className="py-2 font-medium whitespace-nowrap">Last sign-in</th>
                   </tr>
@@ -226,17 +386,22 @@ export function UsersAdmin() {
                 <tbody>
                   {!loading && users.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-fg-muted">
+                      <td colSpan={7} className="py-8 text-center text-fg-muted">
                         No users match these filters.
                       </td>
                     </tr>
                   )}
                   {users.map((u) => {
                     const self = u.id === me?.id;
-                    const busy = savingId === u.id;
+                    const busy = savingId === u.id || bulkBusy;
                     const lockHint = self ? "You cannot change your own role or status" : undefined;
+                    const checked = selected.has(u.id);
                     return (
-                      <tr key={u.id} className="border-b border-line last:border-0">
+                      <tr key={u.id} className={"border-b border-line last:border-0 " + (checked ? "bg-accent-subtle/60" : "")}>
+                        <td className="py-2.5 pr-2">
+                          <input type="checkbox" className={checkboxClass} checked={checked} disabled={self}
+                            title={lockHint} aria-label={`Select ${u.email}`} onChange={() => toggle(u)} />
+                        </td>
                         <td className="py-2.5 pr-3">
                           <div className="font-medium text-fg">
                             {u.full_name || "—"}
@@ -268,6 +433,9 @@ export function UsersAdmin() {
                             {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                           </select>
                         </td>
+                        <td className="py-2.5 pr-3">
+                          <CourseChips user={u} />
+                        </td>
                         <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatDate(u.date_joined)}</td>
                         <td className="py-2.5 whitespace-nowrap text-fg-muted">{formatDate(u.last_login)}</td>
                       </tr>
@@ -295,6 +463,62 @@ export function UsersAdmin() {
           )}
         </CardBody>
       </Card>
+
+      {picked.length > 0 && (
+        <div role="region" aria-label="Bulk actions"
+          className="sticky bottom-4 z-30 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 shadow-lg">
+          <span className="text-sm font-semibold text-fg">{picked.length} selected</span>
+          {nonStudents > 0 && (
+            <span className="text-xs text-fg-muted" title="Enrolling only applies to student accounts">
+              ({nonStudents} not {nonStudents === 1 ? "a student" : "students"})
+            </span>
+          )}
+          <button onClick={() => setSelected(new Map())} className="text-xs text-fg-muted underline hover:text-fg">
+            Clear
+          </button>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => setEnrolMode("enrol")}>
+              <BookOpen size={13} aria-hidden="true" /> Enrol in course
+            </Button>
+            <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => setEnrolMode("move")}>
+              <Shuffle size={13} aria-hidden="true" /> Move to course
+            </Button>
+            <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => void setStatusFor("active")}>
+              <UserCheck size={13} aria-hidden="true" /> Activate
+            </Button>
+            <Button size="sm" variant="danger" disabled={bulkBusy} onClick={() => void setStatusFor("suspended")}>
+              <UserX size={13} aria-hidden="true" /> Deactivate
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {enrolMode && (
+        <BulkEnrolDialog mode={enrolMode} students={picked} courses={courses}
+          defaultFrom={courseFilter} onClose={() => setEnrolMode(null)} onDone={enrolled} />
+      )}
+    </div>
+  );
+}
+
+function CourseChips({ user }: { user: AdminUser }) {
+  if (user.role !== "student") return <span className="text-xs text-fg-subtle">—</span>;
+  if (user.courses.length === 0) return <span className="text-xs text-fg-subtle">None</span>;
+  const shown = user.courses.slice(0, 3);
+  const more = user.courses.length - shown.length;
+  return (
+    <div className="flex max-w-[220px] flex-wrap gap-1">
+      {shown.map((c) => (
+        <span key={c.id} title={c.name}
+          className="rounded border border-line bg-overlay px-1.5 text-[11px] font-medium text-fg-muted">
+          {c.code || c.name}
+        </span>
+      ))}
+      {more > 0 && (
+        <span title={user.courses.slice(3).map((c) => c.name).join(", ")} className="text-[11px] text-fg-subtle">
+          +{more}
+        </span>
+      )}
     </div>
   );
 }

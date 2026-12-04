@@ -35,6 +35,8 @@ export interface AdminUser {
   status: AccountStatus;
   date_joined: string;
   last_login: string | null;
+  /** The courses a student is enrolled in (empty for other roles). */
+  courses: { id: string; name: string; code: string }[];
 }
 
 export interface AuthTokens {
