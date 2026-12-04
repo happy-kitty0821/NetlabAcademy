@@ -59,6 +59,9 @@ function colorPrompt(prompt: string) {
 function colorOutput(text: string): string {
   if (!text) return text;
   const lines = text.split("\n").map((line) => {
+    // The device aligns its "^" error marker to "R1#cmd"; the prompt is
+    // drawn here as "R1# " (colorPrompt), one column wider.
+    if (/^ *\^$/.test(line)) return ` ${line}`;
     if (line.trim().startsWith("% Ambiguous")) return `${C.yellow}${line}${C.reset}`;
     if (line.trim().startsWith("% Invalid")) return `${C.red}${line}${C.reset}`;
     if (line.trim().startsWith("% ")) return `${C.red}${line}${C.reset}`;
@@ -80,9 +83,13 @@ function colorOutput(text: string): string {
 interface DeviceTerminalProps {
   sessionId: string;
   device: TopologyNode;
+  /** A command ran (e.g. a ping): the packet trace can read its events now. */
+  onCommand?: () => void;
 }
 
-export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
+export function DeviceTerminal({ sessionId, device, onCommand }: DeviceTerminalProps) {
+  const onCommandRef = useRef(onCommand);
+  useEffect(() => { onCommandRef.current = onCommand; }, [onCommand]);
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
 
@@ -247,6 +254,7 @@ export function DeviceTerminal({ sessionId, device }: DeviceTerminalProps) {
       try {
         const res = await sendCLICommand(sessionId, device.id, trimmed);
         applyResponse(res);
+        onCommandRef.current?.();
       } catch {
         writeLine(`${C.red}% Connection error — is the simulation server running?${C.reset}`);
         render();

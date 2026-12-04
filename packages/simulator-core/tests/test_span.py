@@ -143,8 +143,8 @@ def test_errors(lab):
 
 def test_routers_and_hosts_have_no_span(lab):
     sim, s = lab
-    assert "Invalid input" in s["pc1"].execute("show monitor") or \
-        "only available on switch" in s["pc1"].execute("show monitor")
+    out = s["pc1"].execute("show monitor")
+    assert "Invalid input" in out or "end device" in out
 
 
 def test_no_forms(lab):

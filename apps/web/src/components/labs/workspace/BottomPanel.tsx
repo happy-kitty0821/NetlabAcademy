@@ -14,7 +14,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ChevronDown, ChevronUp, ScrollText, Server, Terminal, X } from "lucide-react";
 import { DeviceTerminal } from "@/components/labs/DeviceTerminal";
-import { PingPanel } from "@/components/labs/PingPanel";
 import { ServerServicesPanel } from "@/components/labs/ServerServicesPanel";
 import type { DeviceNode } from "@/lib/deviceTypes";
 import type { SyslogEntry, TopologyNode, TraceEvent } from "@/lib/simulation-api";
@@ -34,7 +33,7 @@ interface BottomPanelProps {
   simState:       SimState;
   syslog:         SyslogEntry[];
   trace:          TraceEvent[];
-  /** A ping just ran: read the new trace events now. */
+  /** A console command ran (e.g. a ping): read the new trace events now. */
   onTraceUpdate:  () => void;
   onClearTrace:   () => void;
 }
@@ -251,14 +250,9 @@ function ConsolePane({ node, sessionId, onTraceUpdate }: {
           <ServerServicesPanel sessionId={sessionId} deviceId={node.id} />
         </div>
       )}
-      {node.data.model === "host" && showConsole && (
-        <div className="shrink-0 border-b border-line bg-surface px-3 py-1.5">
-          <PingPanel sessionId={sessionId} deviceId={node.id} hostname={String(node.data.hostname ?? node.id)}
-            onTraceUpdate={onTraceUpdate} />
-        </div>
-      )}
       <div className={"min-h-0 flex-1" + (showConsole ? "" : " hidden")}>
-        <DeviceTerminal key={`${node.id}-${sessionId}`} sessionId={sessionId} device={topoNode} />
+        <DeviceTerminal key={`${node.id}-${sessionId}`} sessionId={sessionId} device={topoNode}
+          onCommand={onTraceUpdate} />
       </div>
     </>
   );

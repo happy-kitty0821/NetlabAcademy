@@ -59,6 +59,18 @@ if TYPE_CHECKING:
     from simulator_core.simulation import Simulation
 
 
+# IOS commands a student may type on a PC out of habit.
+_IOS_ONLY = ("enable", "disable", "configure", "write", "copy", "do", "show",
+             "reload", "erase", "hostname")
+
+_HOST_HINT = (
+    "% This is an end device (PC or server): it has no enable or configure\n"
+    "% mode and nothing to save. Set its address with\n"
+    "%   ipconfig <ip> <mask> [<gateway>]   or   ipconfig /renew   (DHCP)\n"
+    "% The lab keeps it when you stop or save. Type ? for the commands."
+)
+
+
 @dataclass
 class CLISession(
     CommandTrees,
@@ -285,6 +297,8 @@ class CLISession(
             output = self._dispatch_on_range(tokens, tree)
         else:
             output = self._dispatch(tokens, tree)
+        if output.startswith("% Invalid input") and self._is_host():
+            output = self._host_fallback(tokens) or output
 
         # IOS: a command that is not valid in a sub-mode (interface, VLAN,
         # line) but is a valid global-configuration command runs in global
@@ -402,18 +416,9 @@ class CLISession(
     def _tree(self) -> list[Cmd]:
         """Return the command list for the current mode."""
         if self.mode in (CLIMode.USER_EXEC, CLIMode.PRIV_EXEC):
-            tree = self._user_tree() if self.mode == CLIMode.USER_EXEC else self._priv_tree()
             if self._is_host():
-                tree = tree + [
-                    Cmd("ipconfig", "Show or set this PC's IP configuration",
-                        args_hint="[/all | /renew | /release | /dns <server> | <ip> <mask> [<gateway>]]",
-                        handler=lambda s, t: s._cmd_ipconfig(t)),
-                    Cmd("nslookup", "Look up a host name with the DNS server",
-                        args_hint="<host-name>",
-                        handler=lambda s, t: s._cmd_nslookup(t)),
-                    tracert_cmd(),
-                ]
-            return tree
+                return self._host_tree()
+            return self._user_tree() if self.mode == CLIMode.USER_EXEC else self._priv_tree()
         if self.mode == CLIMode.GLOBAL_CONFIG:
             return self._global_tree()
         if self.mode == CLIMode.IFACE_CONFIG:
@@ -425,6 +430,45 @@ class CLISession(
         if self.mode == CLIMode.DHCP_CONFIG:
             return self._dhcp_pool_tree()
         return []
+
+    def _host_tree(self) -> list[Cmd]:
+        """
+        A PC or server: a command prompt, not IOS.  There is no enable or
+        configuration mode and no startup-config; the lab keeps the PC's
+        address itself (see _HOST_HINT).
+        """
+        return [
+            Cmd("arp", "Show the ARP cache",
+                args_hint="-a",
+                handler=lambda s, t: s._cmd_arp(t)),
+            Cmd("exit", "Close this console",
+                handler=lambda s, t: s._logout()),
+            Cmd("help", "List the commands",
+                handler=lambda s, t: s._inline_help("?")),
+            Cmd("ipconfig", "Show or set this PC's IP configuration",
+                args_hint="[/all | /renew | /release | /dns <server> | <ip> <mask> [<gateway>]]",
+                handler=lambda s, t: s._cmd_ipconfig(t)),
+            Cmd("nslookup", "Look up a host name with the DNS server",
+                args_hint="<host-name>",
+                handler=lambda s, t: s._cmd_nslookup(t)),
+            Cmd("ping", "Send ICMP echo requests",
+                args_hint="<address | name> [-n <count>]",
+                handler=lambda s, t: s._cmd_ping(t)),
+            tracert_cmd(),
+        ]
+
+    def _host_fallback(self, tokens: list[str]) -> Optional[str]:
+        """
+        A word a PC does not know: "traceroute" (IOS habit) runs tracert,
+        and an IOS command gets an explanation instead of invalid input.
+        Neither is listed in ? (and "tr" stays short for tracert).
+        """
+        word = tokens[0].lower()
+        if len(word) >= 7 and "traceroute".startswith(word):
+            return self._cmd_tracert(["tracert", *tokens[1:]])
+        if len(word) >= 2 and any(k.startswith(word) for k in _IOS_ONLY):  # "wr", "en", "conf"
+            return _HOST_HINT
+        return None
 
     def _dispatch(self, tokens: list[str], tree: list[Cmd]) -> str:
         """

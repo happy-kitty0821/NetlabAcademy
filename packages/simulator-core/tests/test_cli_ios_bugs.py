@@ -440,15 +440,8 @@ class TestShowIpInterfaceBrief:
         """Host eth0 is configured with 192.168.1.1/24 — must appear."""
         sim = build_sim(seed=42)
         s = CLISession(device_id="host-a", simulation=sim)
-        s.execute("enable")
-        out = s.execute("show ip interface brief")
-        eth0_line = next(
-            (line for line in out.splitlines() if line.startswith("eth0")), ""
-        )
-        assert "192.168.1.1" in eth0_line, (
-            f"Host IP missing from show ip int brief: {eth0_line!r}"
-        )
-        assert "unassigned" not in eth0_line
+        out = s.execute("ipconfig")
+        assert "IPv4 Address....................: 192.168.1.1" in out
 
 
 # ---------------------------------------------------------------------------
