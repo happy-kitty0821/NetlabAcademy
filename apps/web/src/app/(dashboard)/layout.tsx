@@ -13,6 +13,7 @@ import { DashboardShell } from "@/components/layout/DashboardShell";
 import { AuthGuard } from "@/components/auth/AuthGuard";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
 import { useAuth } from "@/lib/auth-context";
+import { NotificationsProvider } from "@/lib/notifications-context";
 
 // Map pathname -> page title shown in the TopBar.
 const TITLES: Record<string, string> = {
@@ -24,6 +25,7 @@ const TITLES: Record<string, string> = {
   "/admin/courses": "Course Management",
   "/courses/join": "Join a course",
   "/settings": "Settings",
+  "/notifications": "Notifications",
 };
 
 export default function DashboardLayout({
@@ -44,16 +46,18 @@ export default function DashboardLayout({
 
   return (
     <AuthGuard>
-      <ConfirmProvider>
-        <DashboardShell
-          user={user}
-          title={isWorkspace ? "" : title}
-          onLogout={handleLogout}
-          fullscreen={isWorkspace}
-        >
-          {children}
-        </DashboardShell>
-      </ConfirmProvider>
+      <NotificationsProvider>
+        <ConfirmProvider>
+          <DashboardShell
+            user={user}
+            title={isWorkspace ? "" : title}
+            onLogout={handleLogout}
+            fullscreen={isWorkspace}
+          >
+            {children}
+          </DashboardShell>
+        </ConfirmProvider>
+      </NotificationsProvider>
     </AuthGuard>
   );
 }

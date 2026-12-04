@@ -215,6 +215,18 @@
   .confirm-packet { display: none; }
 }
 
+/* ── Notification bell: one swing when something new arrives ────── */
+@keyframes bellRing {
+  0%, 100% { transform: rotate(0); }
+  15% { transform: rotate(14deg); }
+  30% { transform: rotate(-12deg); }
+  45% { transform: rotate(8deg); }
+  60% { transform: rotate(-5deg); }
+  75% { transform: rotate(2deg); }
+}
+.bell-ring { transform-origin: 50% 2px; animation: bellRing 0.9s ease-in-out 1; }
+@media (prefers-reduced-motion: reduce) { .bell-ring { animation: none; } }
+
 /* ── React Flow — workspace canvas ──────────────────────────────── */
 
 /* Override all RF CSS variables for light theme */

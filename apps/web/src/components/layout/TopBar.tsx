@@ -1,6 +1,7 @@
 "use client";
 
-import { Bell, LogOut, User } from "lucide-react";
+import { LogOut, User } from "lucide-react";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import type { User as UserType } from "@/types/api";
@@ -19,12 +20,7 @@ export function TopBar({ user, onLogout, title }: TopBarProps) {
       </div>
 
       <div className="flex items-center gap-2">
-        <button
-          className="p-2 rounded-md text-fg-muted hover:text-fg hover:bg-overlay transition-colors"
-          aria-label="Notifications"
-        >
-          <Bell size={15} />
-        </button>
+        {user && <NotificationBell />}
 
         {user && (
           <div className="flex items-center gap-2 pl-2 border-l border-line">

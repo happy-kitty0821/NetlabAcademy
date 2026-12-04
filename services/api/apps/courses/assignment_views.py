@@ -34,6 +34,7 @@ from rest_framework.views import APIView
 
 from apps.labs.models import Lab
 
+from . import notices
 from .assignment_serializers import (
     AssignmentSerializer,
     GradeSerializer,
@@ -154,6 +155,8 @@ class AssignmentListCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         assignment = serializer.save(course=course, created_by=request.user)
         assignment = _assignment_queryset().get(pk=assignment.pk)
+        if assignment.status == AssignmentStatus.PUBLISHED:
+            notices.assignment_published(assignment, request.user)
         return Response(_serialize(request, assignment), status=status.HTTP_201_CREATED)
 
 
@@ -173,8 +176,11 @@ class AssignmentDetailView(APIView):
                 and assignment.submissions.exists()):
             raise ValidationError({"status": [
                 "Students have already started this assignment, so it can't go back to draft."]})
+        first_publish = assignment.published_at is None
         serializer.save()
         assignment = _assignment_queryset().get(pk=assignment.pk)
+        if first_publish and assignment.status == AssignmentStatus.PUBLISHED:
+            notices.assignment_published(assignment, request.user)
         return Response(_serialize(request, assignment))
 
     def delete(self, request, assignment_id):
@@ -219,6 +225,8 @@ class AssignmentSubmitView(APIView):
             sub.status = SubmissionStatus.SUBMITTED
             sub.submitted_at = timezone.now()
             sub.save(update_fields=["status", "submitted_at"])
+            sub.assignment, sub.student = assignment, request.user
+            notices.work_turned_in(sub)
         return Response(_submission_data(request, sub))
 
 
@@ -289,4 +297,6 @@ class SubmissionReturnView(APIView):
         sub.returned_at = timezone.now()
         sub.graded_by = request.user
         sub.save()
+        sub.assignment = assignment
+        notices.work_returned(sub, request.user)
         return Response(_submission_data(request, sub))

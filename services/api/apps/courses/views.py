@@ -37,6 +37,7 @@ from rest_framework.views import APIView
 from apps.accounts.models import AccountStatus, Role, User
 from apps.accounts.permissions import IsInstructorOrAdmin, IsPlatformAdmin
 
+from . import notices
 from .models import Course, CourseStatus, Enrollment, generate_join_code
 from .serializers import (
     AddMemberSerializer,
@@ -160,6 +161,8 @@ class CourseJoinView(APIView):
                     Enrollment.objects.create(course=course, student=request.user)
             except IntegrityError:
                 already = True  # joined twice at once; the first one won
+            else:
+                notices.student_joined(course, request.user)
 
         course = course_queryset(request.user).get(pk=course.pk)
         data = CourseSerializer(course, context={"request": request}).data
@@ -204,6 +207,7 @@ class CourseMembersView(APIView):
                     course=course, student=student, added_by=request.user)
         except IntegrityError:
             raise ValidationError({"email": [f"{student.email} is already in this course."]})
+        notices.added_to_course([student], course, request.user)
         return Response(MemberSerializer(enrollment).data, status=status.HTTP_201_CREATED)
 
 
@@ -345,6 +349,7 @@ class AdminBulkEnrolView(APIView):
             removed = 0
             if source is not None:
                 removed, _ = source.enrollments.filter(student__in=eligible).delete()
+        notices.added_to_course([e.student for e in new], course, request.user, moved_from=source)
 
         return Response({
             "course": _course_ref(course),

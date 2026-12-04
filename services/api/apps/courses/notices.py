@@ -1,0 +1,102 @@
+"""
+apps.courses.notices
+~~~~~~~~~~~~~~~~~~~~
+The notifications courses and assignments send, in one place so the views
+just say what happened.
+
+    student added to a course (by email or in bulk)   → the student
+    student joined with the code                      → the instructor (grouped)
+    assignment published                              → the course's students
+    work turned in                                    → the instructor (grouped per assignment)
+    work returned                                     → the student
+"""
+
+from __future__ import annotations
+
+from apps.notifications.models import NotificationKind
+from apps.notifications.services import notify
+
+
+def _name(user) -> str:
+    return user.full_name or user.email
+
+
+def _label(course) -> str:
+    return course.code or course.name
+
+
+def _and_others(name: str, n: int) -> str:
+    if n <= 1:
+        return name
+    return f"{name} and {n - 1} {'other' if n == 2 else 'others'}"
+
+
+def course_link(course) -> str:
+    return f"/courses/{course.pk}"
+
+
+def assignment_link(assignment) -> str:
+    return f"/courses/{assignment.course_id}/assignments/{assignment.pk}"
+
+
+def added_to_course(students, course, actor, moved_from=None) -> None:
+    notify(
+        students,
+        kind=NotificationKind.COURSE_ADDED,
+        title=f"You were moved to {course.name}" if moved_from else f"You were added to {course.name}",
+        body=f"Moved from {moved_from.name} by {_name(actor)}" if moved_from else f"Added by {_name(actor)}",
+        link=course_link(course),
+        actor=actor,
+    )
+
+
+def student_joined(course, student) -> None:
+    notify(
+        [course.instructor_id],
+        kind=NotificationKind.STUDENT_JOINED,
+        title=lambda n: f"{_and_others(_name(student), n)} joined {_label(course)}",
+        body=course.name,
+        link=course_link(course),
+        actor=student,
+        group_key=f"joined:{course.pk}",
+    )
+
+
+def assignment_published(assignment, actor) -> None:
+    course = assignment.course
+    notify(
+        course.enrollments.values_list("student_id", flat=True),
+        kind=NotificationKind.ASSIGNMENT_PUBLISHED,
+        title=f"New assignment: {assignment.title}",
+        body=f"{course.name} · {assignment.points} points",
+        link=assignment_link(assignment),
+        actor=actor,
+    )
+
+
+def work_turned_in(submission) -> None:
+    assignment = submission.assignment
+    course = assignment.course
+    notify(
+        [course.instructor_id],
+        kind=NotificationKind.WORK_TURNED_IN,
+        title=lambda n: f"{_and_others(_name(submission.student), n)} turned in {assignment.title}",
+        body=f"{course.name}{' · late' if submission.late else ''}",
+        link=assignment_link(assignment),
+        actor=submission.student,
+        group_key=f"turned_in:{assignment.pk}",
+    )
+
+
+def work_returned(submission, actor) -> None:
+    assignment = submission.assignment
+    grade = (f"Grade {submission.grade}/{assignment.points}"
+             if submission.grade is not None else f"Feedback from {_name(actor)}")
+    notify(
+        [submission.student_id],
+        kind=NotificationKind.WORK_RETURNED,
+        title=f"{assignment.title} was returned",
+        body=f"{grade} · {assignment.course.name}",
+        link=assignment_link(assignment),
+        actor=actor,
+    )
