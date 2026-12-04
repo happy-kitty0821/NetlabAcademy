@@ -32,8 +32,9 @@ import {
 import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
 import {
   canvasForSaving, createLab, getLab, isLabId, labErrorText, listFolders, updateLab,
-  type LabFolder,
+  type LabAssignment, type LabFolder,
 } from "@/lib/lab-api";
+import { assignmentHref, submitAssignment } from "@/lib/assignments-api";
 import type { LiveState, PortLiveState, SyslogEntry, TopologyDocument, TraceEvent } from "@/lib/simulation-api";
 
 import { WorkspaceToolbar } from "@/components/labs/workspace/WorkspaceToolbar";
@@ -45,7 +46,7 @@ import { LinkDialog }       from "@/components/labs/workspace/LinkDialog";
 import { LabRunningContext, LiveStateContext } from "@/components/labs/FlowNodes";
 import { SaveLabDialog }    from "@/components/labs/workspace/SaveLabDialog";
 import { useConfirm, type ConfirmOptions } from "@/components/ui/ConfirmDialog";
-import { FilePlus2, LayoutGrid, Network } from "lucide-react";
+import { FilePlus2, LayoutGrid, Network, Send } from "lucide-react";
 
 export type SimState = "stopped" | "starting" | "running" | "stopping";
 
@@ -85,9 +86,13 @@ const CURRENT_LAB_KEY = "netlab_current_lab";
 
 interface CurrentLab {
   id: string; name: string; description: string; savedSnapshot: string;
-  /** Someone else's shared lab: changes can only be saved as the user's own copy. */
+  /** Someone else's lab, or the user's own turned-in assignment lab: changes can only be saved as a copy. */
   readOnly?: boolean;
+  /** The signed-in user owns it (a turned-in assignment lab is read-only but still theirs). */
+  isOwner?: boolean;
   ownerName?: string;
+  /** The assignment this lab is a student's work for. */
+  assignment?: LabAssignment | null;
   /** The owner's folder for it (where "Save as" puts the new lab by default). */
   folder?: string | null;
 }
@@ -199,7 +204,9 @@ export default function WorkspacePage() {
           setEdges(loaded.edges);
           rememberLab({ id: lab.id, name: lab.name, description: lab.description,
                         savedSnapshot: JSON.stringify(loaded),
-                        readOnly: !lab.is_owner, ownerName: lab.owner_name, folder: lab.folder });
+                        readOnly: !lab.is_owner || Boolean(lab.assignment?.locked),
+                        isOwner: lab.is_owner, ownerName: lab.owner_name, folder: lab.folder,
+                        assignment: lab.assignment });
           setLabError(null);
         })
         .catch((err) => setLabError(`Could not open lab: ${labErrorText(err)}`));
@@ -274,7 +281,7 @@ export default function WorkspacePage() {
 
   const persistLab = useCallback(async (
     mode: "update" | "create", name: string, description: string, folder: string | null = null,
-  ) => {
+  ): Promise<boolean> => {
     setSaving(true);
     setLabError(null);
     const current = await keepStateRef.current();
@@ -282,18 +289,22 @@ export default function WorkspacePage() {
     try {
       // A lab of someone else's is never updated: saving makes a copy that
       // records where it came from.
-      const lab = mode === "update" && currentLab && !currentLab.readOnly
+      const updating = mode === "update" && currentLab && !currentLab.readOnly;
+      const lab = updating
         ? await updateLab(currentLab.id, { name, description, topology })
         : await createLab({ name, description, topology, folder,
                             parent_id: currentLab?.readOnly ? currentLab.id : undefined });
       rememberLab({ id: lab.id, name: lab.name, description: lab.description,
-                    savedSnapshot: JSON.stringify(topology), folder: lab.folder });
+                    savedSnapshot: JSON.stringify(topology), folder: lab.folder, isOwner: true,
+                    assignment: lab.assignment });
       if (mode === "create") storeNewLabFolder(null);
       window.history.replaceState(null, "", `/labs/workspace?lab=${lab.id}`);
       setSaveDialog(null);
       setLabNotice(mode === "update" ? "Saved" : `Saved as "${lab.name}"`);
+      return true;
     } catch (err) {
       setLabError(`Save failed: ${labErrorText(err)}`);
+      return false;
     } finally {
       setSaving(false);
     }
@@ -304,6 +315,37 @@ export default function WorkspacePage() {
     else if (currentLab) void persistLab("update", currentLab.name, currentLab.description);
     else setSaveDialog("save");
   }, [currentLab, persistLab]);
+
+  // Turn in the assignment this lab is for (saving unsaved changes first).
+  const handleTurnIn = useCallback(async () => {
+    const assignment = currentLab?.assignment;
+    if (!currentLab || !assignment || currentLab.readOnly) return;
+    const ok = await confirm({
+      title: `Turn in ${assignment.title}?`,
+      message: dirty
+        ? "Your changes are saved first. Then your instructor sees the lab as it is, and it's locked until you unsubmit it or it's returned."
+        : "Your instructor sees the lab as it is now. It's locked until you unsubmit it or it's returned.",
+      confirmLabel: dirty ? "Save and turn in" : "Turn in",
+      tone: "accent",
+      from: { label: currentLab.name, icon: Network },
+      to: { label: assignment.course_name, icon: Send },
+      log: `%ASSIGN-5-TURNED_IN: ${assignment.title}`,
+    });
+    if (!ok) return;
+    if (dirty && !(await persistLab("update", currentLab.name, currentLab.description))) return;
+    try {
+      const sub = await submitAssignment(assignment.id);
+      const updated = { ...assignment, status: sub.status as LabAssignment["status"], locked: sub.locked };
+      setCurrentLab((lab) => {
+        const next = lab ? { ...lab, readOnly: true, assignment: updated } : lab;
+        storeCurrentLab(next);
+        return next;
+      });
+      setLabNotice(sub.late ? "Turned in (late)" : "Turned in");
+    } catch (err) {
+      setLabError(`Could not turn in: ${labErrorText(err)}`);
+    }
+  }, [currentLab, dirty, confirm, persistLab]);
 
   const confirmDiscard = useCallback(
     async (kind: "new" | "leave") => !dirty ||
@@ -703,7 +745,16 @@ export default function WorkspacePage() {
         onStart={handleStart} onStop={handleStop} onWipe={handleWipe} canWipe={hasKeptState}
         onClear={handleClearCanvas} error={simError ?? labError}
         labName={currentLab?.name ?? null} dirty={dirty} saving={saving} notice={labNotice}
-        labOwner={currentLab?.readOnly ? currentLab.ownerName ?? "another user" : null}
+        labOwner={currentLab?.readOnly && !currentLab.isOwner ? currentLab.ownerName ?? "another user" : null}
+        saveAsCopy={Boolean(currentLab?.readOnly)}
+        assignment={currentLab?.assignment ? {
+          title: currentLab.assignment.title,
+          href: assignmentHref(currentLab.assignment.course_id, currentLab.assignment.id),
+          locked: currentLab.assignment.locked,
+          returned: currentLab.assignment.status === "returned",
+          canTurnIn: Boolean(currentLab.isOwner && !currentLab.assignment.locked),
+        } : null}
+        onTurnIn={() => void handleTurnIn()}
         onSave={handleSave} onSaveAs={() => setSaveDialog("saveAs")}
         onOpen={() => void handleOpenLabs()} onNew={() => void handleNewLab()}
       />

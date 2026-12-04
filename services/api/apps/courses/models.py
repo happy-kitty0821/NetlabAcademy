@@ -106,3 +106,101 @@ class Enrollment(models.Model):
 
     def __str__(self) -> str:
         return f"{self.student} in {self.course}"
+
+
+# ── Assignments ───────────────────────────────────────────────────────────────
+
+class AssignmentStatus(models.TextChoices):
+    DRAFT = "draft", "Draft"          # only the course's managers see it
+    PUBLISHED = "published", "Published"
+
+
+class Assignment(models.Model):
+    """
+    A lab set for a course's students.
+
+    Each student who starts it gets their own copy of the starter lab (see
+    ``Submission``).  The starter lab's canvas is copied into
+    ``starter_topology`` when it is chosen, so later edits to that lab, or
+    deleting it, don't change what students start from.  With no starter lab
+    students start from an empty canvas.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="assignments")
+    title = models.CharField(max_length=200)
+    instructions = models.TextField(blank=True, default="")
+    starter_lab = models.ForeignKey(
+        "labs.Lab", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    starter_topology = models.JSONField(default=dict, blank=True)
+    due_at = models.DateTimeField(null=True, blank=True)
+    points = models.PositiveIntegerField(default=100)
+    status = models.CharField(
+        max_length=10, choices=AssignmentStatus.choices, default=AssignmentStatus.DRAFT)
+    published_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class SubmissionStatus(models.TextChoices):
+    IN_PROGRESS = "in_progress", "In progress"
+    # Turned in: the lab is locked until the student unsubmits or it's returned.
+    SUBMITTED = "submitted", "Turned in"
+    # Graded and handed back; the student may keep working and turn it in again.
+    RETURNED = "returned", "Returned"
+
+
+class Submission(models.Model):
+    """
+    One student's work on an assignment: their own lab, copied from the
+    starter when they start, and where it stands.
+
+    The lab belongs to the student.  If they delete it while working, ``lab``
+    becomes empty and starting again gives them a fresh copy.  Removing the
+    submission (e.g. the assignment is deleted) keeps the lab.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    assignment = models.ForeignKey(Assignment, on_delete=models.CASCADE, related_name="submissions")
+    student = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="submissions")
+    lab = models.OneToOneField(
+        "labs.Lab", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="assignment_submission")
+    status = models.CharField(
+        max_length=12, choices=SubmissionStatus.choices, default=SubmissionStatus.IN_PROGRESS)
+    started_at = models.DateTimeField(auto_now_add=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    # Set when the work is returned; shown to the student from then on.
+    grade = models.PositiveIntegerField(null=True, blank=True)
+    feedback = models.TextField(blank=True, default="")
+    returned_at = models.DateTimeField(null=True, blank=True)
+    graded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["started_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["assignment", "student"], name="unique_assignment_student"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.student} — {self.assignment}"
+
+    @property
+    def locked(self) -> bool:
+        """A turned-in lab can't be changed until it is unsubmitted or returned."""
+        return self.status == SubmissionStatus.SUBMITTED
+
+    @property
+    def late(self) -> bool:
+        due = self.assignment.due_at
+        return bool(due and self.submitted_at and self.submitted_at > due)

@@ -25,6 +25,7 @@ from simulator_core import ConfigurationError, TopologyError
 from apps.accounts.models import Role
 
 from .models import Lab, LabFolder, LabVisibility
+from .serializers import assignment_submission
 from .serializers import (
     LinkSpecSerializer,
     NodeSpecSerializer,
@@ -571,7 +572,8 @@ class SimulationLinkDetailView(APIView):
 def _lab_queryset():
     """Labs with what the serializers read joined in and copies counted."""
     return (
-        Lab.objects.select_related("owner", "parent__owner")
+        Lab.objects.select_related(
+            "owner", "parent__owner", "assignment_submission__assignment__course")
         .annotate(copy_count=Count("copies"))
         # Grouping drops Meta.ordering, so order here (id breaks ties for paging).
         .order_by("-updated_at", "-id")
@@ -671,6 +673,8 @@ class LabDetailView(generics.RetrieveUpdateDestroyAPIView):
             )
             if not unshare_only:
                 raise PermissionDenied("An admin can only unshare another user's lab.")
+        if set(serializer.validated_data) != {"folder"}:
+            _refuse_if_turned_in(lab, "changed")
         if set(serializer.validated_data) == {"folder"}:
             # Moving a lab between folders doesn't change the lab itself, so
             # it keeps its "modified" time.
@@ -678,6 +682,20 @@ class LabDetailView(generics.RetrieveUpdateDestroyAPIView):
             lab.folder = serializer.validated_data["folder"]
             return
         serializer.save()
+
+
+    def perform_destroy(self, instance):
+        _refuse_if_turned_in(instance, "deleted")
+        instance.delete()
+
+
+def _refuse_if_turned_in(lab: Lab, verb: str) -> None:
+    """A lab turned in for an assignment stays as it was handed in."""
+    submission = assignment_submission(lab)
+    if submission is not None and submission.locked:
+        raise PermissionDenied(
+            f"This lab is turned in for “{submission.assignment.title}”, so it can't be {verb}. "
+            "Unsubmit it on the assignment page to keep working, or save a copy.")
 
 
 class LabCopyView(APIView):

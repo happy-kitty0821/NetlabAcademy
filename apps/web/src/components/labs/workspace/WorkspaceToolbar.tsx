@@ -2,8 +2,9 @@
 
 import {
   Play, Square, RotateCcw, Trash2, AlertTriangle, Network,
-  Save, CopyPlus, FolderOpen, FilePlus2, CheckCircle2, Eye,
+  Save, CopyPlus, FolderOpen, FilePlus2, CheckCircle2, Eye, ClipboardList, Lock, Send,
 } from "lucide-react";
+import Link from "next/link";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
 
 const BADGE: Record<SimState, { label: string; tone: string; dot: string }> = {
@@ -36,6 +37,11 @@ interface WorkspaceToolbarProps {
   labName:   string | null;
   /** Owner of the open lab when it is someone else's shared lab (Save makes a copy). */
   labOwner?: string | null;
+  /** Save makes a copy (someone else's lab, or a turned-in assignment lab). */
+  saveAsCopy?: boolean;
+  /** The assignment this lab is a student's work for. */
+  assignment?: { title: string; href: string; locked: boolean; returned: boolean; canTurnIn: boolean } | null;
+  onTurnIn?: () => void;
   /** Canvas differs from what was last saved/opened. */
   dirty:     boolean;
   saving:    boolean;
@@ -50,8 +56,9 @@ interface WorkspaceToolbarProps {
 export function WorkspaceToolbar({
   simState, sessionId, nodeCount,
   onStart, onStop, onWipe, canWipe, onClear, error,
-  labName, labOwner, dirty, saving, notice, onSave, onSaveAs, onOpen, onNew,
+  labName, labOwner, saveAsCopy, assignment, onTurnIn, dirty, saving, notice, onSave, onSaveAs, onOpen, onNew,
 }: WorkspaceToolbarProps) {
+  const copyMode = Boolean(labOwner || saveAsCopy);
   const badge     = BADGE[simState];
   const isRunning = simState === "running";
   const isBusy    = simState === "starting" || simState === "stopping";
@@ -68,21 +75,41 @@ export function WorkspaceToolbar({
         </span>
         {dirty && <span title="Unsaved changes" aria-label="Unsaved changes" className="size-1.5 rounded-full bg-warn" />}
         {labOwner && (
-          <span title={`Shared by ${labOwner}. You can change and run it here; Save makes your own copy.`}
+          <span title={assignment
+            ? `${labOwner}'s work for "${assignment.title}". You can run it here; Save makes your own copy.`
+            : `Shared by ${labOwner}. You can change and run it here; Save makes your own copy.`}
             className="flex shrink-0 items-center gap-1 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-fg-muted">
             <Eye size={11} aria-hidden="true" />
             <span className="max-w-32 truncate">by {labOwner}</span>
           </span>
+        )}
+        {assignment && (
+          <Link href={assignment.href}
+            title={assignment.locked
+              ? `Turned in for "${assignment.title}". It's locked until it's unsubmitted or returned; Save makes a copy.`
+              : `Your work for the assignment "${assignment.title}". Open the assignment.`}
+            className={"flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] hover:underline " +
+              (assignment.locked ? "border-ok/30 bg-ok/10 text-ok" : "border-accent/30 bg-accent-subtle text-accent")}>
+            {assignment.locked ? <Lock size={11} aria-hidden="true" /> : <ClipboardList size={11} aria-hidden="true" />}
+            <span className="max-w-36 truncate">{assignment.title}</span>
+            {assignment.locked && <span className="font-semibold">· Turned in</span>}
+            {!assignment.locked && assignment.returned && <span className="font-semibold">· Returned</span>}
+          </Link>
         )}
       </div>
 
       {/* Lab file actions */}
       <div className="flex gap-1">
         <Btn onClick={onSave} disabled={saving || nodeCount === 0} tone="accent"
-          title={labOwner ? "Save your own copy of this lab (Ctrl+S)"
+          title={copyMode ? "Save your own copy of this lab (Ctrl+S)"
             : labName ? "Save changes (Ctrl+S)" : "Save as a new lab (Ctrl+S)"}
-          icon={labOwner ? <CopyPlus size={12} /> : <Save size={12} />}
-          label={saving ? "Saving…" : labOwner ? "Save a copy" : "Save"} />
+          icon={copyMode ? <CopyPlus size={12} /> : <Save size={12} />}
+          label={saving ? "Saving…" : copyMode ? "Save a copy" : "Save"} />
+        {assignment?.canTurnIn && onTurnIn && (
+          <Btn onClick={onTurnIn} disabled={saving || nodeCount === 0} tone="ok"
+            title={`Turn in your work for "${assignment.title}"`} icon={<Send size={12} />}
+            label={assignment.returned ? "Turn in again" : "Turn in"} />
+        )}
         <Btn onClick={onSaveAs} disabled={saving || nodeCount === 0} tone="neutral"
           title="Save a copy as a new lab" icon={<CopyPlus size={12} />} label="Save as" />
         <Btn onClick={onOpen} tone="neutral" title="Open a saved lab" icon={<FolderOpen size={12} />} label="Open" />
