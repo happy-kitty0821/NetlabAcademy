@@ -14,6 +14,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { rememberInviteLink } from "@/lib/return-path";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const { isLoading, isAuthenticated } = useAuth();
@@ -21,6 +22,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
+      rememberInviteLink();
       router.replace("/login");
     }
   }, [isLoading, isAuthenticated, router]);
