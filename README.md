@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-39.9k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-42.0k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -206,18 +206,18 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 174 | 30,457 | 7,334 | 5,939 | `███████████████░░░░░` 76.4% |
-| TSX | 45 | 6,882 | 503 | 686 | `███░░░░░░░░░░░░░░░░░` 17.3% |
-| TypeScript | 13 | 1,182 | 271 | 183 | `█░░░░░░░░░░░░░░░░░░░` 3.0% |
-| Markdown | 5 | 975 | 0 | 287 | `░░░░░░░░░░░░░░░░░░░░` 2.4% |
-| CSS | 1 | 221 | 36 | 40 | `░░░░░░░░░░░░░░░░░░░░` 0.6% |
+| Python | 179 | 31,125 | 7,413 | 6,104 | `███████████████░░░░░` 74.1% |
+| TSX | 54 | 8,218 | 545 | 793 | `████░░░░░░░░░░░░░░░░` 19.6% |
+| TypeScript | 15 | 1,340 | 301 | 212 | `█░░░░░░░░░░░░░░░░░░░` 3.2% |
+| Markdown | 5 | 975 | 0 | 287 | `░░░░░░░░░░░░░░░░░░░░` 2.3% |
+| CSS | 1 | 221 | 36 | 40 | `░░░░░░░░░░░░░░░░░░░░` 0.5% |
 | JSON | 2 | 59 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | YAML | 1 | 36 | 3 | 8 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **245** | **39,858** | **8,147** | **7,154** | |
-<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-03.</sub>
+| **Total** | **261** | **42,020** | **8,298** | **7,455** | |
+<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-04.</sub>
 <!-- LOC:END -->
 
 ---
