@@ -22,6 +22,8 @@ class NotificationKind(models.TextChoices):
     ASSIGNMENT_PUBLISHED = "assignment_published", "New assignment"
     WORK_TURNED_IN = "work_turned_in", "Work turned in"
     WORK_RETURNED = "work_returned", "Work returned"
+    EXTENSION_GRANTED = "extension_granted", "Due date extended"
+    ANNOUNCEMENT = "announcement", "Course announcement"
 
 
 class Notification(models.Model):

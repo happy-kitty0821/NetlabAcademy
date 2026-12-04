@@ -37,6 +37,9 @@ from .models import (
     Enrollment,
     Submission,
     SubmissionStatus,
+    effective_due_at,
+    extension_dates,
+    prime_due_dates,
 )
 from .views import course_queryset
 
@@ -79,15 +82,19 @@ def _student_blocks(user, now) -> dict:
         .select_related("course"))
     subs = {
         s.assignment_id: s
-        for s in Submission.objects.filter(student=user, assignment__in=assignments)
+        for s in Submission.objects.filter(
+            student=user, assignment__in=assignments).select_related("assignment")
     }
+    prime_due_dates(subs.values())
+    extended = extension_dates([a.pk for a in assignments], [user.pk])
     todo = []
     for a in assignments:
         sub = subs.get(a.pk)
-        state = submission_state(sub, a, now)
+        due = effective_due_at(a, extended.get((a.pk, user.pk)))  # theirs, extensions included
+        state = submission_state(sub, a, now, due)
         if state in (SubmissionStatus.SUBMITTED, SubmissionStatus.RETURNED):
             continue
-        todo.append({**_assignment_ref(a), "state": state})
+        todo.append({**_assignment_ref(a), "due_at": due, "state": state})
     todo.sort(key=lambda t: (t["state"] != "missing", t["due_at"] or FAR_FUTURE, t["title"]))
 
     returned = (

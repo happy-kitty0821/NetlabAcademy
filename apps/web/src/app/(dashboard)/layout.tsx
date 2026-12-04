@@ -12,6 +12,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { DashboardShell } from "@/components/layout/DashboardShell";
 import { AuthGuard } from "@/components/auth/AuthGuard";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
+import { RippleLayer } from "@/components/ui/Ripple";
 import { useAuth } from "@/lib/auth-context";
 import { NotificationsProvider } from "@/lib/notifications-context";
 
@@ -47,6 +48,7 @@ export default function DashboardLayout({
   return (
     <AuthGuard>
       <NotificationsProvider>
+        <RippleLayer />
         <ConfirmProvider>
           <DashboardShell
             user={user}

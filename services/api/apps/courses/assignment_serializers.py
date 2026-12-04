@@ -17,15 +17,24 @@ from .models import Assignment, AssignmentStatus, Submission, SubmissionStatus
 from .serializers import PersonSerializer, can_manage
 
 
+_WHEN = serializers.DateTimeField()
+
+
 def empty_canvas() -> dict:
     return {"nodes": [], "edges": []}
 
 
-def submission_state(sub: Submission | None, assignment: Assignment, now=None) -> str:
-    """not_started / in_progress / submitted / returned, plus "missing" when overdue."""
+def submission_state(sub: Submission | None, assignment: Assignment, now=None, due_at=None) -> str:
+    """
+    not_started / in_progress / submitted / returned, plus "missing" when
+    overdue.  Overdue means past the student's own due date: an extension's
+    if they have one.  Without a submission, pass ``due_at`` for a student
+    with an extension.
+    """
     if sub is None or sub.status == SubmissionStatus.IN_PROGRESS:
         now = now or timezone.now()
-        if assignment.due_at and assignment.due_at < now:
+        due = sub.due_at if sub is not None else (due_at or assignment.due_at)
+        if due and due < now:
             return "missing"
         return "not_started" if sub is None else SubmissionStatus.IN_PROGRESS
     return sub.status
@@ -45,6 +54,8 @@ class SubmissionSerializer(serializers.ModelSerializer):
     late = serializers.BooleanField(read_only=True)
     state = serializers.SerializerMethodField()
     suggested_grade = serializers.SerializerMethodField()
+    due_at = serializers.DateTimeField(read_only=True)
+    extension_due_at = serializers.SerializerMethodField()
 
     class Meta:
         model = Submission
@@ -52,12 +63,17 @@ class SubmissionSerializer(serializers.ModelSerializer):
             "id", "student", "status", "state", "lab_id", "lab_name", "locked", "late",
             "started_at", "submitted_at", "grade", "feedback", "returned_at",
             "check_results", "check_score", "check_total", "check_error", "checked_at",
-            "suggested_grade",
+            "suggested_grade", "due_at", "extension_due_at",
         ]
         read_only_fields = fields
 
     def get_state(self, obj: Submission) -> str:
         return submission_state(obj, obj.assignment)
+
+    def get_extension_due_at(self, obj: Submission):
+        """The student's own due date when an extension moved it, else None."""
+        due = obj.due_at
+        return _WHEN.to_representation(due) if due and due != obj.assignment.due_at else None
 
     def get_suggested_grade(self, obj: Submission):
         """The grade the checks suggest: their score scaled to the assignment's points."""
@@ -100,6 +116,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
     checks = serializers.JSONField(required=False)
     counts = serializers.SerializerMethodField()
     my_submission = serializers.SerializerMethodField()
+    my_due_at = serializers.SerializerMethodField()
 
     class Meta:
         model = Assignment
@@ -107,7 +124,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
             "id", "course_id", "course_name", "title", "instructions",
             "starter_lab", "starter_lab_id", "starter_device_count", "starter_devices",
             "due_at", "points", "checks", "checks_visible", "status", "published_at",
-            "counts", "my_submission", "created_at", "updated_at",
+            "counts", "my_submission", "my_due_at", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "published_at", "created_at", "updated_at"]
 
@@ -160,6 +177,14 @@ class AssignmentSerializer(serializers.ModelSerializer):
     def get_counts(self, obj: Assignment):
         """Filled in by the view for managers (needs the course roster)."""
         return self.context.get("counts", {}).get(obj.pk)
+
+    def get_my_due_at(self, obj: Assignment):
+        """A student's own due date (an extension's, if they have one); None for managers."""
+        my_due = self.context.get("my_due")
+        if my_due is None:
+            return None
+        due = my_due.get(obj.pk, obj.due_at)
+        return _WHEN.to_representation(due) if due else None
 
     def get_my_submission(self, obj: Assignment):
         mine = self.context.get("mine")

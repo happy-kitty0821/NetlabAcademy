@@ -6,18 +6,22 @@ Courses and enrolment, mounted at /api/v1/courses/.
 
 from django.urls import path
 
+from .announcement_views import AnnouncementDetailView, AnnouncementListCreateView
 from .assignment_views import (
     AssignmentCheckView,
     AssignmentDetailView,
+    AssignmentDuplicateView,
     AssignmentListCreateView,
     AssignmentStartView,
     AssignmentSubmitView,
     AssignmentUnsubmitView,
+    ExtensionView,
     SubmissionCheckView,
     SubmissionListView,
     SubmissionReturnView,
 )
 from .dashboard_views import DashboardView
+from .gradebook_views import GradebookView
 from .views import (
     AdminBulkEnrolView,
     AdminCourseListView,
@@ -63,4 +67,18 @@ urlpatterns = [
         SubmissionCheckView.as_view(),
         name="submission-check",
     ),
+    path(
+        "assignments/<uuid:assignment_id>/duplicate/",
+        AssignmentDuplicateView.as_view(),
+        name="assignment-duplicate",
+    ),
+    path(
+        "assignments/<uuid:assignment_id>/submissions/<uuid:student_id>/extension/",
+        ExtensionView.as_view(),
+        name="submission-extension",
+    ),
+    # ── Gradebook and announcements
+    path("<uuid:course_id>/gradebook/", GradebookView.as_view(), name="course-gradebook"),
+    path("<uuid:course_id>/announcements/", AnnouncementListCreateView.as_view(), name="announcement-list"),
+    path("announcements/<uuid:announcement_id>/", AnnouncementDetailView.as_view(), name="announcement-detail"),
 ]

@@ -13,6 +13,9 @@ Assignments, mounted under /api/v1/courses/.
     POST   assignments/<id>/unsubmit/               student: take it back to keep working
     GET    assignments/<id>/submissions/            managers: every enrolled student's work
     POST   assignments/<id>/submissions/<user>/return/  managers: grade, feedback, hand back
+    POST   assignments/<id>/duplicate/              managers: copy it (as a draft) to this or another course
+    PUT    assignments/<id>/submissions/<user>/extension/  managers: a later due date for one student
+    DELETE assignments/<id>/submissions/<user>/extension/  managers: take the extension back
 
 Students see published assignments of courses they're enrolled in; drafts
 and other courses' assignments are 404 for them.
@@ -26,7 +29,7 @@ from django.db import transaction
 from django.db.models import F
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -48,8 +51,12 @@ from .models import (
     AssignmentStatus,
     Course,
     CourseStatus,
+    Extension,
     Submission,
     SubmissionStatus,
+    effective_due_at,
+    extension_dates,
+    prime_due_dates,
 )
 from .serializers import PersonSerializer, can_manage
 from .views import managed_course, visible_course
@@ -86,11 +93,13 @@ def _context(request, course: Course, assignments) -> dict:
     if can_manage(request.user, course):
         context["counts"] = _counts(course, assignments)
     else:
-        context["mine"] = {
-            s.assignment_id: s
-            for s in Submission.objects.filter(student=request.user, assignment__in=assignments)
-            .select_related("lab", "assignment__course")
-        }
+        mine = list(Submission.objects.filter(student=request.user, assignment__in=assignments)
+                    .select_related("lab", "assignment__course"))
+        prime_due_dates(mine)
+        context["mine"] = {s.assignment_id: s for s in mine}
+        extended = extension_dates([a.pk for a in assignments], [request.user.pk])
+        context["my_due"] = {
+            a.pk: effective_due_at(a, extended.get((a.pk, request.user.pk))) for a in assignments}
     return context
 
 
@@ -291,6 +300,8 @@ class SubmissionListView(APIView):
             s.student_id: s
             for s in assignment.submissions.select_related("lab", "student", "assignment__course")
         }
+        prime_due_dates(subs.values())
+        extended = extension_dates([assignment.pk])
         now = timezone.now()
         rows = []
         enrollments = assignment.course.enrollments.select_related("student").order_by(
@@ -300,16 +311,18 @@ class SubmissionListView(APIView):
             if sub is not None:
                 rows.append(SubmissionSerializer(sub, context={"request": request}).data)
                 continue
+            due = effective_due_at(assignment, extended.get((assignment.pk, enrollment.student_id)))
             rows.append({
                 "id": None,
                 "student": PersonSerializer(enrollment.student).data,
                 "status": "not_started",
-                "state": submission_state(None, assignment, now),
+                "state": submission_state(None, assignment, now, due),
                 "lab_id": None, "lab_name": None, "locked": False, "late": False,
                 "started_at": None, "submitted_at": None,
                 "grade": None, "feedback": "", "returned_at": None,
                 "check_results": [], "check_score": None, "check_total": None,
                 "check_error": "", "checked_at": None, "suggested_grade": None,
+                "due_at": due, "extension_due_at": due if due != assignment.due_at else None,
             })
         return Response(rows)
 
@@ -353,3 +366,91 @@ class SubmissionReturnView(APIView):
         sub.assignment = assignment
         notices.work_returned(sub, request.user)
         return Response(_submission_data(request, sub))
+
+
+# ── Reuse and extensions ──────────────────────────────────────────────────────
+
+class AssignmentDuplicateView(APIView):
+    """
+    Copy an assignment, as a draft, to the same course or another course the
+    caller manages: instructions, starting lab, points, due date and checks.
+    Students' work is not copied.
+
+    Body (all optional): ``course_id`` (default: the same course), ``title``
+    (default: the same title, with " (copy)" in the same course).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, assignment_id):
+        source = managed_assignment(request.user, assignment_id)
+        course_id = request.data.get("course_id") or source.course_id
+        course = managed_course(request.user, course_id, "set assignments for")
+        if course.status == CourseStatus.ARCHIVED:
+            raise ValidationError({"course_id": ["That course is archived. Restore it first."]})
+        same = course.pk == source.course_id
+        title = str(request.data.get("title") or "").strip()
+        if not title:
+            title = f"{source.title} (copy)" if same else source.title
+        if len(title) > 200:
+            raise ValidationError({"title": ["Keep the title under 200 characters."]})
+        copy_ = Assignment.objects.create(
+            course=course,
+            title=title,
+            instructions=source.instructions,
+            starter_lab=source.starter_lab,
+            starter_topology=copy.deepcopy(source.starter_topology),
+            due_at=source.due_at,
+            points=source.points,
+            checks=copy.deepcopy(source.checks),
+            checks_visible=source.checks_visible,
+            status=AssignmentStatus.DRAFT,
+            created_by=request.user,
+        )
+        return Response(_serialize(request, _assignment_queryset().get(pk=copy_.pk)),
+                        status=status.HTTP_201_CREATED)
+
+
+class ExtensionView(APIView):
+    """A later due date for one student (PUT ``{"due_at": ...}``), or none (DELETE)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _target(self, request, assignment_id, student_id):
+        assignment = managed_assignment(request.user, assignment_id)
+        enrollment = assignment.course.enrollments.filter(student_id=student_id).first()
+        if enrollment is None:
+            raise NotFound("That student isn't in this course.")
+        return assignment, enrollment.student_id
+
+    def _row(self, request, assignment, student_id):
+        sub = (assignment.submissions.select_related("lab", "student", "assignment__course")
+               .filter(student_id=student_id).first())
+        due = effective_due_at(
+            assignment, extension_dates([assignment.pk], [student_id]).get((assignment.pk, student_id)))
+        if sub is not None:
+            return SubmissionSerializer(sub, context={"request": request}).data
+        return {"student_id": str(student_id), "state": submission_state(None, assignment, None, due),
+                "due_at": due, "extension_due_at": due if due != assignment.due_at else None}
+
+    def put(self, request, assignment_id, student_id):
+        assignment, student_id = self._target(request, assignment_id, student_id)
+        if assignment.due_at is None:
+            raise ValidationError({"due_at": ["This assignment has no due date, so there's nothing to extend."]})
+        field = serializers.DateTimeField()
+        try:
+            due_at = field.to_internal_value(request.data.get("due_at"))
+        except serializers.ValidationError:
+            raise ValidationError({"due_at": ["Choose the new due date and time."]}) from None
+        if due_at <= assignment.due_at:
+            raise ValidationError({"due_at": ["Pick a time after the assignment's due date."]})
+        Extension.objects.update_or_create(
+            assignment=assignment, student_id=student_id,
+            defaults={"due_at": due_at, "granted_by": request.user})
+        notices.extension_granted(assignment, student_id, request.user)
+        return Response(self._row(request, assignment, student_id))
+
+    def delete(self, request, assignment_id, student_id):
+        assignment, student_id = self._target(request, assignment_id, student_id)
+        Extension.objects.filter(assignment=assignment, student_id=student_id).delete()
+        return Response(self._row(request, assignment, student_id))

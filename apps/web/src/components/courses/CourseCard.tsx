@@ -15,7 +15,7 @@ export function CourseBanner({ course, className = "h-16" }: { course: Course; c
   }));
   return (
     <div aria-hidden="true" className={"relative overflow-hidden " + className}
-      style={{ background: `linear-gradient(120deg, hsl(${hue} 70% 94%), hsl(${(hue + 40) % 360} 75% 88%))` }}>
+      style={{ background: `hsl(${hue} 45% 93%)` }}>
       <svg viewBox="0 0 100 80" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
         {nodes.slice(1).map((n, i) => (
           <line key={i} x1={nodes[i].x} y1={nodes[i].y} x2={n.x} y2={n.y}

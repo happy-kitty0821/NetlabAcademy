@@ -12,7 +12,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   Archive, ArchiveRestore, ArrowLeft, BookOpen, Check, Copy, KeyRound,
-  Link2, LogOut, Mail, Pencil, RefreshCw, Search, ShieldCheck, Trash2, UserMinus,
+  Link2, LogOut, Mail, Pencil, RefreshCw, Search, ShieldCheck, Table2, Trash2, UserMinus,
   UserPlus, UserRound, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -25,6 +25,7 @@ import {
 import { errorText, fieldErrors } from "@/lib/users-api";
 import { CourseBanner } from "./CourseCard";
 import { CourseFormDialog } from "./CourseDialogs";
+import { Announcements } from "./Announcements";
 import { AssignmentsSection } from "./assignments/AssignmentsSection";
 
 type Notice = { kind: "ok" | "error"; text: string } | null;
@@ -172,7 +173,7 @@ export function CourseDetail() {
       {/* Header */}
       <section className="overflow-hidden rounded-xl border border-line bg-panel">
         <CourseBanner course={course} className="h-20" />
-        <div className="flex flex-wrap items-start justify-between gap-4 p-5">
+        <div className="flex flex-col gap-4 p-5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
               {course.code && <span className="font-mono text-accent">{course.code}</span>}
@@ -214,6 +215,10 @@ export function CourseDetail() {
           <div className="flex flex-wrap gap-2">
             {course.can_manage ? (
               <>
+                <Button as="a" size="sm" href={`/courses/${course.id}/gradebook`} data-ripple
+                  onClick={(e) => { e.preventDefault(); router.push(`/courses/${course.id}/gradebook`); }}>
+                  <Table2 size={13} aria-hidden="true" /> Gradebook
+                </Button>
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
                   <Pencil size={13} aria-hidden="true" /> Edit
                 </Button>
@@ -251,6 +256,7 @@ export function CourseDetail() {
       {course.can_manage ? (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_19rem]">
           <div className="min-w-0 space-y-4">
+            <Announcements course={course} />
             <AssignmentsSection course={course} />
             <Roster course={course} onCountChange={(n) => setCourse((c) => (c ? { ...c, student_count: n } : c))} />
           </div>
@@ -260,7 +266,10 @@ export function CourseDetail() {
               on ? "Students can join with the code again." : "Joining is closed. The code no longer works.")} />
         </div>
       ) : (
-        <AssignmentsSection course={course} />
+        <>
+          <Announcements course={course} />
+          <AssignmentsSection course={course} />
+        </>
       )}
 
       {editing && (

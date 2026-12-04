@@ -212,6 +212,97 @@ class Submission(models.Model):
         return self.status == SubmissionStatus.SUBMITTED
 
     @property
+    def due_at(self):
+        """This student's due date: their extension's if they have one.
+
+        Views that list many submissions set ``_due_at`` up front (see
+        ``extension_dates``) so this doesn't query once per row.
+        """
+        if not hasattr(self, "_due_at"):
+            self._due_at = student_due_at(self.assignment, self.student_id)
+        return self._due_at
+
+    @property
     def late(self) -> bool:
-        due = self.assignment.due_at
+        due = self.due_at
         return bool(due and self.submitted_at and self.submitted_at > due)
+
+
+class Extension(models.Model):
+    """A later due date for one student on one assignment."""
+
+    assignment = models.ForeignKey(Assignment, on_delete=models.CASCADE, related_name="extensions")
+    student = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="extensions")
+    due_at = models.DateTimeField()
+    granted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["assignment", "student"], name="unique_extension"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.student} — {self.assignment} until {self.due_at:%Y-%m-%d %H:%M}"
+
+
+def extension_dates(assignment_ids, student_ids=None) -> dict:
+    """{(assignment_id, student_id): extended due date} for these assignments."""
+    qs = Extension.objects.filter(assignment_id__in=list(assignment_ids))
+    if student_ids is not None:
+        qs = qs.filter(student_id__in=list(student_ids))
+    return {(a, s): due for a, s, due in qs.values_list("assignment_id", "student_id", "due_at")}
+
+
+def prime_due_dates(subs) -> None:
+    """Set each submission's ``due_at`` (extensions included) with one query."""
+    subs = [s for s in subs if s is not None]
+    dates = extension_dates({s.assignment_id for s in subs}, {s.student_id for s in subs})
+    for s in subs:
+        s._due_at = effective_due_at(s.assignment, dates.get((s.assignment_id, s.student_id)))
+
+
+def effective_due_at(assignment: Assignment, extended):
+    """The later of the assignment's due date and an extension's.
+
+    An extension only ever gives more time: if the assignment's own date is
+    moved past it, the assignment's date wins.  With no due date on the
+    assignment there's nothing to extend.
+    """
+    if assignment.due_at is None:
+        return None
+    return max(extended, assignment.due_at) if extended else assignment.due_at
+
+
+def student_due_at(assignment: Assignment, student_id):
+    """When ``student_id``'s work on ``assignment`` is due (None: no due date)."""
+    if assignment.due_at is None:
+        return None
+    extended = Extension.objects.filter(
+        assignment=assignment, student_id=student_id).values_list("due_at", flat=True).first()
+    return effective_due_at(assignment, extended)
+
+
+# ── Announcements ─────────────────────────────────────────────────────────────
+
+class Announcement(models.Model):
+    """A message from the instructor to everyone in a course."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="announcements")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    title = models.CharField(max_length=200)
+    body = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["course", "-created_at"], name="announce_course_created")]
+
+    def __str__(self) -> str:
+        return self.title
