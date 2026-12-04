@@ -15,20 +15,22 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  ArrowLeft, CalendarClock, CheckCircle2, ClipboardList, ExternalLink, FlaskConical,
-  MessageSquareText, Pencil, Play, Send, Trash2, Undo2, UserRound,
+  ArrowLeft, CalendarClock, CheckCircle2, ClipboardList, ExternalLink, FlaskConical, Gauge,
+  MessageSquareText, Pencil, Play, RefreshCw, Send, Trash2, Undo2, UserRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import {
-  deleteAssignment, dueRelative, formatDue, formatWhen, getAssignment, listSubmissions,
-  returnSubmission, startAssignment, submissionStateOf, submitAssignment, unsubmitAssignment,
-  updateAssignment, workspaceHref, type Assignment, type Submission, type SubmissionState,
+  checkMyWork, deleteAssignment, dueRelative, formatDue, formatWhen, getAssignment, listSubmissions,
+  rerunChecks, returnSubmission, startAssignment, submissionStateOf, submitAssignment,
+  unsubmitAssignment, updateAssignment, workspaceHref,
+  type Assignment, type Submission, type SubmissionState,
 } from "@/lib/assignments-api";
 import { getCourse, type Course } from "@/lib/courses-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
 import { AssignmentFormDialog } from "./AssignmentFormDialog";
+import { CheckResults, ChecksEditor } from "./Checks";
 import { StateChip } from "./StateChip";
 
 type Notice = { kind: "ok" | "error"; text: string } | null;
@@ -201,6 +203,8 @@ export function AssignmentDetail() {
         </div>
       )}
 
+      {manager && <ChecksEditor assignment={assignment} onSaved={setAssignment} />}
+
       {manager ? (
         <Submissions assignment={assignment} onChanged={() => void getAssignment(assignment.id).then(setAssignment)} />
       ) : (
@@ -297,6 +301,10 @@ function MyWork({ assignment, archived, onChange }: {
         )}
       </div>
 
+      {assignment.checks.length > 0 && sub && hasLab && (
+        <MyChecks assignment={assignment} submission={sub} archived={archived} onChange={onChange} />
+      )}
+
       {sub?.returned_at && sub.feedback && (
         <figure className="mt-4 rounded-lg border-l-4 border-violet-300 bg-overlay px-4 py-3">
           <figcaption className="mb-1 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
@@ -333,6 +341,64 @@ function MyWork({ assignment, archived, onChange }: {
       )}
       {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
     </section>
+  );
+}
+
+function MyChecks({ assignment, submission, archived, onChange }: {
+  assignment: Assignment;
+  submission: Submission;
+  archived: boolean;
+  onChange: (sub: Submission) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const total = assignment.checks.reduce((sum, c) => sum + c.points, 0);
+
+  async function run() {
+    setBusy(true);
+    setError(null);
+    try {
+      onChange(await checkMyWork(assignment.id));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-4 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="flex flex-1 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">
+          <Gauge size={13} aria-hidden="true" /> Automatic checks
+          <span className="font-normal normal-case">({assignment.checks.length}, {total} pts)</span>
+        </h3>
+        {assignment.checks_visible && !archived && (
+          <Button size="sm" variant="secondary" disabled={busy} loading={busy} onClick={() => void run()}>
+            <RefreshCw size={13} aria-hidden="true" /> Check my work
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-fg-muted">
+        {assignment.checks_visible
+          ? <>The checks run on your <strong>saved</strong> lab: save it in the workspace, and run{" "}
+              <code className="rounded bg-overlay px-1">write memory</code> on routers and switches first.
+              They run again when you turn it in.</>
+          : "Your instructor's checks run on your saved lab when you turn it in. You'll see the results when your work is returned."}
+      </p>
+      {submission.checked_at ? (
+        <CheckResults assignment={assignment} submission={submission} />
+      ) : assignment.checks_visible && (
+        <ul className="space-y-1 text-sm text-fg">
+          {assignment.checks.map((c) => (
+            <li key={c.id} className="flex gap-2"><span className="text-fg-subtle">•</span>
+              <span className="flex-1">{c.label}</span>
+              <span className="text-xs tabular-nums text-fg-muted">{c.points} pts</span></li>
+          ))}
+        </ul>
+      )}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    </div>
   );
 }
 
@@ -407,6 +473,7 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                 <th className="py-2 pr-3 font-medium">Student</th>
                 <th className="py-2 pr-3 font-medium">Status</th>
                 <th className="py-2 pr-3 font-medium whitespace-nowrap">Turned in</th>
+                {assignment.checks.length > 0 && <th className="py-2 pr-3 text-right font-medium">Checks</th>}
                 <th className="py-2 pr-3 text-right font-medium">Grade</th>
                 <th className="py-2 font-medium"><span className="sr-only">Actions</span></th>
               </tr>
@@ -420,6 +487,16 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                   </td>
                   <td className="py-2.5 pr-3"><StateChip state={r.state} late={r.late} /></td>
                   <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatWhen(r.submitted_at)}</td>
+                  {assignment.checks.length > 0 && (
+                    <td className="py-2.5 pr-3 text-right tabular-nums">
+                      {r.checked_at ? (
+                        <span title={`Checked ${formatWhen(r.checked_at)}`}
+                          className={r.check_score === r.check_total ? "font-medium text-ok" : "text-fg"}>
+                          {r.check_score}/{r.check_total}
+                        </span>
+                      ) : <span className="text-fg-subtle">—</span>}
+                    </td>
+                  )}
                   <td className="py-2.5 pr-3 text-right tabular-nums">
                     {r.grade !== null ? <span className="font-semibold text-fg">{r.grade}<span className="font-normal text-fg-muted">/{assignment.points}</span></span> : <span className="text-fg-subtle">—</span>}
                   </td>
@@ -447,7 +524,7 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                 </tr>
               ))}
               {shown.length === 0 && (
-                <tr><td colSpan={5} className="py-8 text-center text-sm text-fg-muted">Nothing here.</td></tr>
+                <tr><td colSpan={assignment.checks.length > 0 ? 6 : 5} className="py-8 text-center text-sm text-fg-muted">Nothing here.</td></tr>
               )}
             </tbody>
           </table>
@@ -456,6 +533,10 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
 
       {reviewing && (
         <GradeDialog assignment={assignment} submission={reviewing} onClose={() => setReviewing(null)}
+          onChecked={(updated) => {
+            setRows((list) => (list ?? []).map((r) => (r.student.id === updated.student.id ? updated : r)));
+            setReviewing(updated);
+          }}
           onReturned={(updated) => {
             setRows((list) => (list ?? []).map((r) => (r.student.id === updated.student.id ? updated : r)));
             setReviewing(null);
@@ -466,17 +547,36 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
   );
 }
 
-function GradeDialog({ assignment, submission, onClose, onReturned }: {
+function GradeDialog({ assignment, submission, onClose, onReturned, onChecked }: {
   assignment: Assignment;
   submission: Submission;
   onClose: () => void;
   onReturned: (s: Submission) => void;
+  onChecked: (s: Submission) => void;
 }) {
-  const [grade, setGrade] = useState(submission.grade === null ? "" : String(submission.grade));
+  // Not graded yet: start from the grade the checks suggest.
+  const [grade, setGrade] = useState(
+    submission.grade !== null ? String(submission.grade)
+      : submission.suggested_grade !== null ? String(submission.suggested_grade) : "");
+  const [checking, setChecking] = useState(false);
   const [feedback, setFeedback] = useState(submission.feedback);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const name = submission.student.full_name || submission.student.email;
+
+  async function recheck() {
+    setChecking(true);
+    setErrors({});
+    try {
+      const updated = await rerunChecks(assignment.id, submission.student.id);
+      onChecked(updated);
+      if (submission.grade === null && updated.suggested_grade !== null) setGrade(String(updated.suggested_grade));
+    } catch (err) {
+      setErrors({ form: errorText(err) });
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -514,6 +614,21 @@ function GradeDialog({ assignment, submission, onClose, onReturned }: {
           </a>
         )}
       </div>
+      {assignment.checks.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <span className={LABEL + " flex-1"}>Automatic checks</span>
+            <button type="button" onClick={() => void recheck()} disabled={checking}
+              className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-overlay disabled:opacity-60">
+              <RefreshCw size={12} className={checking ? "animate-spin" : ""} aria-hidden="true" />
+              {checking ? "Checking…" : submission.checked_at ? "Run again" : "Run checks"}
+            </button>
+          </div>
+          {submission.checked_at
+            ? <CheckResults assignment={assignment} submission={submission} devices={assignment.starter_devices} />
+            : <p className="text-xs text-fg-muted">The checks haven&apos;t run on this lab yet.</p>}
+        </div>
+      )}
       <label className="flex flex-col gap-1">
         <span className={LABEL}>Grade (out of {assignment.points})</span>
         <div className="flex items-center gap-2">
@@ -521,6 +636,13 @@ function GradeDialog({ assignment, submission, onClose, onReturned }: {
             onChange={(e) => { setGrade(e.target.value); setErrors({}); }} className={FIELD + " w-28 text-lg font-semibold tabular-nums"}
             aria-invalid={errors.grade ? true : undefined} />
           <span className="text-sm text-fg-muted">/ {assignment.points}</span>
+          {submission.suggested_grade !== null && (
+            <button type="button" onClick={() => setGrade(String(submission.suggested_grade))}
+              className="ml-auto text-xs text-accent hover:underline"
+              title="The checks' points scaled to the assignment's points">
+              Checks suggest {submission.suggested_grade}
+            </button>
+          )}
         </div>
         {errors.grade && <span role="alert" className="text-[11px] text-danger">{errors.grade}</span>}
       </label>

@@ -135,6 +135,10 @@ class Assignment(models.Model):
     starter_topology = models.JSONField(default=dict, blank=True)
     due_at = models.DateTimeField(null=True, blank=True)
     points = models.PositiveIntegerField(default=100)
+    # Automatic checks (apps.courses.checks): run on a student's saved lab
+    # when they turn it in, and before that if ``checks_visible``.
+    checks = models.JSONField(default=list, blank=True)
+    checks_visible = models.BooleanField(default=True)
     status = models.CharField(
         max_length=10, choices=AssignmentStatus.choices, default=AssignmentStatus.DRAFT)
     published_at = models.DateTimeField(null=True, blank=True)
@@ -185,6 +189,13 @@ class Submission(models.Model):
     returned_at = models.DateTimeField(null=True, blank=True)
     graded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    # The last run of the assignment's automatic checks on this lab:
+    # [{id, passed, earned, detail}], points earned of the checks' total.
+    check_results = models.JSONField(default=list, blank=True)
+    check_score = models.PositiveIntegerField(null=True, blank=True)
+    check_total = models.PositiveIntegerField(null=True, blank=True)
+    check_error = models.CharField(max_length=300, blank=True, default="")
+    checked_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["started_at"]

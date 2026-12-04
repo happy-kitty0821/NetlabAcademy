@@ -14,6 +14,67 @@ export type SubmissionStatus = "in_progress" | "submitted" | "returned";
 /** Where a student stands: adds "not_started", and "missing" when overdue and not turned in. */
 export type SubmissionState = "not_started" | "missing" | SubmissionStatus;
 
+// ── Automatic checks ─────────────────────────────────────────────────────────
+
+export type CheckKind = "ping" | "show" | "config" | "address";
+
+/**
+ * One automatic check.  The course's managers get every field; students
+ * only get ``id``, ``label`` (filled in from the check when it has none)
+ * and ``points``.
+ */
+export interface AssignmentCheck {
+  id: string;
+  kind?: CheckKind;
+  /** Device id in the starting lab. */
+  device?: string;
+  points: number;
+  label: string;
+  /** ping: reach | fail; show: contains | absent; config: present | absent. */
+  expect?: string;
+  target?: string;
+  command?: string;
+  text?: string;
+  line?: string;
+  address?: string;
+  gateway?: string;
+}
+
+export interface CheckResult {
+  id: string;
+  passed: boolean;
+  earned: number;
+  detail: string;
+}
+
+export interface StarterDevice {
+  id: string;
+  hostname: string;
+  model: "host" | "switch" | "router";
+}
+
+/** What the check looks for, in words (as the server describes it). */
+export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]): string {
+  const name = devices.find((d) => d.id === check.device)?.hostname ?? check.device ?? "?";
+  switch (check.kind) {
+    case "ping":
+      return `${name} ${check.expect === "fail" ? "can't ping" : "can ping"} ${check.target}`;
+    case "show":
+      return `“${check.command}” on ${name} ${check.expect === "absent" ? "doesn't show" : "shows"} “${check.text}”`;
+    case "config":
+      return `${name}'s configuration ${check.expect === "absent" ? "doesn't have" : "has"} “${check.line}”`;
+    case "address":
+      return `${name} has address ${check.address}${check.gateway ? ` and gateway ${check.gateway}` : ""}`;
+    default:
+      return check.label;
+  }
+}
+
+/** The label students see: the instructor's, or the description. */
+export function checkLabel(check: AssignmentCheck, devices: StarterDevice[]): string {
+  return check.label || describeCheck(check, devices);
+}
+
 export interface Submission {
   /** null for a student who hasn't started (in the instructor's list). */
   id: string | null;
@@ -31,6 +92,18 @@ export interface Submission {
   grade: number | null;
   feedback: string;
   returned_at: string | null;
+  /**
+   * The last run of the automatic checks on the saved lab.  Students see
+   * these when the instructor lets them check their work, or once returned.
+   */
+  check_results: CheckResult[];
+  check_score: number | null;
+  check_total: number | null;
+  /** Set when the lab couldn't be started for the checks. */
+  check_error: string;
+  checked_at: string | null;
+  /** Managers only: the checks' score scaled to the assignment's points. */
+  suggested_grade: number | null;
 }
 
 export interface AssignmentCounts {
@@ -50,6 +123,11 @@ export interface Assignment {
   starter_device_count: number;
   due_at: string | null;
   points: number;
+  checks: AssignmentCheck[];
+  /** Students may run the checks before turning in ("Check my work"). */
+  checks_visible: boolean;
+  /** The starting lab's devices, which checks name (managers only). */
+  starter_devices: StarterDevice[];
   status: AssignmentStatus;
   published_at: string | null;
   /** The course's managers only. */
@@ -67,6 +145,8 @@ export interface AssignmentInput {
   starter_lab_id?: string | null;
   due_at?: string | null;
   points?: number;
+  checks?: Omit<AssignmentCheck, "id">[] | AssignmentCheck[];
+  checks_visible?: boolean;
   status?: AssignmentStatus;
 }
 
@@ -107,6 +187,18 @@ export function submitAssignment(id: string): Promise<Submission> {
 
 export function unsubmitAssignment(id: string): Promise<Submission> {
   return apiFetch<Submission>(`/courses/assignments/${id}/unsubmit/`, { method: "POST" });
+}
+
+/** Run the checks on the student's saved lab ("Check my work"). */
+export function checkMyWork(id: string): Promise<Submission> {
+  return apiFetch<Submission>(`/courses/assignments/${id}/check/`, { method: "POST" });
+}
+
+/** The instructor runs the checks again on a student's saved lab. */
+export function rerunChecks(id: string, studentId: string): Promise<Submission> {
+  return apiFetch<Submission>(`/courses/assignments/${id}/submissions/${studentId}/check/`, {
+    method: "POST",
+  });
 }
 
 export function listSubmissions(id: string): Promise<Submission[]> {

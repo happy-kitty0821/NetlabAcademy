@@ -402,8 +402,12 @@ class SimulationSession:
 _sessions: dict[str, SimulationSession] = {}
 
 
-def create_session(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSession:
-    """Create a new simulation session from a topology document."""
+def boot_lab(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSession:
+    """
+    Start a lab the way Start does (every device boots with what it kept),
+    without registering it as a live session.  Used directly for automatic
+    checks, which run a student's saved lab and throw it away.
+    """
     topology = build_topology_from_document(topology_doc)
     # A lab runs for as long as the student works in it: keep the newest
     # events (the packet trace reads them incrementally) instead of
@@ -412,16 +416,43 @@ def create_session(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSe
     # switches (PortFast and Rapid PVST+ agreement skip the wait).
     sim = Simulation(topology, seed=seed, max_trace=LIVE_TRACE_LIMIT, rolling_trace=True,
                      stp_timers=True)
-    session_id = str(uuid.uuid4())
     session = SimulationSession(
-        id=session_id,
+        id=str(uuid.uuid4()),
         simulation=sim,
         topology_doc=topology_doc,
         seed=seed,
     )
     _boot_devices(session)
-    _sessions[session_id] = session
     return session
+
+
+def create_session(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSession:
+    """Create a new simulation session from a topology document."""
+    session = boot_lab(topology_doc, seed)
+    _sessions[session.id] = session
+    return session
+
+
+def device_models(session: SimulationSession) -> dict[str, str]:
+    """Each device's model ("host", "switch", "router"), by device id."""
+    return {dev_id: dev.model.value for dev_id, dev in session.simulation.topology.devices.items()}
+
+
+def run_device_command(session: SimulationSession, device_id: str, command: str) -> str:
+    """
+    Run one command on a device as an administrator would, already past
+    any console login and in privileged EXEC on a router or switch (a PC
+    has its command prompt).  For automatic checks: the CLI session is
+    not kept and nothing is added to the device's console.
+    """
+    from simulator_core.cli import CLISession, CLIMode
+    if device_id not in session.simulation.topology.devices:
+        raise KeyError(f"Device {device_id!r} not found in simulation.")
+    cli = CLISession(device_id=device_id, simulation=session.simulation)
+    cli._session_started = True
+    if session.simulation.topology.devices[device_id].model != DeviceModel.HOST:
+        cli.mode = CLIMode.PRIV_EXEC
+    return cli.execute(command)
 
 
 def _boot_devices(session: SimulationSession) -> None:
