@@ -202,14 +202,24 @@ class AdminUserSerializer(serializers.ModelSerializer):
     """
 
     full_name = serializers.CharField(read_only=True)
+    courses = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             "id", "email", "first_name", "last_name", "full_name",
-            "role", "status", "date_joined", "last_login",
+            "role", "status", "date_joined", "last_login", "courses",
         ]
         read_only_fields = ["id", "email", "date_joined", "last_login"]
+
+    def get_courses(self, obj) -> list[dict]:
+        """The courses a student is enrolled in (empty for everyone else)."""
+        if obj.role != Role.STUDENT:
+            return []
+        return [
+            {"id": str(e.course_id), "name": e.course.name, "code": e.course.code}
+            for e in obj.enrollments.all()
+        ]
 
     def update(self, instance, validated_data):
         acting = self.context["request"].user
@@ -236,6 +246,14 @@ class AdminUserSerializer(serializers.ModelSerializer):
                         {"role": "At least one active administrator is required."}
                     )
             return super().update(instance, validated_data)
+
+
+class BulkStatusSerializer(serializers.Serializer):
+    """Activate or deactivate many accounts at once."""
+
+    user_ids = serializers.ListField(
+        child=serializers.UUIDField(), min_length=1, max_length=500)
+    status = serializers.ChoiceField(choices=[AccountStatus.ACTIVE, AccountStatus.SUSPENDED])
 
 
 class AdminUserCreateSerializer(serializers.ModelSerializer):

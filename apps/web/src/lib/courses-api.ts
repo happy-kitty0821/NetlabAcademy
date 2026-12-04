@@ -6,7 +6,7 @@
  */
 
 import { apiFetch } from "./api";
-import { listUsers } from "./users-api";
+import { listUsers, type BulkSkip } from "./users-api";
 import type { AdminUser, PaginatedResponse, Role } from "@/types/api";
 
 export type CourseStatus = "active" | "archived";
@@ -126,6 +126,47 @@ export function listAllCourses(filters: AdminCourseFilters = {}): Promise<Pagina
   if (filters.page && filters.page > 1) params.set("page", String(filters.page));
   const query = params.toString();
   return apiFetch<PaginatedResponse<Course>>(`/courses/admin/${query ? `?${query}` : ""}`);
+}
+
+/** Every course, all pages, active ones first (admins only). */
+export async function listEveryCourse(): Promise<Course[]> {
+  const courses: Course[] = [];
+  for (let page = 1; ; page++) {
+    const res = await listAllCourses({ page });
+    courses.push(...res.results);
+    if (!res.next) break;
+  }
+  return courses.sort((a, b) =>
+    (a.status === b.status ? 0 : a.status === "active" ? -1 : 1) || courseLabel(a).localeCompare(courseLabel(b)));
+}
+
+/** "NET101 · CCNA 1", or just the name when there's no code. */
+export function courseLabel(course: { name: string; code: string }): string {
+  return course.code ? `${course.code} · ${course.name}` : course.name;
+}
+
+type CourseRef = { id: string; name: string; code: string };
+
+export interface BulkEnrolResult {
+  course: CourseRef;
+  from_course: CourseRef | null;
+  enrolled: number;
+  already_enrolled: number;
+  removed: number;
+  skipped: BulkSkip[];
+}
+
+/**
+ * Enrol many students in a course (admins only).  With ``fromCourseId`` they
+ * are moved: removed from that course too.
+ */
+export function bulkEnrol(studentIds: string[], courseId: string, fromCourseId?: string | null): Promise<BulkEnrolResult> {
+  return apiFetch<BulkEnrolResult>("/courses/admin/enrol/", {
+    method: "POST",
+    body: JSON.stringify({
+      student_ids: studentIds, course_id: courseId, from_course_id: fromCourseId ?? null,
+    }),
+  });
 }
 
 export function courseStats(): Promise<CourseStats> {

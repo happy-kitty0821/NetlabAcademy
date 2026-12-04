@@ -16,6 +16,7 @@ from .assignment_views import (
     SubmissionReturnView,
 )
 from .views import (
+    AdminBulkEnrolView,
     AdminCourseListView,
     AdminCourseStatsView,
     CourseDetailView,
@@ -31,6 +32,7 @@ urlpatterns = [
     path("join/", CourseJoinView.as_view(), name="course-join"),
     path("admin/", AdminCourseListView.as_view(), name="course-admin-list"),
     path("admin/stats/", AdminCourseStatsView.as_view(), name="course-admin-stats"),
+    path("admin/enrol/", AdminBulkEnrolView.as_view(), name="course-admin-enrol"),
     path("<uuid:course_id>/", CourseDetailView.as_view(), name="course-detail"),
     path("<uuid:course_id>/join-code/", CourseJoinCodeView.as_view(), name="course-join-code"),
     path("<uuid:course_id>/members/", CourseMembersView.as_view(), name="course-members"),
