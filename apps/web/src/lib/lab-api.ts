@@ -36,6 +36,19 @@ interface LabMeta {
   copy_count: number;
   /** The owner's folder for it (null at the top, and for anyone else's lab). */
   folder: string | null;
+  /** Set when the lab is a student's work for an assignment (seen by them and the course's managers). */
+  assignment: LabAssignment | null;
+}
+
+/** The assignment a lab is a student's work for. */
+export interface LabAssignment {
+  id: string;
+  title: string;
+  course_id: string;
+  course_name: string;
+  status: "in_progress" | "submitted" | "returned";
+  /** Turned in: it can't be saved over until it's unsubmitted or returned. */
+  locked: boolean;
 }
 
 export interface LabSummary extends LabMeta {

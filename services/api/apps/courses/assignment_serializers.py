@@ -1,0 +1,176 @@
+"""
+apps.courses.assignment_serializers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+"""
+
+from __future__ import annotations
+
+import copy
+
+from django.utils import timezone
+from rest_framework import serializers
+
+from apps.labs.models import Lab
+
+from .models import Assignment, AssignmentStatus, Submission, SubmissionStatus
+from .serializers import PersonSerializer, can_manage
+
+
+def empty_canvas() -> dict:
+    return {"nodes": [], "edges": []}
+
+
+def submission_state(sub: Submission | None, assignment: Assignment, now=None) -> str:
+    """not_started / in_progress / submitted / returned, plus "missing" when overdue."""
+    if sub is None or sub.status == SubmissionStatus.IN_PROGRESS:
+        now = now or timezone.now()
+        if assignment.due_at and assignment.due_at < now:
+            return "missing"
+        return "not_started" if sub is None else SubmissionStatus.IN_PROGRESS
+    return sub.status
+
+
+class SubmissionSerializer(serializers.ModelSerializer):
+    """
+    A student's work on an assignment.  ``grade`` and ``feedback`` are only
+    shown to the student once the work has been returned at least once;
+    the course's managers always see them.
+    """
+
+    student = PersonSerializer(read_only=True)
+    lab_id = serializers.UUIDField(source="lab.id", read_only=True, default=None)
+    lab_name = serializers.CharField(source="lab.name", read_only=True, default=None)
+    locked = serializers.BooleanField(read_only=True)
+    late = serializers.BooleanField(read_only=True)
+    state = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Submission
+        fields = [
+            "id", "student", "status", "state", "lab_id", "lab_name", "locked", "late",
+            "started_at", "submitted_at", "grade", "feedback", "returned_at",
+        ]
+        read_only_fields = fields
+
+    def get_state(self, obj: Submission) -> str:
+        return submission_state(obj, obj.assignment)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not can_manage(user, instance.assignment.course) and instance.returned_at is None:
+            data["grade"] = None
+            data["feedback"] = ""
+        return data
+
+
+class AssignmentSerializer(serializers.ModelSerializer):
+    """
+    An assignment.  Managers also get ``counts``; students get
+    ``my_submission`` (their own work, or ``None`` before they start).
+
+    ``starter_lab_id`` picks the lab students start from: one of the
+    caller's own labs or a shared lab, or ``null`` for an empty canvas.
+    Its canvas is copied when chosen.
+    """
+
+    course_id = serializers.UUIDField(source="course.id", read_only=True)
+    course_name = serializers.CharField(source="course.name", read_only=True)
+    starter_lab = serializers.SerializerMethodField()
+    starter_lab_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
+    starter_device_count = serializers.SerializerMethodField()
+    counts = serializers.SerializerMethodField()
+    my_submission = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Assignment
+        fields = [
+            "id", "course_id", "course_name", "title", "instructions",
+            "starter_lab", "starter_lab_id", "starter_device_count",
+            "due_at", "points", "status", "published_at",
+            "counts", "my_submission", "created_at", "updated_at",
+        ]
+        read_only_fields = ["id", "published_at", "created_at", "updated_at"]
+
+    def _user(self):
+        request = self.context.get("request")
+        return getattr(request, "user", None)
+
+    def get_starter_lab(self, obj: Assignment):
+        lab = obj.starter_lab
+        return {"id": str(lab.id), "name": lab.name} if lab else None
+
+    def get_starter_device_count(self, obj: Assignment) -> int:
+        return len((obj.starter_topology or {}).get("nodes", []))
+
+    def get_counts(self, obj: Assignment):
+        """Filled in by the view for managers (needs the course roster)."""
+        return self.context.get("counts", {}).get(obj.pk)
+
+    def get_my_submission(self, obj: Assignment):
+        mine = self.context.get("mine")
+        if mine is None:
+            return None
+        sub = mine.get(obj.pk)
+        if sub is None:
+            return None
+        return SubmissionSerializer(sub, context=self.context).data
+
+    def validate_title(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Give the assignment a title.")
+        return value
+
+    def validate_instructions(self, value: str) -> str:
+        return value.strip()
+
+    def validate_points(self, value: int) -> int:
+        if not 1 <= value <= 1000:
+            raise serializers.ValidationError("Points must be between 1 and 1000.")
+        return value
+
+    def validate_starter_lab_id(self, value):
+        if value is None:
+            return None
+        lab = Lab.objects.visible_to(self._user()).filter(pk=value).first()
+        if lab is None or (lab.owner_id != self._user().pk and not lab.is_shared):
+            raise serializers.ValidationError("Choose one of your labs or a shared lab.")
+        return lab
+
+    def _apply_starter(self, validated_data):
+        if "starter_lab_id" in validated_data:
+            lab = validated_data.pop("starter_lab_id")
+            validated_data["starter_lab"] = lab
+            validated_data["starter_topology"] = (
+                copy.deepcopy(lab.topology) if lab else empty_canvas())
+
+    def _apply_status(self, validated_data, instance=None):
+        published = validated_data.get("status") == AssignmentStatus.PUBLISHED
+        if published and (instance is None or instance.published_at is None):
+            validated_data["published_at"] = timezone.now()
+
+    def create(self, validated_data):
+        self._apply_starter(validated_data)
+        self._apply_status(validated_data)
+        validated_data.setdefault("starter_topology", empty_canvas())
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        self._apply_starter(validated_data)
+        self._apply_status(validated_data, instance)
+        return super().update(instance, validated_data)
+
+
+class GradeSerializer(serializers.Serializer):
+    """Return a student's work: an optional grade (0–points) and feedback."""
+
+    grade = serializers.IntegerField(min_value=0, allow_null=True, required=False)
+    feedback = serializers.CharField(allow_blank=True, required=False, max_length=5000)
+
+    def validate_grade(self, value):
+        points = self.context["assignment"].points
+        if value is not None and value > points:
+            raise serializers.ValidationError(f"The grade can't be more than {points}.")
+        return value

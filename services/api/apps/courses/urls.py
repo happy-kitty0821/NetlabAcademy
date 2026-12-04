@@ -6,6 +6,15 @@ Courses and enrolment, mounted at /api/v1/courses/.
 
 from django.urls import path
 
+from .assignment_views import (
+    AssignmentDetailView,
+    AssignmentListCreateView,
+    AssignmentStartView,
+    AssignmentSubmitView,
+    AssignmentUnsubmitView,
+    SubmissionListView,
+    SubmissionReturnView,
+)
 from .views import (
     AdminCourseListView,
     AdminCourseStatsView,
@@ -29,5 +38,17 @@ urlpatterns = [
         "<uuid:course_id>/members/<uuid:user_id>/",
         CourseMemberDetailView.as_view(),
         name="course-member-detail",
+    ),
+    # ── Assignments
+    path("<uuid:course_id>/assignments/", AssignmentListCreateView.as_view(), name="assignment-list"),
+    path("assignments/<uuid:assignment_id>/", AssignmentDetailView.as_view(), name="assignment-detail"),
+    path("assignments/<uuid:assignment_id>/start/", AssignmentStartView.as_view(), name="assignment-start"),
+    path("assignments/<uuid:assignment_id>/submit/", AssignmentSubmitView.as_view(), name="assignment-submit"),
+    path("assignments/<uuid:assignment_id>/unsubmit/", AssignmentUnsubmitView.as_view(), name="assignment-unsubmit"),
+    path("assignments/<uuid:assignment_id>/submissions/", SubmissionListView.as_view(), name="submission-list"),
+    path(
+        "assignments/<uuid:assignment_id>/submissions/<uuid:student_id>/return/",
+        SubmissionReturnView.as_view(),
+        name="submission-return",
     ),
 ]

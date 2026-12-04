@@ -30,8 +30,16 @@ class LabVisibility(models.TextChoices):
 
 class LabQuerySet(models.QuerySet):
     def visible_to(self, user) -> "LabQuerySet":
-        """Labs ``user`` may open: their own and every shared lab."""
-        return self.filter(Q(owner=user) | Q(visibility=LabVisibility.PUBLIC))
+        """
+        Labs ``user`` may open: their own, every shared lab, and students'
+        assignment labs in courses ``user`` teaches (every course for admins).
+        """
+        visible = Q(owner=user) | Q(visibility=LabVisibility.PUBLIC)
+        if getattr(user, "role", None) == "admin":
+            visible |= Q(assignment_submission__isnull=False)
+        else:
+            visible |= Q(assignment_submission__assignment__course__instructor=user)
+        return self.filter(visible)
 
 
 # How deep folders may nest (a folder at the top is at depth 1).

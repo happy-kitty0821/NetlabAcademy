@@ -6,6 +6,7 @@ DRF serializers for the labs / simulation API.
 
 from __future__ import annotations
 
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 from simulator_core.startup import MAX_CONFIG_TEXT
 
@@ -86,6 +87,14 @@ def _topology_dict(obj: Lab) -> dict:
     return topology if isinstance(topology, dict) else {}
 
 
+def assignment_submission(lab: Lab):
+    """The assignment submission ``lab`` is a student's work for, or ``None``."""
+    try:
+        return lab.assignment_submission
+    except ObjectDoesNotExist:
+        return None
+
+
 class _LabMetaMixin(serializers.Serializer):
     """Owner, sharing and copy details shared by the lab serializers.
 
@@ -117,6 +126,30 @@ class _LabMetaMixin(serializers.Serializer):
         return data
     parent = serializers.SerializerMethodField()
     copy_count = serializers.SerializerMethodField()
+    assignment = serializers.SerializerMethodField()
+
+    def get_assignment(self, obj: Lab):
+        """The assignment this lab is a student's work for, or ``None``.
+
+        Shown to the student and to the course's managers; ``locked`` means
+        it is turned in and can't be changed.
+        """
+        sub = assignment_submission(obj)
+        if sub is None:
+            return None
+        user = self._user()
+        course = sub.assignment.course
+        manager = bool(user and (getattr(user, "role", None) == "admin" or course.instructor_id == user.pk))
+        if not (user and (obj.owner_id == user.pk or manager)):
+            return None
+        return {
+            "id": str(sub.assignment_id),
+            "title": sub.assignment.title,
+            "course_id": str(course.id),
+            "course_name": course.name,
+            "status": sub.status,
+            "locked": sub.locked,
+        }
 
     def _user(self):
         request = self.context.get("request")
@@ -180,6 +213,7 @@ class LabSerializer(_LabMetaMixin, serializers.ModelSerializer):
             "parent_id",
             "copy_count",
             "folder",
+            "assignment",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
@@ -228,6 +262,7 @@ class LabListSerializer(_LabMetaMixin, serializers.ModelSerializer):
             "parent",
             "copy_count",
             "folder",
+            "assignment",
         ]
         read_only_fields = fields
 

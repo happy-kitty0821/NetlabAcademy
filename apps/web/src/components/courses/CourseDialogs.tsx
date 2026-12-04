@@ -17,12 +17,12 @@ import {
 import { errorText, fieldErrors } from "@/lib/users-api";
 import type { AdminUser } from "@/types/api";
 
-const FIELD =
+export const FIELD =
   "w-full rounded-md border border-line bg-panel px-2.5 py-1.5 text-[13px] text-fg outline-none " +
   "focus:border-accent aria-[invalid=true]:border-danger";
-const LABEL = "text-[11px] font-semibold uppercase tracking-wide text-fg-muted";
+export const LABEL = "text-[11px] font-semibold uppercase tracking-wide text-fg-muted";
 
-function DialogFrame({ title, icon: Icon, onClose, onSubmit, children, submit, wide }: {
+export function DialogFrame({ title, icon: Icon, onClose, onSubmit, children, submit, wide }: {
   title: string; icon: React.ElementType; onClose: () => void;
   onSubmit: (e: React.FormEvent) => void; children: React.ReactNode;
   submit: React.ReactNode; wide?: boolean;

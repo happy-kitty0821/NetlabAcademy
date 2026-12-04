@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  Archive, ArchiveRestore, ArrowLeft, BookOpen, Check, ClipboardList, Copy, KeyRound,
+  Archive, ArchiveRestore, ArrowLeft, BookOpen, Check, Copy, KeyRound,
   Link2, LogOut, Mail, Pencil, RefreshCw, Search, ShieldCheck, Trash2, UserMinus,
   UserPlus, UserRound, Users,
 } from "lucide-react";
@@ -25,6 +25,7 @@ import {
 import { errorText, fieldErrors } from "@/lib/users-api";
 import { CourseBanner } from "./CourseCard";
 import { CourseFormDialog } from "./CourseDialogs";
+import { AssignmentsSection } from "./assignments/AssignmentsSection";
 
 type Notice = { kind: "ok" | "error"; text: string } | null;
 
@@ -249,17 +250,17 @@ export function CourseDetail() {
 
       {course.can_manage ? (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_19rem]">
-          <Roster course={course} onCountChange={(n) => setCourse((c) => (c ? { ...c, student_count: n } : c))} />
-          <div className="space-y-4">
-            <JoinCodePanel course={course} busy={busy}
-              onChange={(c) => setCourse(c)}
-              onToggle={(on) => void patch({ join_enabled: on },
-                on ? "Students can join with the code again." : "Joining is closed. The code no longer works.")} />
-            <AssignmentsPlaceholder manager />
+          <div className="min-w-0 space-y-4">
+            <AssignmentsSection course={course} />
+            <Roster course={course} onCountChange={(n) => setCourse((c) => (c ? { ...c, student_count: n } : c))} />
           </div>
+          <JoinCodePanel course={course} busy={busy}
+            onChange={(c) => setCourse(c)}
+            onToggle={(on) => void patch({ join_enabled: on },
+              on ? "Students can join with the code again." : "Joining is closed. The code no longer works.")} />
         </div>
       ) : (
-        <AssignmentsPlaceholder />
+        <AssignmentsSection course={course} />
       )}
 
       {editing && (
@@ -547,22 +548,6 @@ function Roster({ course, onCountChange }: { course: Course; onCountChange: (n: 
           )}
         </ul>
       )}
-    </section>
-  );
-}
-
-function AssignmentsPlaceholder({ manager }: { manager?: boolean }) {
-  return (
-    <section className="flex items-start gap-3 rounded-xl border border-dashed border-line p-4">
-      <ClipboardList size={16} className="mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />
-      <div>
-        <h2 className="text-sm font-semibold text-fg">Assignments</h2>
-        <p className="mt-0.5 text-xs text-fg-muted">
-          {manager
-            ? "Assigning labs to this course's students is coming next."
-            : "Labs your instructor assigns will appear here."}
-        </p>
-      </div>
     </section>
   );
 }
