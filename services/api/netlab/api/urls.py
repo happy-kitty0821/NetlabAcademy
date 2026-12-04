@@ -23,4 +23,5 @@ urlpatterns = [
     path("users/", include("apps.accounts.user_urls")),
     path("courses/", include("apps.courses.urls")),
     path("labs/", include("apps.labs.urls")),
+    path("notifications/", include("apps.notifications.urls")),
 ]

@@ -100,17 +100,22 @@ export function UsersAdmin() {
 
   const isAdmin = me?.role === "admin";
 
+  // Only the newest request may update the list: a slow earlier one
+  // (e.g. before a filter changed) must not overwrite it.
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
+    const id = ++latestLoad.current;
     setLoading(true);
     setLoadError(null);
     try {
       const page = await listUsers(filters);
+      if (id !== latestLoad.current) return;
       setUsers(page.results);
       setCount(page.count);
     } catch (err) {
-      setLoadError(errorText(err));
+      if (id === latestLoad.current) setLoadError(errorText(err));
     } finally {
-      setLoading(false);
+      if (id === latestLoad.current) setLoading(false);
     }
   }, [filters]);
 
@@ -129,6 +134,18 @@ export function UsersAdmin() {
   useEffect(() => {
     if (isAdmin) void loadCourses();
   }, [isAdmin, loadCourses]);
+
+  // Links such as /admin/users?course=none (from the dashboard) preset the filters.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const preset: Partial<UserFilters> = {};
+    const role = params.get("role");
+    const status = params.get("status");
+    if (role && ROLES.some((r) => r.value === role)) preset.role = role as Role;
+    if (status && STATUSES.some((s) => s.value === status)) preset.status = status as AccountStatus;
+    if (params.get("course")) preset.course = params.get("course") ?? "";
+    if (Object.keys(preset).length) setFilters((f) => ({ ...f, ...preset, page: 1 }));
+  }, []);
 
   // Debounce the search box into the filters.
   useEffect(() => {
