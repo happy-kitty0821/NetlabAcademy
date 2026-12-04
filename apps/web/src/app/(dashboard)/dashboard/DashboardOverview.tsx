@@ -367,7 +367,7 @@ function AdminCard({ data }: { data: Dashboard | null }) {
             <Row key={text} href={href}>
               <Icon size={15} className={"shrink-0 " + tone} aria-hidden="true" />
               <span className="min-w-0 flex-1 text-sm text-fg">{text}</span>
-              <span className="shrink-0 text-xs font-medium text-accent">{action}</span>
+              <span className="hidden shrink-0 text-xs font-medium text-accent sm:inline">{action}</span>
             </Row>
           ))}
         </ul>
