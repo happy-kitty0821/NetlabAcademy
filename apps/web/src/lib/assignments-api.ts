@@ -104,6 +104,10 @@ export interface Submission {
   checked_at: string | null;
   /** Managers only: the checks' score scaled to the assignment's points. */
   suggested_grade: number | null;
+  /** This student's due date: an extension's if they have one. */
+  due_at: string | null;
+  /** Set when an extension moved this student's due date. */
+  extension_due_at: string | null;
 }
 
 export interface AssignmentCounts {
@@ -134,6 +138,8 @@ export interface Assignment {
   counts: AssignmentCounts | null;
   /** Students only: their own work, or null before they start. */
   my_submission: Submission | null;
+  /** Students only: their own due date (an extension's, if they have one). */
+  my_due_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -216,6 +222,38 @@ export function returnSubmission(
   });
 }
 
+/** Copy an assignment, as a draft, to this course or another one the caller teaches. */
+export function duplicateAssignment(
+  id: string,
+  data: { course_id?: string; title?: string } = {},
+): Promise<Assignment> {
+  return apiFetch<Assignment>(`/courses/assignments/${id}/duplicate/`, {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+/** What an extension change returns: the student's row, or its due-date part before they start. */
+export type ExtensionResult = Pick<Submission, "state" | "due_at" | "extension_due_at"> & Partial<Submission>;
+
+export function setExtension(id: string, studentId: string, dueAt: string): Promise<ExtensionResult> {
+  return apiFetch<ExtensionResult>(`/courses/assignments/${id}/submissions/${studentId}/extension/`, {
+    method: "PUT",
+    body: JSON.stringify({ due_at: dueAt }),
+  });
+}
+
+export function removeExtension(id: string, studentId: string): Promise<ExtensionResult> {
+  return apiFetch<ExtensionResult>(`/courses/assignments/${id}/submissions/${studentId}/extension/`, {
+    method: "DELETE",
+  });
+}
+
+/** When the signed-in user's work is due: their extension's date for a student. */
+export function dueFor(assignment: Assignment): string | null {
+  return assignment.my_due_at ?? assignment.due_at;
+}
+
 export function workspaceHref(labId: string): string {
   return `/labs/workspace?lab=${labId}`;
 }
@@ -291,6 +329,7 @@ export const STATE_TONE: Record<SubmissionState, string> = {
 export function submissionStateOf(assignment: Assignment, now = Date.now()): SubmissionState {
   const sub = assignment.my_submission;
   if (sub && sub.status !== "in_progress") return sub.status as SubmissionState;
-  if (assignment.due_at && new Date(assignment.due_at).getTime() < now) return "missing";
+  const due = dueFor(assignment);
+  if (due && new Date(due).getTime() < now) return "missing";
   return sub ? "in_progress" : "not_started";
 }

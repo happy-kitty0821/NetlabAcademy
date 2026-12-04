@@ -307,3 +307,26 @@
 
 /* Selected edge */
 .react-flow__edge.selected path { stroke: #0969da !important; }
+
+/* ── Press ripple (Material-style) ─────────────────────────────────────────
+   Opt in with data-ripple; components/ui/Ripple.tsx adds the waves.  The
+   wave sits under the element's content (isolation + z-index -1) and takes
+   its colour from the text, so it reads on light and accent buttons alike. */
+[data-ripple] { position: relative; overflow: hidden; isolation: isolate; }
+.ripple-wave {
+  position: absolute; z-index: -1; border-radius: 9999px; pointer-events: none;
+  background: currentColor; transform: scale(0); opacity: 0.22;
+  animation: rippleOut 0.55s cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+@keyframes rippleOut {
+  60%  { opacity: 0.16; }
+  100% { transform: scale(1); opacity: 0; }
+}
+
+/* A newly added item settles in (announcements, copied assignments). */
+@keyframes settleIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: none; }
+}
+.settle-in { animation: settleIn 0.28s cubic-bezier(0.2, 0, 0, 1) both; }
+@media (prefers-reduced-motion: reduce) { .settle-in { animation: none; } }

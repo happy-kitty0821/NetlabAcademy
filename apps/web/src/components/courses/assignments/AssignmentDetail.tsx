@@ -15,14 +15,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  ArrowLeft, CalendarClock, CheckCircle2, ClipboardList, ExternalLink, FlaskConical, Gauge,
+  ArrowLeft, CalendarClock, CheckCircle2, ClipboardList, CopyPlus, ExternalLink, FlaskConical, Gauge,
   MessageSquareText, Pencil, Play, RefreshCw, Send, Trash2, Undo2, UserRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import {
-  checkMyWork, deleteAssignment, dueRelative, formatDue, formatWhen, getAssignment, listSubmissions,
+  assignmentHref, checkMyWork, deleteAssignment, dueFor, dueRelative, formatDue, formatWhen, getAssignment, listSubmissions,
   rerunChecks, returnSubmission, startAssignment, submissionStateOf, submitAssignment,
   unsubmitAssignment, updateAssignment, workspaceHref,
   type Assignment, type Submission, type SubmissionState,
@@ -30,6 +30,7 @@ import {
 import { getCourse, type Course } from "@/lib/courses-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
 import { AssignmentFormDialog } from "./AssignmentFormDialog";
+import { DuplicateDialog, ExtensionDialog } from "./AssignmentTools";
 import { CheckResults, ChecksEditor } from "./Checks";
 import { StateChip } from "./StateChip";
 
@@ -45,6 +46,7 @@ export function AssignmentDetail() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [editing, setEditing] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -89,7 +91,10 @@ export function AssignmentDetail() {
 
   const manager = course.can_manage;
   const draft = assignment.status === "draft";
-  const overdue = Boolean(assignment.due_at && new Date(assignment.due_at).getTime() < Date.now());
+  // A student's own due date: an extension's, if they have one.
+  const due = dueFor(assignment);
+  const extended = Boolean(!manager && assignment.my_due_at && assignment.my_due_at !== assignment.due_at);
+  const overdue = Boolean(due && new Date(due).getTime() < Date.now());
 
   async function publish() {
     if (!assignment) return;
@@ -147,7 +152,7 @@ export function AssignmentDetail() {
       </Link>
 
       <section className="rounded-xl border border-line bg-panel p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
               <span className="inline-flex items-center gap-1 text-accent"><ClipboardList size={12} aria-hidden="true" /> Assignment</span>
@@ -159,8 +164,14 @@ export function AssignmentDetail() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted">
               <span className={"inline-flex items-center gap-1.5 " + (overdue ? "text-danger" : "")}>
                 <CalendarClock size={12} aria-hidden="true" />
-                {assignment.due_at ? `Due ${formatDue(assignment.due_at)} (${dueRelative(assignment.due_at)})` : "No due date"}
+                {due ? `Due ${formatDue(due)} (${dueRelative(due)})` : "No due date"}
               </span>
+              {extended && (
+                <span className="rounded border border-warn/30 bg-warn/10 px-1.5 text-[11px] font-medium text-warn"
+                  title={`Everyone else: ${formatDue(assignment.due_at)}`}>
+                  Extended for you
+                </span>
+              )}
               <span>{assignment.points} points</span>
               <span className="inline-flex items-center gap-1.5">
                 <FlaskConical size={12} aria-hidden="true" />
@@ -180,6 +191,9 @@ export function AssignmentDetail() {
                   <Send size={13} aria-hidden="true" /> Publish
                 </Button>
               )}
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setCopying(true)} data-ripple>
+                <CopyPlus size={13} aria-hidden="true" /> Duplicate
+              </Button>
               <Button size="sm" variant="danger" disabled={busy} onClick={() => void remove()}>
                 <Trash2 size={13} aria-hidden="true" /> Delete
               </Button>
@@ -210,6 +224,11 @@ export function AssignmentDetail() {
       ) : (
         <MyWork assignment={assignment} archived={course.status === "archived"}
           onChange={(sub) => setAssignment((a) => (a ? { ...a, my_submission: sub } : a))} />
+      )}
+
+      {copying && (
+        <DuplicateDialog assignment={assignment} onClose={() => setCopying(false)}
+          onCopied={(copy) => { setCopying(false); router.push(assignmentHref(copy.course_id, copy.id)); }} />
       )}
 
       {editing && (
@@ -250,7 +269,8 @@ function MyWork({ assignment, archived, onChange }: {
   }
 
   async function turnIn() {
-    const late = Boolean(assignment.due_at && new Date(assignment.due_at).getTime() < Date.now());
+    const due = dueFor(assignment);
+    const late = Boolean(due && new Date(due).getTime() < Date.now());
     const ok = await confirm({
       title: `Turn in ${assignment.title}?`,
       message: late
@@ -418,6 +438,7 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [reviewing, setReviewing] = useState<Submission | null>(null);
+  const [extending, setExtending] = useState<Submission | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -485,7 +506,15 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                     <div className="font-medium text-fg">{r.student.full_name || r.student.email}</div>
                     <div className="text-xs text-fg-muted">{r.student.email}</div>
                   </td>
-                  <td className="py-2.5 pr-3"><StateChip state={r.state} late={r.late} /></td>
+                  <td className="py-2.5 pr-3">
+                    <StateChip state={r.state} late={r.late} />
+                    {r.extension_due_at && (
+                      <div className="mt-0.5 flex items-center gap-1 whitespace-nowrap text-[11px] text-warn"
+                        title={`Extended to ${formatDue(r.extension_due_at)}`}>
+                        <CalendarClock size={11} aria-hidden="true" /> Due {formatWhen(r.extension_due_at)}
+                      </div>
+                    )}
+                  </td>
                   <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatWhen(r.submitted_at)}</td>
                   {assignment.checks.length > 0 && (
                     <td className="py-2.5 pr-3 text-right tabular-nums">
@@ -502,6 +531,14 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                   </td>
                   <td className="py-2.5">
                     <div className="flex justify-end gap-1.5">
+                      {assignment.due_at && r.status !== "returned" && (
+                        <button type="button" data-ripple onClick={() => setExtending(r)}
+                          aria-label={`${r.extension_due_at ? "Change the extension for" : "Give more time to"} ${r.student.full_name || r.student.email}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-overlay"
+                          title={r.extension_due_at ? "Change or remove this student's extension" : "Give this student more time"}>
+                          <CalendarClock size={12} aria-hidden="true" /> {r.extension_due_at ? "Extended" : "Extend"}
+                        </button>
+                      )}
                       {r.lab_id && (
                         <a href={workspaceHref(r.lab_id)} target="_blank" rel="noreferrer"
                           className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-overlay"
@@ -529,6 +566,14 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
             </tbody>
           </table>
         </div>
+      )}
+
+      {extending && (
+        <ExtensionDialog assignment={assignment} row={extending} onClose={() => setExtending(null)}
+          onChanged={(result) => {
+            setRows((list) => (list ?? []).map((r) => (r.student.id === extending.student.id ? { ...r, ...result, student: r.student } : r)));
+            setExtending(null);
+          }} />
       )}
 
       {reviewing && (

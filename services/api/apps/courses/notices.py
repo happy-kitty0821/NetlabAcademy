@@ -9,6 +9,8 @@ just say what happened.
     assignment published                              → the course's students
     work turned in                                    → the instructor (grouped per assignment)
     work returned                                     → the student
+    due date extended for a student                   → that student
+    announcement posted                               → the course's students
 """
 
 from __future__ import annotations
@@ -98,5 +100,30 @@ def work_returned(submission, actor) -> None:
         title=f"{assignment.title} was returned",
         body=f"{grade} · {assignment.course.name}",
         link=assignment_link(assignment),
+        actor=actor,
+    )
+
+
+def extension_granted(assignment, student_id, actor) -> None:
+    # The server runs in UTC, so the new date is left to the page, which
+    # shows it in the student's own time zone.
+    notify(
+        [student_id],
+        kind=NotificationKind.EXTENSION_GRANTED,
+        title=f"More time for {assignment.title}",
+        body=f"Your due date was extended · {assignment.course.name}",
+        link=assignment_link(assignment),
+        actor=actor,
+    )
+
+
+def announcement_posted(announcement, actor) -> None:
+    course = announcement.course
+    notify(
+        course.enrollments.values_list("student_id", flat=True),
+        kind=NotificationKind.ANNOUNCEMENT,
+        title=f"{_label(course)}: {announcement.title}",
+        body=announcement.body[:160],
+        link=f"{course_link(course)}#announcements",
         actor=actor,
     )

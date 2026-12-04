@@ -6,8 +6,8 @@ import {
   FlaskConical,
   Network,
   Shield,
+  Repeat,
   Terminal,
-  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
@@ -214,7 +214,7 @@ const FEATURES = [
     body: "Timed practice exams, randomised question banks and topic-level performance tracking for CCNA and CCNP curricula.",
   },
   {
-    icon: Zap,
+    icon: Repeat,
     title: "Deterministic replay",
     body: "Every simulation run is seeded. Same topology, same inputs, same seed → same event trace. Labs can be graded on behaviour, not command text.",
   },

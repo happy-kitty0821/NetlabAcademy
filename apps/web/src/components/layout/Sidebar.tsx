@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BookOpen, FlaskConical, GraduationCap, LayoutDashboard,
   Network, Settings, Users, ChevronLeft, ChevronRight,
@@ -37,6 +37,16 @@ export function Sidebar() {
   const pathname    = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const { user } = useAuth();
+
+  // Phones and narrow windows: start with the icons only, so the page keeps
+  // the width.  The button still expands it.
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width: 767px)");
+    if (narrow.matches) setCollapsed(true);
+    const onChange = (e: MediaQueryListEvent) => { if (e.matches) setCollapsed(true); };
+    narrow.addEventListener("change", onChange);
+    return () => narrow.removeEventListener("change", onChange);
+  }, []);
   // UI convenience only: the API enforces roles server-side.
   const visible = (item: NavItem) =>
     !item.roles || (user !== null && item.roles.includes(user.role));
