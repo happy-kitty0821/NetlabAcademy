@@ -12,6 +12,7 @@ from rest_framework import serializers
 
 from apps.labs.models import Lab
 
+from . import checks as lab_checks
 from .models import Assignment, AssignmentStatus, Submission, SubmissionStatus
 from .serializers import PersonSerializer, can_manage
 
@@ -43,25 +44,40 @@ class SubmissionSerializer(serializers.ModelSerializer):
     locked = serializers.BooleanField(read_only=True)
     late = serializers.BooleanField(read_only=True)
     state = serializers.SerializerMethodField()
+    suggested_grade = serializers.SerializerMethodField()
 
     class Meta:
         model = Submission
         fields = [
             "id", "student", "status", "state", "lab_id", "lab_name", "locked", "late",
             "started_at", "submitted_at", "grade", "feedback", "returned_at",
+            "check_results", "check_score", "check_total", "check_error", "checked_at",
+            "suggested_grade",
         ]
         read_only_fields = fields
 
     def get_state(self, obj: Submission) -> str:
         return submission_state(obj, obj.assignment)
 
+    def get_suggested_grade(self, obj: Submission):
+        """The grade the checks suggest: their score scaled to the assignment's points."""
+        if not obj.check_total:
+            return None
+        return round(obj.assignment.points * (obj.check_score or 0) / obj.check_total)
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         request = self.context.get("request")
         user = getattr(request, "user", None)
-        if not can_manage(user, instance.assignment.course) and instance.returned_at is None:
-            data["grade"] = None
-            data["feedback"] = ""
+        if not can_manage(user, instance.assignment.course):
+            if instance.returned_at is None:
+                data["grade"] = None
+                data["feedback"] = ""
+            # Students see check results once returned, or before if allowed.
+            data["suggested_grade"] = None
+            if not (instance.assignment.checks_visible or instance.returned_at):
+                data.update(check_results=[], check_score=None, check_total=None,
+                            check_error="", checked_at=None)
         return data
 
 
@@ -80,6 +96,8 @@ class AssignmentSerializer(serializers.ModelSerializer):
     starter_lab = serializers.SerializerMethodField()
     starter_lab_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
     starter_device_count = serializers.SerializerMethodField()
+    starter_devices = serializers.SerializerMethodField()
+    checks = serializers.JSONField(required=False)
     counts = serializers.SerializerMethodField()
     my_submission = serializers.SerializerMethodField()
 
@@ -87,8 +105,8 @@ class AssignmentSerializer(serializers.ModelSerializer):
         model = Assignment
         fields = [
             "id", "course_id", "course_name", "title", "instructions",
-            "starter_lab", "starter_lab_id", "starter_device_count",
-            "due_at", "points", "status", "published_at",
+            "starter_lab", "starter_lab_id", "starter_device_count", "starter_devices",
+            "due_at", "points", "checks", "checks_visible", "status", "published_at",
             "counts", "my_submission", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "published_at", "created_at", "updated_at"]
@@ -103,6 +121,41 @@ class AssignmentSerializer(serializers.ModelSerializer):
 
     def get_starter_device_count(self, obj: Assignment) -> int:
         return len((obj.starter_topology or {}).get("nodes", []))
+
+    def get_starter_devices(self, obj: Assignment):
+        """The starting lab's devices, which checks can name (managers only)."""
+        if not can_manage(self._user(), obj.course):
+            return []
+        return lab_checks.canvas_devices(obj.starter_topology)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not can_manage(self._user(), instance.course):
+            # Students see what each check is about, not what it looks for.
+            data["checks"] = lab_checks.public_checks(instance.checks or [], instance.starter_topology)
+        return data
+
+    def validate(self, attrs):
+        """Checks must name devices of the starting lab (the new one, if it changes)."""
+        sending = "checks" in attrs
+        starter_changes = "starter_lab_id" in attrs
+        if not sending and not (starter_changes and self.instance and self.instance.checks):
+            return attrs
+        if starter_changes:
+            lab = attrs["starter_lab_id"]
+            canvas = lab.topology if lab else empty_canvas()
+        else:
+            canvas = self.instance.starter_topology if self.instance else empty_canvas()
+        raw = attrs["checks"] if sending else self.instance.checks
+        try:
+            attrs["checks"] = lab_checks.clean_checks(raw, canvas)
+        except serializers.ValidationError as exc:
+            if sending:
+                raise serializers.ValidationError({"checks": exc.detail}) from None
+            raise serializers.ValidationError({"starter_lab_id": [
+                "The new starting lab is missing a device the checks use. "
+                "Change or remove those checks first."]}) from None
+        return attrs
 
     def get_counts(self, obj: Assignment):
         """Filled in by the view for managers (needs the course roster)."""

@@ -34,6 +34,7 @@ from rest_framework.views import APIView
 
 from apps.labs.models import Lab
 
+from . import checks as lab_checks
 from . import notices
 from .assignment_serializers import (
     AssignmentSerializer,
@@ -135,6 +136,20 @@ def _submission_data(request, sub: Submission) -> dict:
     return SubmissionSerializer(sub, context={"request": request}).data
 
 
+def run_submission_checks(sub: Submission, assignment: Assignment) -> None:
+    """Run the assignment's checks on the student's saved lab and keep the result."""
+    lab = Lab.objects.filter(pk=sub.lab_id).only("topology").first()
+    run = lab_checks.run_checks(assignment.checks or [], lab.topology if lab else None,
+                                assignment.starter_topology)
+    sub.check_results = run["results"]
+    sub.check_score = run["score"]
+    sub.check_total = run["total"]
+    sub.check_error = run["error"][:300]
+    sub.checked_at = timezone.now()
+    sub.save(update_fields=["check_results", "check_score", "check_total",
+                            "check_error", "checked_at"])
+
+
 class AssignmentListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -226,7 +241,27 @@ class AssignmentSubmitView(APIView):
             sub.submitted_at = timezone.now()
             sub.save(update_fields=["status", "submitted_at"])
             sub.assignment, sub.student = assignment, request.user
+            if assignment.checks:
+                run_submission_checks(sub, assignment)
             notices.work_turned_in(sub)
+        return Response(_submission_data(request, sub))
+
+
+class AssignmentCheckView(APIView):
+    """A student runs the checks on their saved lab ("Check my work")."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, assignment_id):
+        assignment = student_assignment(request.user, assignment_id)
+        if not assignment.checks:
+            raise ValidationError({"detail": ["This assignment has no automatic checks."]})
+        if not assignment.checks_visible:
+            raise ValidationError({"detail": ["Your instructor runs the checks when you turn it in."]})
+        sub = Submission.objects.filter(assignment=assignment, student=request.user).first()
+        if sub is None or sub.lab_id is None:
+            raise ValidationError({"detail": ["Start the assignment and work on your lab first."]})
+        run_submission_checks(sub, assignment)
         return Response(_submission_data(request, sub))
 
 
@@ -273,8 +308,26 @@ class SubmissionListView(APIView):
                 "lab_id": None, "lab_name": None, "locked": False, "late": False,
                 "started_at": None, "submitted_at": None,
                 "grade": None, "feedback": "", "returned_at": None,
+                "check_results": [], "check_score": None, "check_total": None,
+                "check_error": "", "checked_at": None, "suggested_grade": None,
             })
         return Response(rows)
+
+
+class SubmissionCheckView(APIView):
+    """The instructor runs the checks again on a student's saved lab."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, assignment_id, student_id):
+        assignment = managed_assignment(request.user, assignment_id)
+        if not assignment.checks:
+            raise ValidationError({"detail": ["This assignment has no automatic checks."]})
+        sub = assignment.submissions.filter(student_id=student_id).first()
+        if sub is None or sub.lab_id is None:
+            raise ValidationError({"detail": ["This student hasn't started the assignment."]})
+        run_submission_checks(sub, assignment)
+        return Response(_submission_data(request, sub))
 
 
 class SubmissionReturnView(APIView):
