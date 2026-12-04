@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/lib/auth-context";
+import { takeReturnPath } from "@/lib/return-path";
 import type { APIError } from "@/types/api";
 import { ArrowRight } from "lucide-react";
 
@@ -37,7 +38,7 @@ export function RegisterForm() {
     setLoading(true);
     try {
       await register(form);
-      router.push("/dashboard");
+      router.push(takeReturnPath("/dashboard"));
     } catch (err) {
       const apiErr = err as APIError;
       if (apiErr?.error?.detail) {

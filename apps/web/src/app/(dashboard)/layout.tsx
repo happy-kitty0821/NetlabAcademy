@@ -21,6 +21,8 @@ const TITLES: Record<string, string> = {
   "/labs": "Labs",
   "/topology": "Topology Editor",
   "/admin/users": "User Management",
+  "/admin/courses": "Course Management",
+  "/courses/join": "Join a course",
   "/settings": "Settings",
 };
 
@@ -32,7 +34,7 @@ export default function DashboardLayout({
   const { user, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
-  const title = TITLES[pathname] ?? "";
+  const title = TITLES[pathname] ?? (pathname.startsWith("/courses/") ? "Courses" : "");
   const isWorkspace = pathname === "/labs/workspace" || pathname.startsWith("/labs/workspace");
 
   function handleLogout() {

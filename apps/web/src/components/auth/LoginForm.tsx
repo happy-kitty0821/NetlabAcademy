@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { takeReturnPath } from "@/lib/return-path";
 import type { APIError } from "@/types/api";
 
 const fieldClass =
@@ -33,7 +34,7 @@ export function LoginForm() {
     setLoading(true);
     try {
       await login(email.trim(), password);
-      router.push("/dashboard");
+      router.push(takeReturnPath("/dashboard"));
     } catch (err) {
       const apiErr = err as APIError;
       setError(

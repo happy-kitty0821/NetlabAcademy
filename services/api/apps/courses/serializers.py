@@ -1,0 +1,136 @@
+"""
+apps.courses.serializers
+~~~~~~~~~~~~~~~~~~~~~~~~
+"""
+
+from __future__ import annotations
+
+from rest_framework import serializers
+
+from apps.accounts.models import AccountStatus, Role, User
+
+from .models import Course, Enrollment, normalise_join_code
+
+
+def can_manage(user, course: Course) -> bool:
+    """The course's instructor and administrators may change it."""
+    return bool(user and user.is_authenticated
+                and (user.role == Role.ADMIN or course.instructor_id == user.pk))
+
+
+class PersonSerializer(serializers.ModelSerializer):
+    full_name = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = ["id", "full_name", "email", "role"]
+        read_only_fields = fields
+
+
+class CourseSerializer(serializers.ModelSerializer):
+    """
+    A course as its instructor, an administrator or one of its students sees
+    it.  ``join_code`` is only shown to people who can manage the course.
+
+    ``instructor_id`` picks the instructor; only administrators may set it
+    (the view enforces that), everyone else teaches the courses they create.
+    """
+
+    instructor = PersonSerializer(read_only=True)
+    instructor_id = serializers.PrimaryKeyRelatedField(
+        source="instructor",
+        queryset=User.objects.filter(
+            role__in=[Role.INSTRUCTOR, Role.ADMIN], status=AccountStatus.ACTIVE),
+        write_only=True,
+        required=False,
+        error_messages={"does_not_exist": "Choose an active instructor or administrator."},
+    )
+    join_code = serializers.SerializerMethodField()
+    student_count = serializers.IntegerField(read_only=True, default=0)
+    can_manage = serializers.SerializerMethodField()
+    joined_at = serializers.DateTimeField(read_only=True, default=None)
+
+    class Meta:
+        model = Course
+        fields = [
+            "id",
+            "name",
+            "code",
+            "description",
+            "status",
+            "join_enabled",
+            "join_code",
+            "instructor",
+            "instructor_id",
+            "student_count",
+            "can_manage",
+            "joined_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def _user(self):
+        request = self.context.get("request")
+        return getattr(request, "user", None)
+
+    def get_join_code(self, obj: Course) -> str | None:
+        return obj.join_code if can_manage(self._user(), obj) else None
+
+    def get_can_manage(self, obj: Course) -> bool:
+        return can_manage(self._user(), obj)
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Give the course a name.")
+        return value
+
+    def validate_code(self, value: str) -> str:
+        return value.strip().upper()
+
+    def validate_description(self, value: str) -> str:
+        return value.strip()
+
+
+class JoinCourseSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=32)
+
+    def validate_code(self, value: str) -> str:
+        code = normalise_join_code(value)
+        if not code:
+            raise serializers.ValidationError("Enter the course's join code.")
+        return code
+
+
+class MemberSerializer(serializers.ModelSerializer):
+    """A student in a course, as the course's managers see them."""
+
+    id = serializers.UUIDField(source="student.id", read_only=True)
+    full_name = serializers.CharField(source="student.full_name", read_only=True)
+    email = serializers.EmailField(source="student.email", read_only=True)
+    status = serializers.CharField(source="student.status", read_only=True)
+    added_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Enrollment
+        fields = ["id", "full_name", "email", "status", "joined_at", "added_by"]
+        read_only_fields = fields
+
+    def get_added_by(self, obj: Enrollment) -> str | None:
+        """Who added the student, or None when they joined with the code."""
+        if obj.added_by is None:
+            return None
+        return obj.added_by.full_name or obj.added_by.email
+
+
+class AddMemberSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate_email(self, value: str) -> User:
+        student = User.objects.filter(email__iexact=value.strip()).first()
+        if student is None or student.role != Role.STUDENT:
+            raise serializers.ValidationError("No student account uses this email.")
+        if student.status != AccountStatus.ACTIVE:
+            raise serializers.ValidationError("This student's account is not active.")
+        return student
