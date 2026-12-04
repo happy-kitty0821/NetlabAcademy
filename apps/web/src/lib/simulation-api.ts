@@ -48,21 +48,6 @@ export interface SimulationSession {
   config_errors?: Record<string, string[]>;
 }
 
-export interface EchoResultData {
-  sequence: number;
-  success: boolean;
-  rtt_ticks: number | null;
-  drop_reason: string | null;
-}
-
-export interface PingResultData {
-  target_ip: string;
-  count: number;
-  sent: number;
-  received: number;
-  results: EchoResultData[];
-}
-
 export interface TraceEvent {
   type: string;
   time: number;
@@ -105,11 +90,6 @@ export async function getTraceSince(sessionId: string, since: number): Promise<T
   return apiFetch<TraceFeed>(`/labs/simulations/${sessionId}/trace/?since=${since}`);
 }
 
-export interface PingResponse {
-  ping: PingResultData;
-  trace: TraceEvent[];
-}
-
 export interface DeviceState {
   id: string;
   hostname: string;
@@ -143,22 +123,6 @@ export async function createSimulation(
 export async function deleteSimulation(sessionId: string): Promise<void> {
   await apiFetch<void>(`/labs/simulations/${sessionId}/`, {
     method: "DELETE",
-  });
-}
-
-export async function runPing(
-  sessionId: string,
-  deviceId: string,
-  targetIp: string,
-  count: number = 4
-): Promise<PingResponse> {
-  return apiFetch<PingResponse>(`/labs/simulations/${sessionId}/ping/`, {
-    method: "POST",
-    body: JSON.stringify({
-      device_id: deviceId,
-      target_ip: targetIp,
-      count,
-    }),
   });
 }
 

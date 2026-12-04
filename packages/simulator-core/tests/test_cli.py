@@ -14,7 +14,8 @@ from tests.scenarios import build_sim
 from simulator_core.cli import CLISession, CLIMode
 
 
-def make_session(device_id: str = "host-a") -> CLISession:
+def make_session(device_id: str = "switch-1") -> CLISession:
+    """IOS tests run on the switch; a PC's console is a command prompt."""
     sim = build_sim(seed=42)
     return CLISession(device_id=device_id, simulation=sim)
 
@@ -54,15 +55,15 @@ class TestModeTransitions:
         s = make_session()
         s.execute("enable")
         s.execute("configure terminal")
-        s.execute("interface eth0")
+        s.execute("interface Gi0/0")
         assert s.mode == CLIMode.IFACE_CONFIG
-        assert s.current_iface == "eth0"
+        assert s.current_iface == "Gi0/0"
 
     def test_exit_from_iface_returns_to_global(self) -> None:
         s = make_session()
         s.execute("enable")
         s.execute("configure terminal")
-        s.execute("interface eth0")
+        s.execute("interface Gi0/0")
         s.execute("exit")
         assert s.mode == CLIMode.GLOBAL_CONFIG
         assert s.current_iface is None
@@ -73,18 +74,18 @@ class TestModeTransitions:
 class TestPrompts:
     def test_user_exec_prompt(self) -> None:
         s = make_session()
-        assert s.prompt() == "PC-A>"
+        assert s.prompt() == "SW1>"
 
     def test_priv_exec_prompt(self) -> None:
         s = make_session()
         s.execute("enable")
-        assert s.prompt() == "PC-A#"
+        assert s.prompt() == "SW1#"
 
     def test_global_config_prompt(self) -> None:
         s = make_session()
         s.execute("enable")
         s.execute("configure terminal")
-        assert s.prompt() == "PC-A(config)#"
+        assert s.prompt() == "SW1(config)#"
 
     def test_hostname_change_updates_prompt(self) -> None:
         s = make_session()
@@ -138,28 +139,24 @@ class TestShowCommands:
         s = make_session()
         s.execute("enable")
         output = s.execute("show ip interface brief")
-        assert "eth0" in output
-        assert "192.168.1.1" in output
+        assert "GigabitEthernet0/0" in output
+        assert "unassigned" in output
 
     def test_show_interfaces(self) -> None:
         s = make_session()
         s.execute("enable")
         output = s.execute("show interfaces")
-        assert "eth0" in output
+        assert "GigabitEthernet0/0" in output
         assert "up" in output.lower()
 
-    def test_show_arp_empty_initially(self) -> None:
-        s = make_session()
-        s.execute("enable")
-        output = s.execute("show arp")
-        # Should either be empty or show the ARP table header
-        assert "Protocol" in output or "empty" in output.lower()
-
-    def test_show_arp_populated_after_ping(self) -> None:
+    def test_pc_arp_empty_initially(self) -> None:
         s = make_session("host-a")
-        s.execute("enable")
+        assert s.execute("arp -a") == "No ARP Entries Found"
+
+    def test_pc_arp_populated_after_ping(self) -> None:
+        s = make_session("host-a")
         s.execute("ping 192.168.1.2")
-        output = s.execute("show arp")
+        output = s.execute("arp -a")
         assert "192.168.1.2" in output
 
     def test_show_mac_on_switch(self) -> None:
@@ -178,31 +175,23 @@ class TestShowCommands:
         s = make_session()
         s.execute("enable")
         output = s.execute("show running-config")
-        assert "hostname" in output
-        assert "interface eth0" in output
+        assert "hostname SW1" in output
+        assert "interface GigabitEthernet0/0" in output
 
 
 # ── Configuration commands ────────────────────────────────────────────────────
 
 class TestConfigCommands:
-    def test_ip_address_sets_ip(self) -> None:
-        s = make_session()
-        s.execute("enable")
-        s.execute("configure terminal")
-        s.execute("interface eth0")
-        output = s.execute("ip address 10.0.0.1 255.255.255.0")
-        assert output == "" or "%" not in output  # no error
-        # Verify it's reflected in show
-        s.execute("exit")
-        s.execute("exit")
-        brief = s.execute("show ip interface brief")
-        assert "10.0.0.1" in brief
+    def test_pc_ipconfig_sets_ip(self) -> None:
+        s = make_session("host-a")
+        assert s.execute("ipconfig 10.0.0.1 255.255.255.0") == ""
+        assert "10.0.0.1" in s.execute("ipconfig")
 
     def test_shutdown_marks_interface_down(self) -> None:
         s = make_session()
         s.execute("enable")
         s.execute("configure terminal")
-        s.execute("interface eth0")
+        s.execute("interface Gi0/0")
         s.execute("shutdown")
         s.execute("exit")
         s.execute("exit")
@@ -213,7 +202,7 @@ class TestConfigCommands:
         s = make_session()
         s.execute("enable")
         s.execute("configure terminal")
-        s.execute("interface eth0")
+        s.execute("interface Gi0/0")
         s.execute("shutdown")
         s.execute("no shutdown")
         s.execute("exit")

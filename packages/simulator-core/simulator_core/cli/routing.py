@@ -221,7 +221,8 @@ class RoutingCommands:
         target = tokens[1]
         repeat = 5
         for i, tok in enumerate(tokens):
-            if tok.lower() == "repeat" and i + 1 < len(tokens):
+            # IOS "repeat <n>"; a PC also takes Windows' "-n <n>".
+            if tok.lower() in ("repeat", "-n") and i + 1 < len(tokens):
                 try:
                     repeat = max(1, min(100, int(tokens[i + 1])))
                 except ValueError:
@@ -400,6 +401,19 @@ class RoutingCommands:
                 via,
                 "      Route metric is 0, traffic share count is 1",
             ]
+        return "\n".join(lines)
+
+    def _cmd_arp(self, tokens: list[str]) -> str:
+        """PC ``arp -a``: the ARP cache, Windows layout."""
+        if len(tokens) < 2 or tokens[1].lower() not in ("-a", "/a", "-g", "/g"):
+            return "Usage: arp -a    (show the ARP cache)"
+        host = self.simulation.get_host(self.device_id)
+        cache = host.arp_cache
+        if not cache:
+            return "No ARP Entries Found"
+        lines = ["  Internet Address      Physical Address      Type"]
+        for ip, mac in sorted(cache.items()):
+            lines.append(f"  {str(ip):<22}{_cisco_mac(mac):<22}dynamic")
         return "\n".join(lines)
 
     def _cmd_show_arp(self, tokens: list[str]) -> str:

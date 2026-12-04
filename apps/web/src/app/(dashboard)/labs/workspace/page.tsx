@@ -476,8 +476,8 @@ export default function WorkspacePage() {
   }, [running, sessionId]);
 
   // Packet trace: every frame in the lab (console pings, DHCP, DNS, syslog,
-  // ARP ...), read incrementally while the lab runs.  A ping from the Ping
-  // panel asks for the new events at once instead of waiting for the poll.
+  // ARP ...), read incrementally while the lab runs.  A console command
+  // asks for the new events at once instead of waiting for the poll.
   const traceCursorRef = useRef(0);
   const tracePollRef = useRef<() => void>(() => {});
   useEffect(() => {
