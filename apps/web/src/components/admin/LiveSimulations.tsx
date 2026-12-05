@@ -6,7 +6,8 @@
  * Who started it, which lab (and assignment) it is, how long it has run and
  * been idle, how big it is.  An administrator can end one: its owner's
  * workspace stops and says so.  The list refreshes every 10 seconds while
- * the page is in view.
+ * the page is in view.  Above it, how busy the server is now and over time
+ * (ServerUsage).
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/live-simulations-api";
 import { timeAgo } from "@/lib/notifications-api";
 import { errorText } from "@/lib/users-api";
+import { ServerUsage } from "./ServerUsage";
 
 const REFRESH_MS = 10_000;
 /** Idle longer than this shows as idle rather than in use. */
@@ -170,6 +172,8 @@ export function LiveSimulations() {
         <Tile icon={Clock} label="Idle" value={data ? idle : undefined}
           sub={`Unused for ${IDLE_WARN_S / 60} min or more`} tone={idle ? "text-warn" : undefined} />
       </dl>
+
+      <ServerUsage />
 
       {notice && (
         <div role={notice.kind === "error" ? "alert" : "status"}
