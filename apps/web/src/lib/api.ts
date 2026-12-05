@@ -42,6 +42,27 @@ interface FetchOptions extends RequestInit {
   authenticated?: boolean;
 }
 
+/**
+ * Open a streaming GET (server-sent events) with the user's token, renewing
+ * it once on 401 as apiFetch does.  Returns the response unread: the caller
+ * reads its body as it arrives.
+ */
+export async function apiStream(path: string, signal: AbortSignal): Promise<Response> {
+  const send = () => {
+    const token = getAccessToken();
+    return fetch(`${BASE_URL}${path}`, {
+      headers: { Accept: "text/event-stream", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      cache: "no-store",
+      signal,
+    });
+  };
+  let response = await send();
+  if (response.status === 401 && getAccessToken() && (await refreshAccessToken())) {
+    response = await send();
+  }
+  return response;
+}
+
 /** Dispatched on window when the session cannot be renewed. */
 export const SESSION_EXPIRED_EVENT = "netlab:session-expired";
 

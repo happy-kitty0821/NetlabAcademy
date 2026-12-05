@@ -2,7 +2,7 @@
  * Simulation API client — typed wrappers for the /api/v1/labs/simulations/ endpoints.
  */
 
-import { apiFetch } from "./api";
+import { apiFetch, apiStream } from "./api";
 import type { DeviceSavedState } from "./deviceTypes";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -318,6 +318,51 @@ export interface LabUpdates {
   live: LiveState;
   syslog: { entries: SyslogEntry[]; last_seq: number };
   trace: TraceFeed;
+}
+
+export type LabStreamEvent =
+  | { kind: "update"; data: LabUpdates }
+  | { kind: "ended"; message: string };
+
+/**
+ * Read the running lab's server-sent events (/stream/): what getLabUpdates
+ * returns, pushed when something changes.  Calls onEvent for each event and
+ * resolves when the server closes the stream (it asks for a reconnect every
+ * few minutes).  Throws the API error (as apiFetch does) when the stream
+ * can't be opened, e.g. a 404 for a lab that's gone.
+ */
+export async function readLabStream(
+  sessionId: string, syslogSince: number, traceSince: number,
+  signal: AbortSignal, onEvent: (event: LabStreamEvent) => void,
+): Promise<void> {
+  const res = await apiStream(
+    `/labs/simulations/${sessionId}/stream/?syslog_since=${syslogSince}&trace_since=${traceSince}`, signal);
+  if (!res.ok || !res.body) {
+    throw await res.json().catch(() => ({ error: { code: "unknown", message: res.statusText } }));
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let name = "message";
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) name = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+      }
+      if (!data.length) continue;            // comments (": ping"), retry hints
+      const payload = JSON.parse(data.join("\n"));
+      if (name === "update") onEvent({ kind: "update", data: payload as LabUpdates });
+      else if (name === "ended") onEvent({ kind: "ended", message: String(payload.message ?? "This lab was stopped.") });
+      else if (name === "reconnect") return;
+    }
+  }
 }
 
 /** Live state, lab log entries after `syslogSince` and trace events from `traceSince` on. */

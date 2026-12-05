@@ -79,6 +79,18 @@ def forward(i: int, method: str, path: str, headers: dict[str, str],
         return None, "", b""
 
 
+def open_stream(i: int, path: str, headers: dict[str, str]):
+    """Open a server-sent event stream on worker *i*: the response (read
+    it as it comes), or None when the worker can't be reached."""
+    url = f"http://{settings.LAB_WORKER_HOST}:{settings.LAB_WORKER_PORT_BASE + i}{path}"
+    try:
+        return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
+    except urllib.error.HTTPError as exc:
+        return exc
+    except (urllib.error.URLError, OSError):
+        return None
+
+
 def call(i: int, method: str, path: str, *, data: Any = None,
          headers: Optional[dict[str, str]] = None, internal: bool = False
          ) -> tuple[Optional[int], Any]:

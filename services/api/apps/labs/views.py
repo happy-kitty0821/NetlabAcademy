@@ -7,10 +7,13 @@ API views for simulation sessions and device CLI.
 from __future__ import annotations
 
 import copy as copy_module
+import json
+import time
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection as db_connection, transaction
 from django.db.models import Count, Q
+from django.http import StreamingHttpResponse
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import generics
@@ -387,6 +390,94 @@ class SimulationUpdatesView(APIView):
         })
 
 
+class SimulationStreamView(APIView):
+    """
+    GET /api/v1/labs/simulations/<id>/stream/?syslog_since=<seq>&trace_since=<n>
+
+    Server-sent events: what /updates/ returns, pushed while the workspace
+    keeps the connection open, instead of being asked for every 1.5 s.
+
+      event: update     {"live", "syslog", "trace"} as /updates/; sent at
+                        once, then whenever something changed (checked
+                        every STREAM_TICK seconds)
+      event: ended      {"ended", "message"}: the lab stopped (idle, ended
+                        by an administrator, replaced, or gone)
+      event: reconnect  after STREAM_SECONDS: reconnect with the cursors
+                        (so a connection never outlives its access token
+                        by long, and server threads are recycled)
+      : ping            comment every STREAM_PING seconds when quiet
+
+    Reading the lab counts as using it, as polling does: an open
+    workspace keeps its lab from being ended as idle.
+    """
+
+    permission_classes = [IsAuthenticated]
+    STREAM_TICK = 1.0
+    STREAM_PING = 15.0
+    STREAM_SECONDS = 300.0
+
+    def perform_content_negotiation(self, request, force=False):
+        # The workspace asks for text/event-stream, which no DRF renderer
+        # offers: answer errors (401, 404 ...) in JSON rather than 406.
+        return super().perform_content_negotiation(request, force=True)
+
+    def get(self, request, session_id: str):
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
+        try:
+            syslog_since = max(0, int(request.query_params.get("syslog_since", 0)))
+            trace_since = int(request.query_params.get("trace_since", 0))
+        except ValueError:
+            return Response(
+                {"error": {"code": "invalid", "message": "syslog_since and trace_since must be numbers."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        response = StreamingHttpResponse(
+            self._events(session_id, request.user.pk, syslog_since, trace_since),
+            content_type="text/event-stream",
+        )
+        # No caching, compressing or buffering on the way (Next.js, nginx).
+        response["Cache-Control"] = "no-cache, no-transform"
+        response["X-Accel-Buffering"] = "no"
+        return response
+
+    def _events(self, session_id, user_id, syslog_since, trace_since):
+        def event(name, data):
+            return f"event: {name}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
+
+        # The stream needs no database after the sign-in check: don't hold a
+        # connection for minutes per open workspace.
+        db_connection.close()
+        yield "retry: 2000\n\n"
+        started = last_sent = time.monotonic()
+        last_live = None
+        while True:
+            try:
+                session = adapter.get_session(session_id, user_id)
+            except adapter.SessionNotFound as exc:
+                yield event("ended", {
+                    "ended": exc.ended,
+                    "message": _ENDED_MESSAGES.get(exc.ended, _GONE_MESSAGE),
+                })
+                return
+            live = adapter.get_live_state(session)
+            syslog = adapter.get_syslog(session, syslog_since)
+            trace = adapter.get_trace_since(session, trace_since)
+            now = time.monotonic()
+            if live != last_live or syslog["entries"] or trace["trace"]:
+                yield event("update", {"live": live, "syslog": syslog, "trace": trace})
+                last_live, last_sent = live, now
+                syslog_since, trace_since = syslog["last_seq"], trace["next"]
+            elif now - last_sent >= self.STREAM_PING:
+                yield ": ping\n\n"
+                last_sent = now
+            if now - started >= self.STREAM_SECONDS:
+                yield event("reconnect", {})
+                return
+            time.sleep(self.STREAM_TICK)
+
+
 class SimulationConfigsView(APIView):
     """
     GET /api/v1/labs/simulations/<id>/configs/ — what each device keeps when
@@ -516,6 +607,8 @@ class SimulationCLIView(APIView):
 
 
 _LOST = "Changes since you last saved or stopped it are lost."
+_GONE_MESSAGE = ("This lab isn't running on the server any more (the server may have restarted). "
+                 "Start it again to carry on.")
 _ENDED_MESSAGES = {
     adapter.ENDED_IDLE:
         f"This lab was stopped after {adapter.IDLE_LIMIT_SECONDS // 60} minutes without use. {_LOST}",

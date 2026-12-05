@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 
 from .services import lab_workers
 
@@ -40,6 +40,8 @@ class LabWorkerProxyMiddleware:
                 name = key.removeprefix("HTTP_").replace("_", "-").title()
                 headers[name] = request.META[key]
         path = request.get_full_path()
+        if request.path.endswith("/stream/"):
+            return self._stream(i, request, path, headers)
         status, content_type, body = lab_workers.forward(
             i, request.method, path, headers, request.body or None)
         if status is None:
@@ -48,3 +50,27 @@ class LabWorkerProxyMiddleware:
                            "message": "The server running this lab isn't responding. Start the lab again."}},
                 status=503)
         return HttpResponse(body, status=status, content_type=content_type or None)
+
+    @staticmethod
+    def _stream(i, request, path, headers):
+        res = lab_workers.open_stream(i, path, headers)
+        if res is None:
+            return JsonResponse(
+                {"error": {"code": "lab_worker_unavailable",
+                           "message": "The server running this lab isn't responding. Start the lab again."}},
+                status=503)
+        if res.status != 200:
+            return HttpResponse(res.read(), status=res.status,
+                                content_type=res.headers.get("Content-Type") or None)
+
+        def chunks():
+            try:
+                while chunk := res.read1(4096):
+                    yield chunk
+            finally:
+                res.close()
+
+        response = StreamingHttpResponse(chunks(), content_type="text/event-stream")
+        response["Cache-Control"] = "no-cache, no-transform"
+        response["X-Accel-Buffering"] = "no"
+        return response
