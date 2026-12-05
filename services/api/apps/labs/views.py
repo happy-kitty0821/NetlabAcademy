@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy as copy_module
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -54,6 +55,8 @@ class SimulationListCreateView(APIView):
             session = adapter.create_session(
                 serializer.validated_data,
                 seed=request.data.get("seed", 42),
+                owner_id=request.user.pk,
+                lab_id=_lab_id(request),
             )
         except (ConfigurationError, TopologyError) as exc:
             return Response(
@@ -75,19 +78,27 @@ class SimulationListCreateView(APIView):
         )
 
 
+def _lab_id(request) -> str | None:
+    """The saved lab being started (optional ``lab_id``), if the caller may open it."""
+    lab_id = request.data.get("lab_id")
+    if not lab_id:
+        return None
+    try:
+        lab = Lab.objects.visible_to(request.user).filter(id=lab_id).only("id").first()
+    except (ValueError, ValidationError):
+        return None
+    return str(lab.id) if lab else None
+
+
 class SimulationDetailView(APIView):
     """GET / DELETE /api/v1/labs/simulations/<id>/"""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request, session_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         return Response({
             "id": session.id,
             "seed": session.seed,
@@ -98,7 +109,7 @@ class SimulationDetailView(APIView):
         })
 
     def delete(self, request, session_id: str):
-        adapter.delete_session(session_id)
+        adapter.delete_session(session_id, request.user.pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -108,13 +119,9 @@ class SimulationPingView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, session_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
 
         serializer = PingRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -153,13 +160,9 @@ class SimulationTraceView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, session_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         since = request.query_params.get("since")
         if since is None:
             return Response({"trace": adapter.get_trace(session)})
@@ -183,13 +186,9 @@ class SimulationDevicesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, session_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         serializer = NodeSpecSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -213,13 +212,9 @@ class SimulationDeviceStateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def patch(self, request, session_id: str, device_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         if not isinstance(request.data, dict):
             return Response({"error": {"code": "invalid", "message": "Expected a JSON object."}},
                             status=status.HTTP_400_BAD_REQUEST)
@@ -235,26 +230,18 @@ class SimulationDeviceStateView(APIView):
                             status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, session_id: str, device_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         if not adapter.remove_live_device(session, device_id):
             return Response({"error": {"code": "not_found", "message": f"No device {device_id!r}."}},
                             status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def get(self, request, session_id: str, device_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         try:
             state = adapter.get_device_state(session, device_id)
         except KeyError as exc:
@@ -279,13 +266,9 @@ class SimulationServerServicesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _run(self, session_id: str, device_id: str, op):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(self.request, session_id)
+        if error:
+            return error
         try:
             return Response(op(session))
         except KeyError as exc:
@@ -333,13 +316,9 @@ class SimulationLiveStateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, session_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         return Response(adapter.get_live_state(session))
 
 
@@ -355,13 +334,9 @@ class SimulationConfigsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, session_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         return Response(adapter.get_lab_configs(session))
 
 
@@ -371,13 +346,9 @@ class SimulationResetView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, session_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
         result = adapter.reset_session(session)
         return Response(result)
 
@@ -426,13 +397,9 @@ class SimulationCLIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, session_id: str):
-        try:
-            session = adapter.get_session(session_id)
-        except KeyError:
-            return Response(
-                {"error": {"code": "not_found", "message": "Simulation session not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
 
         serializer = CLICommandSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -483,12 +450,32 @@ class SimulationCLIView(APIView):
         })
 
 
-def _session_or_404(session_id: str):
+_LOST = "Changes since you last saved or stopped it are lost."
+_ENDED_MESSAGES = {
+    adapter.ENDED_IDLE:
+        f"This lab was stopped after {adapter.IDLE_LIMIT_SECONDS // 60} minutes without use. {_LOST}",
+    adapter.ENDED_BY_ADMIN: f"An administrator stopped this lab. {_LOST}",
+    adapter.ENDED_REPLACED:
+        f"This lab was stopped because you started another one (you can run "
+        f"{adapter.MAX_LABS_PER_USER} at a time). {_LOST}",
+}
+
+
+def _session_or_404(request, session_id: str):
+    """The caller's running lab, or a 404 that says why it stopped, if known.
+
+    Someone else's lab is a 404 too.  ``detail.ended`` is idle, admin or
+    replaced when the lab was ended on purpose (the workspace then stops).
+    """
     try:
-        return adapter.get_session(session_id), None
-    except KeyError:
+        return adapter.get_session(session_id, request.user.pk), None
+    except adapter.SessionNotFound as exc:
         return None, Response(
-            {"error": {"code": "not_found", "message": "Simulation session not found."}},
+            {"error": {
+                "code": "not_found",
+                "message": _ENDED_MESSAGES.get(exc.ended, "Simulation session not found."),
+                "detail": {"ended": exc.ended},
+            }},
             status=status.HTTP_404_NOT_FOUND,
         )
 
@@ -505,7 +492,7 @@ class SimulationConsoleView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, session_id: str, device_id: str):
-        session, error = _session_or_404(session_id)
+        session, error = _session_or_404(request, session_id)
         if error:
             return error
         try:
@@ -522,7 +509,7 @@ class SimulationSyslogView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, session_id: str):
-        session, error = _session_or_404(session_id)
+        session, error = _session_or_404(request, session_id)
         if error:
             return error
         try:
@@ -538,7 +525,7 @@ class SimulationLinksView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, session_id: str):
-        session, error = _session_or_404(session_id)
+        session, error = _session_or_404(request, session_id)
         if error:
             return error
         serializer = LinkSpecSerializer(data=request.data)
@@ -557,7 +544,7 @@ class SimulationLinkDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, session_id: str, link_id: str):
-        session, error = _session_or_404(session_id)
+        session, error = _session_or_404(request, session_id)
         if error:
             return error
         if not adapter.remove_live_link(session, link_id):

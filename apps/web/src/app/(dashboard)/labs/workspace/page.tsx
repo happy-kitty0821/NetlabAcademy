@@ -26,7 +26,7 @@ import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
-  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLiveState, getSyslog,
+  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLiveState, getSyslog, simulationGone,
   getTraceSince, removeSimulationLink, updateLiveDevice, addSimulationDevice, removeSimulationDevice,
 } from "@/lib/simulation-api";
 import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
@@ -468,7 +468,15 @@ export default function WorkspacePage() {
           setLive(res);
           setLiveTick((n) => n + 1);
         }
-      } catch { /* retried next tick */ }
+      } catch (err) {
+        // Ended on the server (idle, by an administrator, ...): stop here too.
+        const gone = simulationGone(err);
+        if (gone && !stopped) {
+          setSimState("stopped"); setSessionId(null); setTopology(null);
+          setSimError(gone);
+        }
+        /* otherwise retried next tick */
+      }
     };
     void poll();
     const id = window.setInterval(() => { void poll(); }, LIVE_POLL_MS);
@@ -674,7 +682,7 @@ export default function WorkspacePage() {
     syslogSeqRef.current = 0;
     try {
       const { topology: topo } = convertFlowToTopology(nodes, edges);
-      const session = await createSimulation(topo, 42);
+      const session = await createSimulation(topo, 42, currentLab?.id);
       setTopology(topo);
       setSessionId(session.id);
       setSimState("running");
@@ -690,7 +698,7 @@ export default function WorkspacePage() {
         : ((err as { error?: { message?: string } })?.error?.message ?? "Failed to start."));
       setSimState("stopped");
     }
-  }, [nodes, edges]);
+  }, [nodes, edges, currentLab?.id]);
 
   // Stopping ends the session on the server too; otherwise every Start would
   // leave a simulation running in the API's memory.

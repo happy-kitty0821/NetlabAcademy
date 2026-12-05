@@ -112,12 +112,26 @@ export interface DeviceState {
 
 export async function createSimulation(
   topology: TopologyDocument,
-  seed: number = 42
+  seed: number = 42,
+  /** The saved lab being started, so administrators can see which it is. */
+  labId?: string | null,
 ): Promise<SimulationSession> {
   return apiFetch<SimulationSession>("/labs/simulations/", {
     method: "POST",
-    body: JSON.stringify({ ...topology, seed }),
+    body: JSON.stringify({ ...topology, seed, ...(labId ? { lab_id: labId } : {}) }),
   });
+}
+
+/**
+ * The lab isn't running on the server any more: left idle too long, ended
+ * by an administrator, replaced by a newer lab of the same person, or lost
+ * when the server restarted.  Returns the message to show, else null.
+ */
+export function simulationGone(err: unknown): string | null {
+  const error = (err as { error?: { code?: string; message?: string; detail?: { ended?: string | null } } })?.error;
+  if (error?.code !== "not_found") return null;
+  if (error.detail && "ended" in error.detail && error.detail.ended) return error.message ?? "This lab was stopped.";
+  return "This lab isn't running on the server any more (the server may have restarted). Start it again to carry on.";
 }
 
 export async function deleteSimulation(sessionId: string): Promise<void> {
