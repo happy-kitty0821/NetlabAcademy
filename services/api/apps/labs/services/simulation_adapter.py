@@ -427,6 +427,14 @@ ENDED_REPLACED = "replaced"
 _ended: "OrderedDict[str, str]" = OrderedDict()
 _ENDED_KEPT = 1000
 
+# Set in a lab worker process ("w2-"): its labs' ids start with it, so the
+# web server's proxy and the main API know which worker holds a lab.
+SESSION_ID_PREFIX = ""
+
+# Idle labs are also ended every so often, not only when a lab starts.
+REAP_EVERY_SECONDS = 60
+_reaper_started = False
+
 
 class SessionNotFound(KeyError):
     """No running lab with that id (for this user).  ``ended`` says why it
@@ -470,8 +478,11 @@ def create_session(topology_doc: dict[str, Any], seed: int = 42, *,
     MAX_LABS_PER_USER labs loses the one they used least recently.
     """
     session = boot_lab(topology_doc, seed)
+    if SESSION_ID_PREFIX:
+        session.id = SESSION_ID_PREFIX + session.id
     session.owner_id = owner_id
     session.lab_id = lab_id
+    _start_reaper()
     end_idle_sessions()
     with _sessions_lock:
         if owner_id is not None:
@@ -507,6 +518,40 @@ def end_idle_sessions() -> int:
         for sid in stale:
             _end(sid, ENDED_IDLE)
     return len(stale)
+
+
+def _start_reaper() -> None:
+    """End idle labs every REAP_EVERY_SECONDS in the background (once)."""
+    global _reaper_started
+    with _sessions_lock:
+        if _reaper_started:
+            return
+        _reaper_started = True
+
+    def loop():
+        while True:
+            time.sleep(REAP_EVERY_SECONDS)
+            try:
+                end_idle_sessions()
+            except Exception:       # never let the reaper die
+                pass
+
+    threading.Thread(target=loop, name="lab-reaper", daemon=True).start()
+
+
+def summary(session: SimulationSession) -> dict[str, Any]:
+    """What the administrators' list shows about a running lab (plain data)."""
+    topology = session.simulation.topology
+    return {
+        "id": session.id,
+        "owner_id": None if session.owner_id is None else str(session.owner_id),
+        "lab_id": session.lab_id,
+        "started_at": session.started_at.isoformat(),
+        "idle_seconds": round(idle_seconds(session)),
+        "device_count": len(topology.devices),
+        "link_count": len(topology.links),
+        "consoles_open": len(session.cli_sessions),
+    }
 
 
 def running_sessions() -> list[SimulationSession]:

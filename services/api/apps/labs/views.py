@@ -37,6 +37,7 @@ from .serializers import (
     PingRequestSerializer,
     TopologyDocumentSerializer,
 )
+from .services import lab_workers
 from .services import simulation_adapter as adapter
 
 
@@ -50,6 +51,8 @@ class SimulationListCreateView(APIView):
     def post(self, request):
         serializer = TopologyDocumentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if lab_workers.routes():
+            return _start_on_worker(request)
 
         try:
             session = adapter.create_session(
@@ -76,6 +79,37 @@ class SimulationListCreateView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+_NO_WORKER = Response(
+    {"error": {"code": "lab_worker_unavailable",
+               "message": "The lab servers aren't responding. Try again in a moment."}},
+    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+)
+
+
+def _start_on_worker(request) -> Response:
+    """
+    Main API with lab workers: start the lab on the worker running the
+    fewest.  The per-person limit counts every worker's labs: starting one
+    too many ends the person's least recently used lab, wherever it runs.
+    """
+    labs, down = lab_workers.all_labs()
+    owner = str(request.user.pk)
+    mine = sorted((lab for lab in labs if lab["owner_id"] == owner),
+                  key=lambda lab: lab["idle_seconds"], reverse=True)
+    for old in mine[:max(0, len(mine) - adapter.MAX_LABS_PER_USER + 1)]:
+        lab_workers.end(old["id"], adapter.ENDED_REPLACED)
+        labs.remove(old)
+    worker = lab_workers.least_busy(labs, down)
+    if worker is None:
+        return Response(_NO_WORKER.data, status=_NO_WORKER.status_code)
+    status_code, body = lab_workers.call(
+        worker, "POST", "/api/v1/labs/simulations/", data=request.data,
+        headers={"Authorization": request.headers.get("Authorization", "")})
+    if status_code is None:
+        return Response(_NO_WORKER.data, status=_NO_WORKER.status_code)
+    return Response(body, status=status_code)
 
 
 def _lab_id(request) -> str | None:

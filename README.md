@@ -152,8 +152,14 @@ frontend and starts both servers:
 | Django admin | http://localhost:8000/admin/ |
 | Health check | http://localhost:8000/health/ |
 
-Options: `--skip-pull`, `--skip-frontend-build`, `--skip-migrate`.
-Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop both servers.
+Running labs live in lab worker processes, one CPU core each, on ports
+8101 and up (only the web server talks to them). By default there is one per
+CPU core beyond the first, at most 4; `--lab-workers N` changes that, and
+`--lab-workers 0` runs labs in the API process.
+
+Options: `--skip-pull`, `--skip-frontend-build`, `--skip-migrate`,
+`--lab-workers N`.
+Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop all servers.
 
 <details>
 <summary><b>Manual setup</b></summary>

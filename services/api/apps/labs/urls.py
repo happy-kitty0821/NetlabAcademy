@@ -6,7 +6,9 @@ URL routing for the labs / simulation API.
 
 from django.urls import path
 
-from .live_views import LiveSimulationDetailView, LiveSimulationListView
+from .live_views import (
+    InternalLabDetailView, InternalLabListView, LiveSimulationDetailView, LiveSimulationListView,
+)
 from .views import (
     LabCopyView,
     LabDetailView,
@@ -46,6 +48,9 @@ urlpatterns = [
     # Administrators: every running lab, and ending one.
     path("live-simulations/", LiveSimulationListView.as_view(), name="live-sim-list"),
     path("live-simulations/<str:session_id>/", LiveSimulationDetailView.as_view(), name="live-sim-detail"),
+    # The main API calling a lab worker (shared key; see services/lab_workers.py).
+    path("internal/labs/", InternalLabListView.as_view(), name="internal-lab-list"),
+    path("internal/labs/<str:session_id>/", InternalLabDetailView.as_view(), name="internal-lab-detail"),
     path("simulations/<str:session_id>/", SimulationDetailView.as_view(), name="sim-detail"),
     path("simulations/<str:session_id>/ping/", SimulationPingView.as_view(), name="sim-ping"),
     path("simulations/<str:session_id>/trace/", SimulationTraceView.as_view(), name="sim-trace"),
