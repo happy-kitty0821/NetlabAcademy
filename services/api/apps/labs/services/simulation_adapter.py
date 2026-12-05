@@ -17,9 +17,12 @@ from __future__ import annotations
 import hashlib
 import random
 import re
+import threading
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from ipaddress import IPv4Address
 from typing import Any, Optional
 
@@ -394,12 +397,44 @@ class SimulationSession:
     config_errors: dict[str, list[str]] = field(default_factory=dict)
 
     # Wall-clock time (time.monotonic) the lab's time was last brought up
-    # to date; see get_session().
+    # to date; see get_session().  Also when the lab was last used: every
+    # request for it goes through get_session().
     last_wall: float = field(default_factory=time.monotonic)
+
+    # Who started the lab (a user id; None for labs started outside a
+    # request) and the saved lab it runs, if any.  The administrators'
+    # Live simulations page lists them.
+    owner_id: Any = None
+    lab_id: Optional[str] = None
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 # In-memory session store.  Keyed by session ID (UUID string).
 _sessions: dict[str, SimulationSession] = {}
+_sessions_lock = threading.Lock()
+
+# A lab nobody has used for this long is ended: its tab was closed (the
+# workspace asks for updates every few seconds while it is open).
+IDLE_LIMIT_SECONDS = 30 * 60
+# How many labs one person can run at once; starting another ends the one
+# they used least recently.
+MAX_LABS_PER_USER = 3
+
+# Why recent labs were ended, so a request for one can say so.
+ENDED_IDLE = "idle"
+ENDED_BY_ADMIN = "admin"
+ENDED_REPLACED = "replaced"
+_ended: "OrderedDict[str, str]" = OrderedDict()
+_ENDED_KEPT = 1000
+
+
+class SessionNotFound(KeyError):
+    """No running lab with that id (for this user).  ``ended`` says why it
+    stopped, when it was ended on purpose: idle, admin or replaced."""
+
+    def __init__(self, session_id: str, ended: Optional[str] = None):
+        super().__init__(f"Simulation session {session_id!r} not found.")
+        self.ended = ended
 
 
 def boot_lab(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSession:
@@ -426,11 +461,66 @@ def boot_lab(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSession:
     return session
 
 
-def create_session(topology_doc: dict[str, Any], seed: int = 42) -> SimulationSession:
-    """Create a new simulation session from a topology document."""
+def create_session(topology_doc: dict[str, Any], seed: int = 42, *,
+                   owner_id: Any = None, lab_id: Optional[str] = None) -> SimulationSession:
+    """
+    Create a new simulation session from a topology document.
+
+    Labs left idle are ended first.  A person already running
+    MAX_LABS_PER_USER labs loses the one they used least recently.
+    """
     session = boot_lab(topology_doc, seed)
-    _sessions[session.id] = session
+    session.owner_id = owner_id
+    session.lab_id = lab_id
+    end_idle_sessions()
+    with _sessions_lock:
+        if owner_id is not None:
+            mine = sorted((s for s in _sessions.values() if s.owner_id == owner_id),
+                          key=lambda s: s.last_wall)
+            for old in mine[:max(0, len(mine) - MAX_LABS_PER_USER + 1)]:
+                _end(old.id, ENDED_REPLACED)
+        _sessions[session.id] = session
     return session
+
+
+def _end(session_id: str, reason: Optional[str]) -> bool:
+    """Drop a session (caller holds the lock); remember why, if given."""
+    if _sessions.pop(session_id, None) is None:
+        return False
+    if reason:
+        _ended[session_id] = reason
+        while len(_ended) > _ENDED_KEPT:
+            _ended.popitem(last=False)
+    return True
+
+
+def idle_seconds(session: SimulationSession, now: Optional[float] = None) -> float:
+    """Seconds since the lab was last used."""
+    return max(0.0, (time.monotonic() if now is None else now) - session.last_wall)
+
+
+def end_idle_sessions() -> int:
+    """End every lab idle for longer than IDLE_LIMIT_SECONDS; how many."""
+    now = time.monotonic()
+    with _sessions_lock:
+        stale = [s.id for s in _sessions.values() if idle_seconds(s, now) > IDLE_LIMIT_SECONDS]
+        for sid in stale:
+            _end(sid, ENDED_IDLE)
+    return len(stale)
+
+
+def running_sessions() -> list[SimulationSession]:
+    """Every running lab, most recently started first (idle ones ended first)."""
+    end_idle_sessions()
+    with _sessions_lock:
+        found = list(_sessions.values())
+    return sorted(found, key=lambda s: s.started_at, reverse=True)
+
+
+def end_session(session_id: str, reason: str = ENDED_BY_ADMIN) -> bool:
+    """End someone's lab (an administrator); False if it isn't running."""
+    with _sessions_lock:
+        return _end(session_id, reason)
 
 
 def device_models(session: SimulationSession) -> dict[str, str]:
@@ -488,19 +578,23 @@ def get_lab_configs(session: SimulationSession) -> dict[str, Any]:
     return {"devices": {dev_id: lab_state(sim, dev_id) for dev_id in sim.topology.devices}}
 
 
-def get_session(session_id: str) -> SimulationSession:
+def get_session(session_id: str, user_id: Any = None) -> SimulationSession:
     """
-    Return an existing session or raise KeyError.
+    Return an existing session or raise SessionNotFound (a KeyError).
+
+    With ``user_id``, only that person's labs are found (labs started
+    outside a request, with no owner, are anyone's).
 
     Lab time follows the wall clock: every request for a running lab first
     lets the real time since the previous request pass in the simulation,
     so MAC addresses age out and errdisable recovery fires as on a real
     switch.
     """
-    try:
-        session = _sessions[session_id]
-    except KeyError:
-        raise KeyError(f"Simulation session {session_id!r} not found.")
+    session = _sessions.get(session_id)
+    if session is None:
+        raise SessionNotFound(session_id, _ended.get(session_id))
+    if user_id is not None and session.owner_id is not None and session.owner_id != user_id:
+        raise SessionNotFound(session_id)
     now = time.monotonic()
     elapsed, session.last_wall = now - session.last_wall, now
     if elapsed > 0:
@@ -508,9 +602,15 @@ def get_session(session_id: str) -> SimulationSession:
     return session
 
 
-def delete_session(session_id: str) -> None:
-    """Remove a session from memory."""
-    _sessions.pop(session_id, None)
+def delete_session(session_id: str, user_id: Any = None) -> None:
+    """Remove a session from memory (with ``user_id``: only that person's)."""
+    with _sessions_lock:
+        session = _sessions.get(session_id)
+        if session is None:
+            return
+        if user_id is not None and session.owner_id is not None and session.owner_id != user_id:
+            return
+        _end(session_id, None)
 
 
 # ---------------------------------------------------------------------------
