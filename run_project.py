@@ -168,7 +168,24 @@ def spawn(cmd: list[str], cwd: Path | None = None,
         import shlex as _shlex
         cmd_str = " ".join(f'"{c}"' if " " in c else c for c in cmd)
         return subprocess.Popen(cmd_str, cwd=cwd, env=merged_env, shell=True)
-    return subprocess.Popen(cmd, cwd=cwd, env=merged_env, shell=False)
+    # Its own session (and process group), so stopping it reaches every
+    # process it starts -- runserver's reloader child that holds port 8000,
+    # npm's next-server -- and never this launcher itself.
+    return subprocess.Popen(cmd, cwd=cwd, env=merged_env, shell=False,
+                            start_new_session=True)
+
+
+def stop_tree(proc: subprocess.Popen, force: bool = False) -> None:
+    """Stop *proc* and every process it started."""
+    if IS_WINDOWS:
+        # terminate() would end only cmd.exe and leave python/node running.
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                       capture_output=True)
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 # ── Prerequisite checks ────────────────────────────────────────────────────────
@@ -332,24 +349,77 @@ def build_frontend() -> None:
 
 # ── Port conflict detection ────────────────────────────────────────────────────
 
+def port_in_use(port: int) -> bool:
+    """True if something is listening on *port*."""
+    import socket as _socket
+    s = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    if not IS_WINDOWS:
+        # As runserver and Next.js do: connections left in TIME_WAIT for a
+        # minute after a server stops don't make the port look taken.
+        # (On Windows this option would let two sockets share the port.)
+        s.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", port))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
+def _listening_pids_linux(port: int) -> set[int]:
+    """PIDs with a socket listening on *port*, read from /proc (no tools needed)."""
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table) as f:
+                next(f)
+                for line in f:
+                    fields = line.split()
+                    local, state, inode = fields[1], fields[3], fields[9]
+                    if state == "0A" and int(local.rsplit(":", 1)[1], 16) == port:
+                        inodes.add(inode)
+        except OSError:
+            continue
+    pids = set()
+    if not inodes:
+        return pids
+    targets = {f"socket:[{i}]" for i in inodes}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        fd_dir = f"/proc/{entry}/fd"
+        try:
+            for fd in os.listdir(fd_dir):
+                if os.readlink(f"{fd_dir}/{fd}") in targets:
+                    pids.add(int(entry))
+                    break
+        except OSError:
+            continue        # gone, or another user's process
+    return pids
+
+
+def _listening_pids(port: int) -> set[int]:
+    """PIDs listening on *port* (Linux and macOS)."""
+    if os.path.exists("/proc/net/tcp"):
+        return _listening_pids_linux(port)
+    try:
+        out = subprocess.run(["lsof", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"],
+                             capture_output=True, text=True).stdout
+    except FileNotFoundError:
+        return set()
+    return {int(x) for x in out.split() if x.isdigit()}
+
+
 def kill_port(port: int) -> bool:
     """
     If *port* is occupied, kill the process holding it.
     Returns True if something was killed, False if the port was free.
     Works on both Windows and Unix.
     """
-    import socket as _socket
+    if not port_in_use(port):
+        return False
 
-    # Quick check — is the port actually in use?
-    s = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
-    try:
-        s.bind(("127.0.0.1", port))
-        s.close()
-        return False  # port is free
-    except OSError:
-        s.close()
-
-    # Port is in use — find and kill the process.
     if IS_WINDOWS:
         try:
             result = subprocess.run(
@@ -357,44 +427,44 @@ def kill_port(port: int) -> bool:
                 capture_output=True, text=True, shell=True
             )
             for line in result.stdout.strip().splitlines():
-                if f":{port}" in line and "LISTENING" in line:
-                    parts = line.split()
-                    pid = int(parts[-1])
+                parts = line.split()
+                if len(parts) >= 5 and parts[1].endswith(f":{port}") and "LISTENING" in line:
                     subprocess.run(
-                        ["taskkill", "/PID", str(pid), "/F"],
+                        ["taskkill", "/PID", parts[-1], "/T", "/F"],
                         shell=True, capture_output=True
                     )
                     return True
         except Exception:
             pass
-    else:
-        try:
-            subprocess.run(
-                ["fuser", "-k", f"{port}/tcp"],
-                capture_output=True, shell=True
-            )
-            return True
-        except Exception:
-            pass
+        return False
 
-    return False
+    pids = _listening_pids(port) - {os.getpid()}
+    if not pids:
+        return False
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        deadline = time.time() + 3
+        while time.time() < deadline and port_in_use(port):
+            time.sleep(0.2)
+        if not port_in_use(port):
+            break
+    return True
 
 
 def ensure_port_free(port: int, name: str) -> None:
-    """Kill any process holding *port*, or warn if it cannot be freed."""
+    """Kill any process holding *port*, or explain how to free it."""
     if kill_port(port):
         warn(f"Killed stale process on port {port} ({name})")
         time.sleep(0.5)
-    # Verify it is actually free now.
-    import socket as _socket
-    s = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
-    try:
-        s.bind(("127.0.0.1", port))
-        s.close()
-    except OSError:
-        s.close()
+    if port_in_use(port):
+        hint = ("" if IS_WINDOWS else
+                f" Find it with:  ss -ltnp 'sport = :{port}'  (as root to see every user's processes)")
         err(f"Port {port} is in use and could not be freed. "
-            f"Close the application using it and try again.")
+            f"Close the application using it and try again.{hint}")
         sys.exit(1)
 
 
@@ -445,27 +515,33 @@ def start_servers() -> None:
 
     procs = [django_proc, next_proc]
 
+    stopping = []
+
     def shutdown(signum=None, frame=None):
+        if stopping:          # a second Ctrl+C while shutting down
+            return
+        stopping.append(True)
         print()
         info("Shutting down servers ...")
         for p in procs:
-            try:
-                if IS_WINDOWS:
-                    p.terminate()
-                else:
-                    os.killpg(os.getpgid(p.pid), signal.SIGTERM)
-            except Exception:
-                p.terminate()
+            stop_tree(p)
         for p in procs:
             try:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                p.kill()
+                pass
+            # Kill whatever is left in its group too (runserver's reloader
+            # child outlives its parent and keeps the port otherwise).
+            stop_tree(p, force=True)
         ok("All servers stopped")
         sys.exit(0)
 
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
+    if not IS_WINDOWS:
+        # Closing the terminal (or an SSH session dropping) stops the servers
+        # too, now that they no longer share the terminal's process group.
+        signal.signal(signal.SIGHUP, shutdown)
 
     # Poll processes — exit if either crashes.
     while True:
