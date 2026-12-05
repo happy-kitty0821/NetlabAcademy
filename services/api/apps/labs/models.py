@@ -144,3 +144,32 @@ class Lab(models.Model):
     @property
     def is_shared(self) -> bool:
         return self.visibility == LabVisibility.PUBLIC
+
+
+class UsageSample(models.Model):
+    """
+    How busy the server was at one moment, saved by the
+    main API every minute (services/system_usage.py) for the administrators' Live labs
+    charts.  Rows older than USAGE_KEEP_DAYS are deleted as new ones come.
+    """
+    at = models.DateTimeField(db_index=True)
+    labs = models.PositiveIntegerField(default=0)
+    people = models.PositiveIntegerField(default=0)
+    idle_labs = models.PositiveIntegerField(default=0)
+    devices = models.PositiveIntegerField(default=0)
+    # The whole machine: CPU percent of all cores, memory in use.
+    cpu_percent = models.FloatField(default=0)
+    memory_percent = models.FloatField(default=0)
+    memory_used = models.BigIntegerField(default=0)
+    memory_total = models.BigIntegerField(default=0)
+    # The API's own processes together: CPU percent of one core, memory.
+    api_cpu_percent = models.FloatField(default=0)
+    api_memory = models.BigIntegerField(default=0)
+    # Each process: [{role, index, up, labs, cpu_percent, memory}].
+    processes = models.JSONField(default=list)
+
+    class Meta:
+        ordering = ["-at"]
+
+    def __str__(self) -> str:  # pragma: no cover - trivial
+        return f"{self.at:%Y-%m-%d %H:%M} {self.labs} labs, CPU {self.cpu_percent}%"

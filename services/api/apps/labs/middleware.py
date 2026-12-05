@@ -74,3 +74,16 @@ class LabWorkerProxyMiddleware:
         response["Cache-Control"] = "no-cache, no-transform"
         response["X-Accel-Buffering"] = "no"
         return response
+
+
+class UsageSamplerMiddleware:
+    """Starts the server-usage sampler (services/system_usage.py) when this
+    process begins serving requests, so management commands don't."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+        from .services import system_usage
+        system_usage.start_sampler()
+
+    def __call__(self, request):
+        return self.get_response(request)
