@@ -26,7 +26,7 @@ import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
-  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLabUpdates, simulationGone,
+  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLabUpdates, readLabStream, simulationGone,
   removeSimulationLink, updateLiveDevice, addSimulationDevice, removeSimulationDevice,
 } from "@/lib/simulation-api";
 import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
@@ -35,7 +35,9 @@ import {
   type LabAssignment, type LabFolder,
 } from "@/lib/lab-api";
 import { assignmentHref, submitAssignment } from "@/lib/assignments-api";
-import type { LiveState, PortLiveState, SyslogEntry, TopologyDocument, TraceEvent } from "@/lib/simulation-api";
+import type {
+  LabUpdates, LiveState, PortLiveState, SyslogEntry, TopologyDocument, TraceEvent,
+} from "@/lib/simulation-api";
 
 import { WorkspaceToolbar } from "@/components/labs/workspace/WorkspaceToolbar";
 import { DevicePalette }    from "@/components/labs/workspace/DevicePalette";
@@ -432,13 +434,14 @@ export default function WorkspacePage() {
     setBottomTab((t) => (t === `console:${deviceId}` ? "log" : t));
   }, []);
 
-  // While the lab runs, one request every POLL_MS brings everything the
-  // workspace shows: the live state for the canvas and inspector
+  // While the lab runs, the server pushes everything the workspace shows
+  // (server-sent events): the live state for the canvas and inspector
   // (hostnames, host addresses, devices booting, link states), new lab log
   // entries, and new packet-trace events (console pings, DHCP, DNS, syslog,
-  // ARP ...).  liveTick changes when the live state does, so the inspector
-  // refreshes its port list too.  A console command asks at once instead of
-  // waiting for the next tick.
+  // ARP ...), within a second of a change.  liveTick changes when the live
+  // state does, so the inspector refreshes its port list too.  If the
+  // stream can't be used, the workspace asks every POLL_MS instead, and a
+  // console command asks at once.
   const [live, setLive] = useState<LiveState | null>(null);
   const [liveTick, setLiveTick] = useState(0);
   const liveKeyRef = useRef("");
@@ -448,36 +451,79 @@ export default function WorkspacePage() {
     if (!running) { setLive(null); liveKeyRef.current = ""; return; }
     let stopped = false;
     let busy = false;
+    let pollTimer: number | null = null;
+    const abort = new AbortController();
+
+    const apply = (res: LabUpdates) => {
+      const key = JSON.stringify(res.live);
+      if (key !== liveKeyRef.current) {
+        liveKeyRef.current = key;
+        setLive(res.live);
+        setLiveTick((n) => n + 1);
+      }
+      syslogSeqRef.current = res.syslog.last_seq;
+      if (res.syslog.entries.length) setSyslog((list) => [...list, ...res.syslog.entries].slice(-1000));
+      traceCursorRef.current = res.trace.next;
+      if (res.trace.trace.length) setTrace((list) => [...list, ...res.trace.trace].slice(-MAX_TRACE_ROWS));
+    };
+    // Ended on the server (idle, by an administrator, ...): stop here too.
+    const ended = (message: string) => {
+      if (stopped) return;
+      stopped = true;
+      setSimState("stopped"); setSessionId(null); setTopology(null);
+      setSimError(message);
+    };
+
     const poll = async () => {
-      if (busy) return;
+      if (busy || stopped) return;
       busy = true;
       try {
         const res = await getLabUpdates(sessionId!, syslogSeqRef.current, traceCursorRef.current);
-        if (stopped) return;
-        const key = JSON.stringify(res.live);
-        if (key !== liveKeyRef.current) {
-          liveKeyRef.current = key;
-          setLive(res.live);
-          setLiveTick((n) => n + 1);
-        }
-        syslogSeqRef.current = res.syslog.last_seq;
-        if (res.syslog.entries.length) setSyslog((list) => [...list, ...res.syslog.entries].slice(-1000));
-        traceCursorRef.current = res.trace.next;
-        if (res.trace.trace.length) setTrace((list) => [...list, ...res.trace.trace].slice(-MAX_TRACE_ROWS));
+        if (!stopped) apply(res);
       } catch (err) {
-        // Ended on the server (idle, by an administrator, ...): stop here too.
         const gone = simulationGone(err);
-        if (gone && !stopped) {
-          setSimState("stopped"); setSessionId(null); setTopology(null);
-          setSimError(gone);
-        }
+        if (gone) ended(gone);
         /* otherwise retried next tick */
       } finally { busy = false; }
     };
-    pollNowRef.current = () => { void poll(); };
-    void poll();
-    const id = window.setInterval(() => { void poll(); }, POLL_MS);
-    return () => { stopped = true; window.clearInterval(id); pollNowRef.current = () => {}; };
+    const startPolling = () => {
+      if (stopped || pollTimer !== null) return;
+      void poll();
+      pollTimer = window.setInterval(() => { void poll(); }, POLL_MS);
+    };
+    // With the stream open, new events arrive within a second anyway (and a
+    // request of its own would read past the stream's place in the trace).
+    pollNowRef.current = () => { if (pollTimer !== null) void poll(); };
+
+    void (async () => {
+      let failures = 0;
+      while (!stopped) {
+        try {
+          await readLabStream(sessionId!, syslogSeqRef.current, traceCursorRef.current, abort.signal, (event) => {
+            if (stopped) return;
+            if (event.kind === "update") { failures = 0; apply(event.data); }
+            else ended(event.message);
+          });
+          // The server closed the stream (it does every few minutes): reopen
+          // it from where the workspace got to.
+        } catch (err) {
+          if (stopped) return;
+          const gone = simulationGone(err);
+          if (gone) { ended(gone); return; }
+          // Can't stream (a proxy in the way, a network blip): try again a
+          // couple of times, then ask every POLL_MS instead.
+          if (++failures >= 3) { startPolling(); return; }
+          await new Promise((resolve) => window.setTimeout(resolve, POLL_MS));
+        }
+      }
+    })();
+
+    return () => {
+      stopped = true;
+      abort.abort();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      pollNowRef.current = () => {};
+    };
   }, [running, sessionId]);
   const refreshTrace = useCallback(() => pollNowRef.current(), []);
 
