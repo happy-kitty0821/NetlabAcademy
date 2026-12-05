@@ -470,17 +470,41 @@ def ensure_port_free(port: int, name: str) -> None:
 
 # ── Start servers ──────────────────────────────────────────────────────────────
 
-def start_servers() -> None:
+LAB_WORKER_PORT_BASE = 8101
+
+
+def default_lab_workers() -> int:
+    """One lab worker per CPU core beyond the first, at most 4."""
+    return max(0, min(4, (os.cpu_count() or 1) - 1))
+
+
+def start_servers(lab_workers: int = 0) -> None:
     header("Starting servers")
 
     # ── Free ports before binding ───────────────────────────────────────────────
     ensure_port_free(8000, "Django API")
     ensure_port_free(3000, "Next.js")
+    for i in range(lab_workers):
+        ensure_port_free(LAB_WORKER_PORT_BASE + i, f"lab worker {i}")
 
     django_env = {
         "DJANGO_SETTINGS_MODULE": "netlab.settings.dev",
         "PYTHONUNBUFFERED": "1",
+        # Running labs live in the lab workers (each its own process and CPU
+        # core); see services/api/apps/labs/services/lab_workers.py.
+        "LAB_WORKERS": str(lab_workers),
+        "LAB_WORKER_PORT_BASE": str(LAB_WORKER_PORT_BASE),
     }
+
+    worker_procs = []
+    for i in range(lab_workers):
+        port = LAB_WORKER_PORT_BASE + i
+        info(f"Starting lab worker {i} on http://127.0.0.1:{port} ...")
+        worker_procs.append(spawn(
+            [str(VENV_PYTHON), "manage.py", "runserver", f"127.0.0.1:{port}"],
+            cwd=API_DIR,
+            env={**django_env, "LAB_WORKER_INDEX": str(i)},
+        ))
 
     info("Starting Django API on http://localhost:8000 ...")
     django_proc = spawn(
@@ -496,6 +520,7 @@ def start_servers() -> None:
     next_proc = spawn(
         ["npm", "run", "start"],
         cwd=WEB_DIR,
+        env={"LAB_WORKER_PORT_BASE": str(LAB_WORKER_PORT_BASE)},
     )
 
     print()
@@ -506,6 +531,7 @@ def start_servers() -> None:
     print(_c("1;32", f"  |  API       ->  http://localhost:8000     |"))
     print(_c("1;32", f"  |  Admin     ->  http://localhost:8000/admin|"))
     print(_c("1;32", f"  |  Health    ->  http://localhost:8000/health|"))
+    print(_c("1;32", f"  |  Lab workers -> {lab_workers:<25}|"))
     print(_c("1;32", "  |                                          |"))
     print(_c("1;32", "  |  Press Ctrl+C to stop all servers        |"))
     print(_c("1;32", "  +------------------------------------------+"))
@@ -513,7 +539,7 @@ def start_servers() -> None:
 
     # ── Wait and handle shutdown ───────────────────────────────────────────────
 
-    procs = [django_proc, next_proc]
+    procs = [django_proc, next_proc, *worker_procs]
 
     stopping = []
 
@@ -675,6 +701,15 @@ def main() -> None:
         help="Prompt for a user email and promote them to Django admin + "
              "platform administrator. Does not start servers.",
     )
+    parser.add_argument(
+        "--lab-workers",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Run labs in N worker processes, one CPU core each "
+             f"(default: CPU cores - 1, at most 4; now {default_lab_workers()}). "
+             "0 runs labs in the API process.",
+    )
     args = parser.parse_args()
 
     header("NetLab Academy — startup")
@@ -712,7 +747,7 @@ def main() -> None:
         ensure_node_modules()
 
     # ── Launch ─────────────────────────────────────────────────────────────────
-    start_servers()
+    start_servers(default_lab_workers() if args.lab_workers is None else max(0, args.lab_workers))
 
 
 if __name__ == "__main__":

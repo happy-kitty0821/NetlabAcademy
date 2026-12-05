@@ -61,6 +61,7 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",          # must be before CommonMiddleware
+    "apps.labs.middleware.LabWorkerProxyMiddleware",  # a worker's lab -> that worker
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -203,6 +204,19 @@ SIMPLE_JWT = {
     # NetlabTokenRefreshSerializer).
     "CHECK_REVOKE_TOKEN": True,
 }
+
+# ---------------------------------------------------------------------------
+# Lab workers (see apps/labs/services/lab_workers.py)
+# ---------------------------------------------------------------------------
+# LAB_WORKERS > 0: running labs live in that many worker processes (copies
+# of this API on LAB_WORKER_PORT_BASE + i), not in the main API process.
+# A worker is started with LAB_WORKER_INDEX = its number.  run_project.py
+# sets these; 0 runs labs in the API process itself.
+
+LAB_WORKERS = config("LAB_WORKERS", default=0, cast=int)
+LAB_WORKER_INDEX = config("LAB_WORKER_INDEX", default=None, cast=lambda v: None if v in (None, "") else int(v))
+LAB_WORKER_HOST = config("LAB_WORKER_HOST", default="127.0.0.1")
+LAB_WORKER_PORT_BASE = config("LAB_WORKER_PORT_BASE", default=8101, cast=int)
 
 # ---------------------------------------------------------------------------
 # CORS
