@@ -322,6 +322,37 @@ class SimulationLiveStateView(APIView):
         return Response(adapter.get_live_state(session))
 
 
+class SimulationUpdatesView(APIView):
+    """
+    GET /api/v1/labs/simulations/<id>/updates/?syslog_since=<seq>&trace_since=<n>
+
+    Everything the open workspace refreshes, in one request: the live state
+    (as /live/), lab log entries after ``syslog_since`` (as /syslog/) and
+    packet-trace events from ``trace_since`` on (as /trace/?since=).  One
+    request instead of three keeps the server's load per student down.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, session_id: str):
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
+        try:
+            syslog_since = max(0, int(request.query_params.get("syslog_since", 0)))
+            trace_since = int(request.query_params.get("trace_since", 0))
+        except ValueError:
+            return Response(
+                {"error": {"code": "invalid", "message": "syslog_since and trace_since must be numbers."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({
+            "live": adapter.get_live_state(session),
+            "syslog": adapter.get_syslog(session, syslog_since),
+            "trace": adapter.get_trace_since(session, trace_since),
+        })
+
+
 class SimulationConfigsView(APIView):
     """
     GET /api/v1/labs/simulations/<id>/configs/ — what each device keeps when

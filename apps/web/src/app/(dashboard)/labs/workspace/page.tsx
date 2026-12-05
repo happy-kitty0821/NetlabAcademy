@@ -26,8 +26,8 @@ import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import {
-  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLiveState, getSyslog, simulationGone,
-  getTraceSince, removeSimulationLink, updateLiveDevice, addSimulationDevice, removeSimulationDevice,
+  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLabUpdates, simulationGone,
+  removeSimulationLink, updateLiveDevice, addSimulationDevice, removeSimulationDevice,
 } from "@/lib/simulation-api";
 import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
 import {
@@ -432,42 +432,38 @@ export default function WorkspacePage() {
     setBottomTab((t) => (t === `console:${deviceId}` ? "log" : t));
   }, []);
 
-  // Lab log: poll the simulation's syslog while it runs.
-  useEffect(() => {
-    if (!running) return;
-    let stopped = false;
-    const poll = async () => {
-      try {
-        const res = await getSyslog(sessionId!, syslogSeqRef.current);
-        if (stopped) return;
-        syslogSeqRef.current = res.last_seq;
-        if (res.entries.length) setSyslog((list) => [...list, ...res.entries].slice(-1000));
-      } catch { /* retried next tick */ }
-    };
-    void poll();
-    const id = window.setInterval(() => { void poll(); }, 1500);
-    return () => { stopped = true; window.clearInterval(id); };
-  }, [running, sessionId]);
-
-  // Live state for the canvas and inspector: hostnames and host addresses
-  // as they are now, devices booting, link states.  liveTick changes when
-  // anything in it changes, so the inspector refreshes its port list too.
+  // While the lab runs, one request every POLL_MS brings everything the
+  // workspace shows: the live state for the canvas and inspector
+  // (hostnames, host addresses, devices booting, link states), new lab log
+  // entries, and new packet-trace events (console pings, DHCP, DNS, syslog,
+  // ARP ...).  liveTick changes when the live state does, so the inspector
+  // refreshes its port list too.  A console command asks at once instead of
+  // waiting for the next tick.
   const [live, setLive] = useState<LiveState | null>(null);
   const [liveTick, setLiveTick] = useState(0);
   const liveKeyRef = useRef("");
+  const traceCursorRef = useRef(0);
+  const pollNowRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!running) { setLive(null); liveKeyRef.current = ""; return; }
     let stopped = false;
+    let busy = false;
     const poll = async () => {
+      if (busy) return;
+      busy = true;
       try {
-        const res = await getLiveState(sessionId!);
+        const res = await getLabUpdates(sessionId!, syslogSeqRef.current, traceCursorRef.current);
         if (stopped) return;
-        const key = JSON.stringify(res);
+        const key = JSON.stringify(res.live);
         if (key !== liveKeyRef.current) {
           liveKeyRef.current = key;
-          setLive(res);
+          setLive(res.live);
           setLiveTick((n) => n + 1);
         }
+        syslogSeqRef.current = res.syslog.last_seq;
+        if (res.syslog.entries.length) setSyslog((list) => [...list, ...res.syslog.entries].slice(-1000));
+        traceCursorRef.current = res.trace.next;
+        if (res.trace.trace.length) setTrace((list) => [...list, ...res.trace.trace].slice(-MAX_TRACE_ROWS));
       } catch (err) {
         // Ended on the server (idle, by an administrator, ...): stop here too.
         const gone = simulationGone(err);
@@ -476,38 +472,14 @@ export default function WorkspacePage() {
           setSimError(gone);
         }
         /* otherwise retried next tick */
-      }
+      } finally { busy = false; }
     };
+    pollNowRef.current = () => { void poll(); };
     void poll();
-    const id = window.setInterval(() => { void poll(); }, LIVE_POLL_MS);
-    return () => { stopped = true; window.clearInterval(id); };
+    const id = window.setInterval(() => { void poll(); }, POLL_MS);
+    return () => { stopped = true; window.clearInterval(id); pollNowRef.current = () => {}; };
   }, [running, sessionId]);
-
-  // Packet trace: every frame in the lab (console pings, DHCP, DNS, syslog,
-  // ARP ...), read incrementally while the lab runs.  A console command
-  // asks for the new events at once instead of waiting for the poll.
-  const traceCursorRef = useRef(0);
-  const tracePollRef = useRef<() => void>(() => {});
-  useEffect(() => {
-    if (!running) return;
-    let stopped = false;
-    let busy = false;
-    const poll = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const res = await getTraceSince(sessionId!, traceCursorRef.current);
-        if (stopped) return;
-        traceCursorRef.current = res.next;
-        if (res.trace.length) setTrace((list) => [...list, ...res.trace].slice(-MAX_TRACE_ROWS));
-      } catch { /* retried next tick */ } finally { busy = false; }
-    };
-    tracePollRef.current = () => { void poll(); };
-    void poll();
-    const id = window.setInterval(() => { void poll(); }, TRACE_POLL_MS);
-    return () => { stopped = true; window.clearInterval(id); tracePollRef.current = () => {}; };
-  }, [running, sessionId]);
-  const refreshTrace = useCallback(() => tracePollRef.current(), []);
+  const refreshTrace = useCallback(() => pollNowRef.current(), []);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rfInstanceRef = useRef<any>(null);
@@ -914,11 +886,10 @@ export default function WorkspacePage() {
   );
 }
 
-/** How often the canvas reads the running lab's live state. */
-const LIVE_POLL_MS = 2000;
+/** How often the workspace reads the running lab (live state, lab log, trace). */
+const POLL_MS = 1500;
 
-/** How often the packet trace reads new events, and how many rows it keeps. */
-const TRACE_POLL_MS = 1500;
+/** How many packet trace rows the workspace keeps. */
 const MAX_TRACE_ROWS = 3000;
 
 const LEGEND: PortLiveState[] = ["up", "blocking", "down", "admin-down"];

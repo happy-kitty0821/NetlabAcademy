@@ -313,6 +313,21 @@ export async function getLiveState(sessionId: string): Promise<LiveState> {
   return apiFetch<LiveState>(`/labs/simulations/${sessionId}/live/`);
 }
 
+/** Everything the open workspace refreshes, in one request. */
+export interface LabUpdates {
+  live: LiveState;
+  syslog: { entries: SyslogEntry[]; last_seq: number };
+  trace: TraceFeed;
+}
+
+/** Live state, lab log entries after `syslogSince` and trace events from `traceSince` on. */
+export async function getLabUpdates(
+  sessionId: string, syslogSince: number, traceSince: number,
+): Promise<LabUpdates> {
+  return apiFetch<LabUpdates>(
+    `/labs/simulations/${sessionId}/updates/?syslog_since=${syslogSince}&trace_since=${traceSince}`);
+}
+
 // ── What devices keep between runs ────────────────────────────────────────────
 
 /** What one device keeps when the lab stops (GET .../configs/). */
