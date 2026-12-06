@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BookOpen, Plus, Search, Send, ShieldAlert, Shuffle, UserCheck, UserX, Users, X,
+  BookOpen, FileUp, Plus, Search, Send, ShieldAlert, Shuffle, UserCheck, UserX, Users, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
@@ -33,10 +33,12 @@ import {
   resendInvite,
   updateUser,
   type BulkSkip,
+  type ImportResult,
   type UserFilters,
 } from "@/lib/users-api";
 import type { AccountStatus, AdminUser, Role } from "@/types/api";
 import { BulkEnrolDialog, type BulkEnrolMode } from "./BulkEnrolDialog";
+import { ImportUsers } from "./ImportUsers";
 
 const PAGE_SIZE = 20;
 
@@ -88,6 +90,21 @@ function inviteSent(email: string, status: "queued" | "sent" | "failed" | undefi
   return { kind: "ok", text: `Invitation sent to ${email}.` };
 }
 
+function importedNotice(res: ImportResult): Notice {
+  const s = res.summary;
+  const parts = [`Imported ${plural(s.new, "new account")}`];
+  if (s.existing) parts.push(`${s.existing} already existed`);
+  if (s.errors) parts.push(`${plural(s.errors, "line")} with errors left out`);
+  if (res.course) parts.push(`${s.enrol} enrolled in ${res.course.name}`);
+  if (res.invites) {
+    const sent = res.invites.sent + res.invites.queued;
+    parts.push(res.invites.failed
+      ? `${res.invites.failed} of ${sent + res.invites.failed} invitations could not be sent (see the Email page)`
+      : `${plural(sent, "invitation")} sent`);
+  }
+  return { kind: res.invites?.failed ? "error" : "ok", text: parts.join(" · ") + "." };
+}
+
 function createdNotice(created: AdminUser & { invite_email_status?: "queued" | "sent" | "failed" }): Notice {
   if (created.invite_email_status) {
     const sent = inviteSent(created.email, created.invite_email_status);
@@ -109,6 +126,7 @@ export function UsersAdmin() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [courses, setCourses] = useState<Course[]>([]);
   // Kept across pages and filters, so a selection can be built up.
   const [selected, setSelected] = useState<Map<string, AdminUser>>(new Map());
@@ -314,11 +332,28 @@ export function UsersAdmin() {
             {loading ? "Loading users…" : `${count} ${count === 1 ? "user" : "users"}`}
           </p>
         </div>
-        <Button onClick={() => setShowCreate((v) => !v)} variant={showCreate ? "secondary" : "primary"}>
+        <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="secondary" onClick={() => { setShowImport((v) => !v); setShowCreate(false); }}>
+          <FileUp size={14} aria-hidden="true" /> Import CSV
+        </Button>
+        <Button onClick={() => { setShowCreate((v) => !v); setShowImport(false); }} variant={showCreate ? "secondary" : "primary"}>
           {showCreate ? <X size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
           {showCreate ? "Cancel" : "Add user"}
         </Button>
+        </div>
       </div>
+
+      {showImport && (
+        <ImportUsers
+          courses={courses}
+          onClose={() => setShowImport(false)}
+          onImported={(result) => {
+            setShowImport(false);
+            setNotice(importedNotice(result));
+            void Promise.all([load(), loadCourses()]);
+          }}
+        />
+      )}
 
       {showCreate && (
         <CreateUserForm

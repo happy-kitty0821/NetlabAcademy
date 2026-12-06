@@ -308,3 +308,13 @@ class AccountLinkSerializer(serializers.Serializer):
 
 class AccountLinkPasswordSerializer(AccountLinkSerializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class UserImportSerializer(serializers.Serializer):
+    """CSV import of many accounts (see apps.accounts.importer)."""
+
+    file = serializers.FileField()
+    commit = serializers.BooleanField(required=False, default=False)
+    send_invites = serializers.BooleanField(required=False, default=True)
+    default_role = serializers.ChoiceField(choices=Role.choices, required=False, default=Role.STUDENT)
+    course_id = serializers.UUIDField(required=False, allow_null=True)

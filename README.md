@@ -67,6 +67,7 @@ routers and PCs from an IOS-style console, all in the browser.
 - JWT authentication with persistent users and **Admin / Instructor / Student** roles, enforced by the API
 - Admin user management, with email invitations (the user sets their own password from a one-time link) and a resend button
 - Forgot password: a one-time reset link by email, valid for an hour
+- CSV import of up to 500 people at a time (`email`, `first_name`, `last_name`, `role`): a preview of every line first, then the accounts are created as invited, emailed their invitations and, optionally, enrolled in a course
 - Administrators' **Email** page (`/admin/email`): delivery set-up, a test email and the log of recent emails
 - Labs dashboard and sample labs
 

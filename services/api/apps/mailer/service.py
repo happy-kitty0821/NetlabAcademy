@@ -5,15 +5,17 @@ Send one templated email and log it.
 
 ``send_email`` renders ``mailer/<template>.txt`` and ``.html`` with the
 context, records an :class:`OutgoingEmail` and hands the message to the
-configured backend (``EMAIL_*`` settings, from ``.env``).  It sends in a
-background thread so a slow mail server never holds up the request; the
-log row moves from queued to sent or failed.  With the test runner's
+configured backend (``EMAIL_*`` settings, from ``.env``).  It sends from
+one background thread, one email after another, so a slow mail server
+never holds up the request and a bulk import does not open hundreds of
+connections at once; the log row moves from queued to sent or failed.  With the test runner's
 in-memory backend it sends straight away.
 """
 
 from __future__ import annotations
 
 import logging
+import queue
 import threading
 from typing import Optional
 
@@ -72,12 +74,37 @@ def send_email(kind: str, to: str, subject: str, template: str, context: dict,
     message.attach_alternative(html, "text/html")
     if _send_async():
         # After the commit, so the thread sees the log row it updates.
-        transaction.on_commit(lambda: threading.Thread(
-            target=_deliver, args=(row.pk, message, True), daemon=True).start())
+        transaction.on_commit(lambda: _enqueue(row.pk, message))
     else:
         _deliver(row.pk, message, False)
         row.refresh_from_db()
     return row
+
+
+_outbox: "queue.Queue[tuple]" = queue.Queue()
+_worker: Optional[threading.Thread] = None
+_worker_lock = threading.Lock()
+
+
+def _enqueue(row_id, message: EmailMultiAlternatives) -> None:
+    """Queue *message* for the sending thread, starting it if needed."""
+    global _worker
+    _outbox.put((row_id, message))
+    with _worker_lock:
+        if _worker is None or not _worker.is_alive():
+            _worker = threading.Thread(target=_send_queued, name="mailer", daemon=True)
+            _worker.start()
+
+
+def _send_queued() -> None:
+    while True:
+        row_id, message = _outbox.get()
+        try:
+            _deliver(row_id, message, True)
+        except Exception:               # never let one email stop the rest
+            log.exception("Email %s could not be recorded", row_id)
+        finally:
+            _outbox.task_done()
 
 
 def _send_async() -> bool:
