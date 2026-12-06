@@ -50,7 +50,7 @@ export interface DeviceCatalogEntry {
   /** Simulator model type */
   model: "host" | "switch" | "router";
   /** Icon identifier */
-  icon: "pc" | "laptop" | "server" | "phone" | "switch-l2" | "router";
+  icon: "pc" | "laptop" | "server" | "cucm" | "phone" | "switch-l2" | "router";
   /** Whether the simulator supports this device type */
   simulated: boolean;
   /** Short description shown on hover */
@@ -143,6 +143,23 @@ export const DEFAULT_DEVICE_CATALOG: DeviceCatalogEntry[] = [
       startIndex: 0,
       speedMbps: 100,
       stpCost: 19,
+    },
+  },
+  {
+    id: "cisco-cucm",
+    label: "CUCM",
+    modelName: "Cisco Unified Communications Manager",
+    model: "host",
+    icon: "cucm",
+    simulated: true,
+    description: "Dedicated call server. IP phones register with it; set it up in CUCM Administration.",
+    interfaceTemplate: {
+      count: 1,
+      portType: "Ethernet",
+      prefix: "eth",
+      startIndex: 0,
+      speedMbps: 1000,
+      stpCost: 4,
     },
   },
   {

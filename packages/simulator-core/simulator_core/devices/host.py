@@ -48,6 +48,7 @@ from simulator_core.frames import (
 )
 from simulator_core.l3 import traceroute
 from simulator_core.l3.dhcp import addresses_in_use
+from simulator_core.l3.cucm import CallManager
 from simulator_core.l3.server import ServerServices
 from simulator_core.topology import Device
 from simulator_core.types import DEFAULT_VLAN, InterfaceState
@@ -179,6 +180,10 @@ class Host:
         # The Server appliance's DHCP, DNS and syslog services (None on a PC).
         self.services: Optional[ServerServices] = (
             ServerServices() if getattr(device, "is_server", False) else None
+        )
+        # The CUCM appliance's call server (None on other hosts).
+        self.call_manager: Optional[CallManager] = (
+            CallManager(self) if getattr(device, "is_cucm", False) else None
         )
 
         # CDP manager
@@ -381,6 +386,12 @@ class Host:
         own_ip = self._own_ip()
         if own_ip is None or pkt.dst != own_ip:
             return  # not addressed to us
+
+        if self.call_manager is not None and (
+                pkt.sip is not None or (pkt.voice is not None and pkt.voice.kind != "rtp")):
+            # TFTP, Skinny and SIP for CUCM (l3/cucm.py).
+            self.call_manager.receive(pkt, own_ip)
+            return
 
         if pkt.dns is not None:
             if pkt.dns.is_response:

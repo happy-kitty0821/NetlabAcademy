@@ -342,6 +342,40 @@ class SimulationServerServicesView(APIView):
                          lambda s: adapter.clear_server_syslog(s, device_id))
 
 
+class SimulationCucmView(SimulationServerServicesView):
+    """
+    The CUCM appliance's CUCM Administration panel.
+
+      GET  /api/v1/labs/simulations/<id>/devices/<device_id>/cucm/
+           configuration (auto-registration, directory numbers, phones,
+           SIP trunks), registrations and calls in progress
+      PUT  same URL, body as GET's configuration: replaces it; 400 names a bad field
+      POST same URL, body {"action": "reset"} (every phone) or
+           {"action": "reset", "mac": "SEP..."}: the phones register again
+    """
+
+    def get(self, request, session_id: str, device_id: str):
+        return self._run(session_id, device_id, lambda s: adapter.get_cucm(s, device_id))
+
+    def put(self, request, session_id: str, device_id: str):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"error": {"code": "invalid", "message": "Expected a JSON object."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return self._run(session_id, device_id,
+                         lambda s: adapter.configure_cucm(s, device_id, request.data))
+
+    def post(self, request, session_id: str, device_id: str):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"error": {"code": "invalid", "message": "Expected a JSON object."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return self._run(session_id, device_id,
+                         lambda s: adapter.cucm_action(s, device_id, request.data))
+
+
 class SimulationPhoneView(APIView):
     """
     POST /api/v1/labs/simulations/<id>/devices/<device_id>/phone/

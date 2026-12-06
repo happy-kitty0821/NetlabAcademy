@@ -275,6 +275,53 @@ export async function clearServerSyslog(sessionId: string, deviceId: string): Pr
   });
 }
 
+// ── CUCM Administration ───────────────────────────────────────────────────────
+
+/** What CUCM Administration edits (Save sends all of it). */
+export interface CucmConfig {
+  auto_registration: { enabled: boolean; start: string; end: string };
+  directory_numbers: { number: string; name: string }[];
+  phones: { mac: string; description: string; number: string }[];
+  /** Route patterns: X is one digit, ! is one or more digits (2XXX, 9!). */
+  sip_trunks: { name: string; destination: string; route_patterns: string[] }[];
+}
+
+export interface CucmPhoneStatus {
+  mac: string;
+  description: string;
+  number: string;
+  status: "registered" | "unregistered";
+  ip: string | null;
+  line_state: string | null;
+}
+
+export interface CucmStatus extends CucmConfig {
+  phones: CucmPhoneStatus[];
+  calls: { id: number; calling: string; called: string; state: string; trunk: string | null }[];
+  server: { address: string | null; registered: number; phones: number; max_phones: number };
+}
+
+function cucmUrl(sessionId: string, deviceId: string): string {
+  return `/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/cucm/`;
+}
+
+export async function getCucm(sessionId: string, deviceId: string): Promise<CucmStatus> {
+  return apiFetch<CucmStatus>(cucmUrl(sessionId, deviceId));
+}
+
+/** Replace the CUCM's configuration; rejects with the reason when a field is invalid. */
+export async function saveCucm(sessionId: string, deviceId: string, config: CucmConfig): Promise<CucmStatus> {
+  return apiFetch<CucmStatus>(cucmUrl(sessionId, deviceId), { method: "PUT", body: JSON.stringify(config) });
+}
+
+/** Reset one phone (by MAC) or every phone: they register again and take their new lines. */
+export async function resetCucmPhones(sessionId: string, deviceId: string, mac?: string): Promise<CucmStatus> {
+  return apiFetch<CucmStatus>(cucmUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify(mac ? { action: "reset", mac } : { action: "reset" }),
+  });
+}
+
 // ── Live state (what the canvas shows while the lab runs) ─────────────────────
 
 /**
@@ -296,6 +343,8 @@ export interface LiveDevice {
   dhcp?: boolean;
   /** IP phones: voice VLAN (CDP), DHCP, call server and what the screen shows. */
   phone?: PhoneScreen;
+  /** A CUCM: phones registered, phones in its database, calls up now. */
+  cucm?: { registered: number; phones: number; calls: number };
 }
 
 /**

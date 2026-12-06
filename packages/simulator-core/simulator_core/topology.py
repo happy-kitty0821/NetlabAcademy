@@ -326,6 +326,9 @@ class Device:
     # A host that is an IP phone (devices/phone.py): an uplink port (SW) to
     # the switch and a PC port, with a small switch inside between them.
     is_phone: bool = False
+    # A host that is a CUCM appliance (l3/cucm.py): a call server for IP
+    # phones, configured from the web app's CUCM Administration panel.
+    is_cucm: bool = False
 
     def add_interface(self, interface: Interface) -> None:
         """

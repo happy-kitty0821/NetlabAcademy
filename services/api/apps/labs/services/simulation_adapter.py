@@ -128,6 +128,17 @@ INTERFACE_CATALOG: dict[str, _InterfaceTemplateSpec] = {
         # Runs DHCP, DNS and syslog services (simulator_core.l3.server).
         "is_server": True,
     },
+    # CUCM (simulator_core.l3.cucm): a call server for IP phones on a
+    # server of its own, configured from the CUCM Administration panel.
+    "cisco-cucm": {
+        "count": 1,
+        "port_type": "Ethernet",
+        "prefix": "eth",
+        "start_index": 0,
+        "speed_kbps": 1_000_000,
+        "stp_cost": 4,
+        "is_cucm": True,
+    },
     # An IP phone (simulator_core.devices.phone): two Gigabit ports, SW to
     # the switch and PC for a computer.
     "ip-phone": {
@@ -263,6 +274,10 @@ def build_device(node: dict[str, Any]) -> Device:
         device.stp_mode = INTERFACE_CATALOG[catalog_id]["stp_mode"]
     if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_server"):
         device.is_server = True
+    if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_cucm"):
+        if model != DeviceModel.HOST:
+            raise ConfigurationError(f"Node {node_id!r}: CUCM is a host device.")
+        device.is_cucm = True
     if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_phone"):
         if model != DeviceModel.HOST:
             raise ConfigurationError(f"Node {node_id!r}: an IP phone is a host device.")
@@ -749,6 +764,51 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
 
 
 # ---------------------------------------------------------------------------
+# CUCM: the CUCM Administration panel
+# ---------------------------------------------------------------------------
+
+def _call_manager(session: SimulationSession, device_id: str):
+    """The call server of a CUCM appliance; KeyError if it is not one."""
+    try:
+        host = session.simulation.get_host(device_id)
+    except KeyError:
+        raise KeyError(f"Device {device_id!r} is not a CUCM server.") from None
+    if host.call_manager is None:
+        raise KeyError(f"Device {device_id!r} is not a CUCM server.")
+    return host
+
+
+def get_cucm(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """CUCM's configuration, its phones' registrations and the calls in progress."""
+    host = _call_manager(session, device_id)
+    return host.call_manager.status(host._own_ip())
+
+
+def configure_cucm(session: SimulationSession, device_id: str,
+                   data: dict[str, Any]) -> dict[str, Any]:
+    """Save the panel's form (ValueError names a bad field)."""
+    host = _call_manager(session, device_id)
+    host.call_manager.configure(data)
+    session.simulation.run()          # phones removed from the list are reset
+    return get_cucm(session, device_id)
+
+
+def cucm_action(session: SimulationSession, device_id: str,
+                data: dict[str, Any]) -> dict[str, Any]:
+    """``{"action": "reset", "mac": ...}`` resets one phone; without mac, every phone."""
+    host = _call_manager(session, device_id)
+    if data.get("action") != "reset":
+        raise ValueError("Unknown action.")
+    mac = data.get("mac")
+    if mac is not None and host.call_manager.reset(str(mac)) == 0:
+        raise ValueError(f"Phone {mac} is not registered.")
+    if mac is None:
+        host.call_manager.reset()
+    session.simulation.run()
+    return get_cucm(session, device_id)
+
+
+# ---------------------------------------------------------------------------
 # IP phones: the phone's keys and screen
 # ---------------------------------------------------------------------------
 
@@ -866,6 +926,10 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
             entry["dhcp"] = sim.get_host(dev_id).dhcp_enabled
             if getattr(device, "is_phone", False):
                 entry["phone"] = _phone_live(sim.get_host(dev_id))
+            cm = sim.get_host(dev_id).call_manager
+            if cm is not None:
+                entry["cucm"] = {"registered": cm.tel.registered_count(),
+                                 "phones": len(cm.tel.ephones), "calls": len(cm.tel.calls)}
         devices[dev_id] = entry
     links: dict[str, Any] = {}
     for link in sim.topology.links:

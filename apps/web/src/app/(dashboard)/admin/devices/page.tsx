@@ -45,6 +45,16 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
     ],
     planned: ["TFTP (configuration backup)", "NTP"],
   },
+  "cisco-cucm": {
+    supported: [
+      "Call server for IP phones (TFTP answer for option 150, Skinny registration, keepalives)",
+      "Auto-registration with a directory number range", "Phones by MAC (SEP name) with a line each",
+      "Directory numbers with display names", "Calls between its phones",
+      "SIP trunks with route patterns (X, !) to CME routers or another CUCM",
+      "CUCM Administration panel: registrations, active calls, phone reset",
+    ],
+    planned: ["Hunt groups and call pickup", "Voicemail", "Device pools and partitions"],
+  },
   host: {
     supported: [
       "IPv4 address and default gateway", "ipconfig", "DHCP client (ipconfig /renew)",
