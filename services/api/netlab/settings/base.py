@@ -7,6 +7,7 @@ Environment-specific overrides live in dev.py and prod.py.
 Secrets and hostnames are loaded from the environment via python-decouple.
 """
 
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -62,6 +63,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",          # must be before CommonMiddleware
     "apps.labs.middleware.LabWorkerProxyMiddleware",  # a worker's lab -> that worker
+    "apps.labs.middleware.UsageSamplerMiddleware",    # starts saving server usage
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -280,3 +282,13 @@ LOGGING = {
         },
     },
 }
+
+# ---------------------------------------------------------------------------
+# Server usage history (admin Live labs charts; apps/labs/services/system_usage.py)
+# ---------------------------------------------------------------------------
+# The main API saves CPU, memory and lab counts every USAGE_SAMPLE_SECONDS
+# (0 turns it off; off while running tests) and keeps USAGE_KEEP_DAYS days.
+
+USAGE_SAMPLE_SECONDS = config(
+    "USAGE_SAMPLE_SECONDS", default=0 if sys.argv[1:2] == ["test"] else 60, cast=int)
+USAGE_KEEP_DAYS = config("USAGE_KEEP_DAYS", default=90, cast=int)

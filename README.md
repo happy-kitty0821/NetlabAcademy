@@ -157,6 +157,12 @@ Running labs live in lab worker processes, one CPU core each, on ports
 CPU core beyond the first, at most 4; `--lab-workers N` changes that, and
 `--lab-workers 0` runs labs in the API process.
 
+Administrators' **Live labs** page (`/admin/simulations`) shows the server's
+CPU and memory, each API process, and charts of labs, people, CPU and memory
+over the last hour to the last 90 days. The API saves a sample every minute
+in the database (`USAGE_SAMPLE_SECONDS`, `0` turns it off) and keeps
+`USAGE_KEEP_DAYS` days (90).
+
 Options: `--skip-pull`, `--skip-frontend-build`, `--skip-migrate`,
 `--lab-workers N`.
 Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop all servers.

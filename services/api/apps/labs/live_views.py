@@ -8,6 +8,10 @@ Administrators' view of the labs running on this server.
            started, how long it has been idle, how big it is
     DELETE /api/v1/labs/live-simulations/<id>/   end one; its owner's
            workspace then says an administrator stopped it
+    GET    /api/v1/labs/live-simulations/usage/  the server right now: CPU,
+           memory, each API process (main and lab workers), labs and people
+    GET    /api/v1/labs/live-simulations/usage/history/?range=1h|24h|7d|30d|90d
+           the saved samples over that range, in buckets, for the charts
 
 Labs live in memory: in this API process, or spread over lab worker
 processes (see services/lab_workers.py), which the list then gathers.
@@ -17,6 +21,7 @@ Internal, for the main API to call on lab workers (shared key, no user):
 
     GET    /api/v1/labs/internal/labs/[?owner=<id>]   this worker's labs
     DELETE /api/v1/labs/internal/labs/<id>/?reason=   end one
+    GET    /api/v1/labs/internal/usage/?key=           this worker's CPU and memory
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from apps.courses.serializers import PersonSerializer
 from .models import Lab
 from .services import lab_workers
 from .services import simulation_adapter as adapter
+from .services import system_usage
 
 
 def _labs_by_id(lab_ids) -> dict[str, Lab]:
@@ -63,11 +69,7 @@ def _assignment(lab: Lab | None):
     }
 
 
-def _running() -> tuple[list[dict], list[int]]:
-    """Every running lab as adapter.summary dicts, and unreachable workers."""
-    if lab_workers.routes():
-        return lab_workers.all_labs()
-    return [adapter.summary(s) for s in adapter.running_sessions()], []
+_running = system_usage.running_labs
 
 
 class LiveSimulationListView(APIView):
@@ -129,6 +131,27 @@ class LiveSimulationDetailView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class LabUsageView(APIView):
+    permission_classes = [IsAuthenticated, IsPlatformAdmin]
+
+    def get(self, request):
+        return Response(system_usage.snapshot("live"))
+
+
+class LabUsageHistoryView(APIView):
+    permission_classes = [IsAuthenticated, IsPlatformAdmin]
+
+    def get(self, request):
+        range_key = request.query_params.get("range", "24h")
+        if range_key not in system_usage.RANGES:
+            return Response(
+                {"error": {"code": "invalid",
+                           "message": f"range must be one of {', '.join(system_usage.RANGES)}."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(system_usage.history(range_key))
+
+
 # ── Internal: the main API calling a lab worker ───────────────────────────────
 
 class FromMainAPI(BasePermission):
@@ -152,6 +175,17 @@ class InternalLabListView(APIView):
         if owner:
             labs = [s for s in labs if s["owner_id"] == owner]
         return Response(labs)
+
+
+class InternalUsageView(APIView):
+    authentication_classes = []
+    permission_classes = [FromMainAPI]
+
+    def get(self, request):
+        # The caller's meter ("live" or "sample"), so each measures its own span.
+        key = request.query_params.get("key") if request.query_params.get("key") in ("live", "sample") else "live"
+        me = system_usage.this_process(key)
+        return Response({"pid": me["pid"], "cpu_percent": me["cpu_percent"], "memory": me["memory"]})
 
 
 class InternalLabDetailView(APIView):
