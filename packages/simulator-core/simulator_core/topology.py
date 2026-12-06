@@ -238,7 +238,13 @@ class Interface:
         SVIs, loopbacks and subinterfaces are Layer 3 logical interfaces and
         must NOT accept switchport commands.
         """
-        return not self.is_svi and not self.is_loopback and not self.is_subinterface
+        return (not self.is_svi and not self.is_loopback and not self.is_subinterface
+                and not self.is_routed_port)
+
+    @property
+    def is_routed_port(self) -> bool:
+        """A multilayer switch port turned into a Layer 3 port (``no switchport``)."""
+        return self.switchport_mode == "routed"
 
     def set_ip(self, cidr: str) -> None:
         """

@@ -986,7 +986,7 @@ class CLISession(
         """
         self.simulation.refresh_interface_states()
 
-    def _require_physical_switchport(self) -> Optional[str]:
+    def _require_physical_switchport(self, allow_routed: bool = False) -> Optional[str]:
         """
         Return an IOS-style error string if the current interface is NOT a
         physical switchport (i.e. it is an SVI or loopback).  Return None
@@ -1008,7 +1008,17 @@ class CLISession(
                 _invalid("switchport")
                 + "\n% Loopback interfaces do not support switchport commands."
             )
+        if iface.is_routed_port and not allow_routed:
+            return (f"% {iface.name} is a routed port (no switchport).\n"
+                    "  Enter 'switchport' first to make it a switch port again.")
         return None
+
+    def _is_l3_switch(self) -> bool:
+        """A multilayer switch (Catalyst 9500): routed ports, SVIs that route."""
+        from simulator_core.types import DeviceModel
+        device = self.simulation.topology.devices.get(self.device_id)
+        return (device is not None and device.model == DeviceModel.SWITCH
+                and bool(device.supports_l3_routing))
 
     def _is_host(self) -> bool:
         from simulator_core.types import DeviceModel

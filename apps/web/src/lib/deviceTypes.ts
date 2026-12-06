@@ -219,7 +219,7 @@ export const DEFAULT_DEVICE_CATALOG: DeviceCatalogEntry[] = [
     model: "switch",
     icon: "switch-l3",
     simulated: true,
-    description: "Multilayer switch: VLANs and trunks, plus routing between SVIs with ip routing and static routes.",
+    description: "Multilayer switch: VLANs and trunks, plus ip routing between SVIs and routed ports, static routes and DHCP relay.",
     // Catalyst 9500-16X: Te1/0/1-16 + an 8 x 10G network module, Te1/1/1-8.
     interfaceTemplate: {
       count: 16,

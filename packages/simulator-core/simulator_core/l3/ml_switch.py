@@ -12,6 +12,14 @@ like a router whose interfaces are the VLANs.
   (the switch's ARP table and queue, shared with its own traffic).
 * TTL expiry and no route answer with ICMP time exceeded / host
   unreachable from the ingress SVI, as a router does.
+* Routed ports (``no switchport``): a port with its own address.  As on
+  IOS-XE each one is given an internal VLAN (1006 upwards, "show vlan
+  internal usage") so it can use the SVI code: the port is the only member
+  of that VLAN and takes no part in switching, STP or DTP.
+* DHCP relay (``ip helper-address`` on an SVI or a routed port): a
+  client's broadcast is sent on to each helper with giaddr set to the
+  interface's address; the server's answer to giaddr is broadcast back out
+  of that interface.
 
 Mixed into :class:`simulator_core.devices.switch.Switch`; a switch without
 ``supports_l3_routing`` (a 2960) never routes.
@@ -24,7 +32,8 @@ from ipaddress import IPv4Address
 from typing import TYPE_CHECKING, Optional, Union
 
 from simulator_core.events import FrameDropped
-from simulator_core.frames import EthernetFrame, ICMPMessage, IPv4Packet
+from simulator_core.addresses import BROADCAST_MAC
+from simulator_core.frames import DHCPMessage, EthernetFrame, ICMPMessage, IPv4Packet
 from simulator_core.l3.routing import RouteSource, RoutingTable
 from simulator_core.types import InterfaceState
 
@@ -33,6 +42,13 @@ if TYPE_CHECKING:
 
 DROP_NO_ROUTE = "no route to host"
 DROP_TTL_EXCEEDED = "TTL exceeded"
+DROP_ROUTED_TAGGED = "802.1Q-tagged frame received on a routed port"
+
+#: IOS-XE "vlan internal allocation policy ascending": the first internal VLAN.
+INTERNAL_VLAN_BASE = 1006
+
+_ZERO_IP = IPv4Address("0.0.0.0")
+_LIMITED_BROADCAST = IPv4Address("255.255.255.255")
 
 # ((vlan, svi), next hop), or why there is no way there.
 Path = Union[tuple[tuple[int, "Interface"], IPv4Address], str]
@@ -51,6 +67,71 @@ def svi_vlan(name: str) -> Optional[int]:
 class L3Switching:
     """Inter-VLAN routing on a multilayer switch (mixed into ``Switch``)."""
 
+    # ------------------------------------------------------------------
+    # Routed ports and their internal VLANs
+    # ------------------------------------------------------------------
+
+    def _routed_map(self) -> dict[str, int]:
+        """Routed port name -> its internal VLAN."""
+        m = getattr(self, "_routed_vlans", None)
+        if m is None:
+            m = self._routed_vlans = {}
+        return m
+
+    def routed_vlan(self, port: str) -> int:
+        """The internal VLAN of routed port *port* (allocated on first use)."""
+        m = self._routed_map()
+        if port not in m:
+            used = set(m.values()) | set(self._vlans)
+            vid = INTERNAL_VLAN_BASE
+            while vid in used:
+                vid += 1
+            m[port] = vid
+        return m[port]
+
+    def release_routed_vlan(self, port: str) -> None:
+        """*port* is a switch port again: its internal VLAN is freed."""
+        self._routed_map().pop(port, None)
+
+    def internal_vlans(self) -> list[tuple[int, str]]:
+        """(VLAN, port) of each routed port, for "show vlan internal usage"."""
+        routed = [n for n, i in self._device.interfaces.items() if i.is_routed_port]
+        return sorted((self.routed_vlan(n), n) for n in routed)
+
+    def _routed_port_of(self, vlan: int):
+        """The routed port that owns internal VLAN *vlan*, or None."""
+        for port, vid in self._routed_map().items():
+            if vid == vlan:
+                iface = self._device.interfaces.get(port)
+                return iface if iface is not None and iface.is_routed_port else None
+        return None
+
+    def l3_iface(self, vlan: int):
+        """The Layer 3 interface of *vlan*: its SVI, or the routed port that owns it."""
+        port = self._routed_port_of(vlan)
+        return port if port is not None else self._device.interfaces.get(f"Vlan{vlan}")
+
+    def l3_vlan_of(self, name: str) -> Optional[int]:
+        """The VLAN behind Layer 3 interface *name* (``Vlan10`` or a routed port)."""
+        vlan = svi_vlan(name)
+        if vlan is not None:
+            return vlan
+        iface = self._device.interfaces.get(name)
+        if iface is not None and iface.is_routed_port:
+            return self.routed_vlan(name)
+        return None
+
+    def routed_receive(self, time: int, frame: EthernetFrame, port: str) -> None:
+        """A frame arriving on routed port *port*: for the port's address, or dropped."""
+        if frame.vlan_tag is not None:
+            self._l3_drop(time, frame, port, DROP_ROUTED_TAGGED)
+            return
+        self._svi_receive(time, frame, self.routed_vlan(port))
+
+    # ------------------------------------------------------------------
+    # Routing
+    # ------------------------------------------------------------------
+
     @property
     def routing_enabled(self) -> bool:
         """``ip routing`` is on and the hardware can route."""
@@ -68,7 +149,7 @@ class L3Switching:
             rt = self._l3_table = RoutingTable()
         rt._routes = [r for r in rt._routes if r.source != RouteSource.CONNECTED]
         for name, iface in self._device.interfaces.items():
-            if (iface.is_svi and iface.ip_config is not None
+            if ((iface.is_svi or iface.is_routed_port) and iface.ip_config is not None
                     and iface.admin_state == InterfaceState.UP
                     and iface.oper_state == InterfaceState.UP):
                 rt.add_connected_route(iface.ip_config.network, name)
@@ -83,10 +164,10 @@ class L3Switching:
         route = self.routing_table.lookup(dst)
         if route is None:
             return f"no route to {dst}"
-        vlan = svi_vlan(route.outgoing_interface)
+        vlan = self.l3_vlan_of(route.outgoing_interface)
         svi = self._active_svi(vlan) if vlan is not None else None
         if svi is None:
-            return f"the route to {dst} does not leave through a VLAN interface that is up"
+            return f"the route to {dst} does not leave through an interface that is up"
         return (vlan, svi), route.next_hop or dst
 
     def l3_receive(self, time: int, frame: EthernetFrame, vlan: int, svi) -> None:
@@ -101,18 +182,21 @@ class L3Switching:
             self._l3_local(time, pkt)
             return
         if pkt.ttl - 1 <= 0:
-            self._l3_drop(time, frame, f"Vlan{vlan}", DROP_TTL_EXCEEDED)
+            self._l3_drop(time, frame, svi.name, DROP_TTL_EXCEEDED)
             self._l3_error(pkt, svi, ICMPMessage.TIME_EXCEEDED, 0)
             return
         path = self.l3_next_hop(pkt.dst)
         if isinstance(path, str):
-            self._l3_drop(time, frame, f"Vlan{vlan}", DROP_NO_ROUTE)
+            self._l3_drop(time, frame, svi.name, DROP_NO_ROUTE)
             self._l3_error(pkt, svi, ICMPMessage.DEST_UNREACHABLE, ICMPMessage.HOST_UNREACHABLE)
             return
         self._mgmt_send(replace(pkt, ttl=pkt.ttl - 1))
 
     def _l3_local(self, time: int, pkt: IPv4Packet) -> None:
         """A packet for another of the switch's SVI addresses."""
+        if pkt.dhcp is not None:
+            self.l3_dhcp_reply(pkt)
+            return
         if pkt.udp_probe is not None:
             from simulator_core.l3.traceroute import port_unreachable
             self._mgmt_send(port_unreachable(pkt))
@@ -141,3 +225,46 @@ class L3Switching:
             time=time, seq=self._sim.next_seq(), device_id=self._device.id,
             interface_name=iface, frame=frame, reason=reason,
         ))
+
+    # ------------------------------------------------------------------
+    # DHCP relay (ip helper-address)
+    # ------------------------------------------------------------------
+
+    def l3_dhcp_relay(self, frame: EthernetFrame, svi) -> bool:
+        """
+        A client's DHCP broadcast heard on *svi* (an SVI or routed port with
+        helper addresses): relay it to each helper.  True if relayed.
+        """
+        pkt = frame.payload
+        if not (self.routing_enabled and svi.helper_addresses
+                and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(pkt, IPv4Packet) and pkt.dst == _LIMITED_BROADCAST):
+            return False
+        msg = pkt.dhcp
+        if msg is None or not msg.from_client or msg.giaddr != _ZERO_IP:
+            return False
+        relayed = replace(msg, giaddr=svi.ip_config.address)
+        for helper in svi.helper_addresses:
+            self._mgmt_send(IPv4Packet(src=None, dst=IPv4Address(helper),
+                                       protocol=IPv4Packet.PROTOCOL_UDP, ttl=255,
+                                       payload=relayed))
+        return True
+
+    def l3_dhcp_reply(self, pkt: IPv4Packet) -> None:
+        """
+        A server's answer to a request this switch relayed: broadcast it out
+        of the interface whose address is the message's giaddr.
+        """
+        msg: DHCPMessage = pkt.dhcp
+        if msg.from_client or msg.giaddr == _ZERO_IP or not self.routing_enabled:
+            return
+        for vlan, iface in self._mgmt_svis():
+            if iface.ip_config.address == msg.giaddr:
+                out = IPv4Packet(src=iface.ip_config.address, dst=_LIMITED_BROADCAST,
+                                 protocol=IPv4Packet.PROTOCOL_UDP, ttl=255, payload=msg)
+                self._svi_send(self._sim.clock + 1, EthernetFrame(
+                    src_mac=iface.mac, dst_mac=BROADCAST_MAC,
+                    ethertype=EthernetFrame.ETHERTYPE_IPV4, payload=out,
+                    frame_id=self._frame_id(),
+                ), vlan)
+                return

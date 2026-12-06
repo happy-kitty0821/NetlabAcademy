@@ -902,7 +902,8 @@ class Simulation:
             if device is None:
                 raise TopologyError(f"Device {dev_id!r} is not part of the running lab.")
             iface = device.interfaces.get(iface_name)
-            if iface is None or not (iface.is_physical_switchport or device.model.value == "host"):
+            if iface is None or not (iface.is_physical_switchport or iface.is_routed_port
+                                     or device.model.value == "host"):
                 raise TopologyError(f"{device.hostname} has no cable port named {iface_name!r}.")
             if self._topology.get_link(dev_id, iface_name) is not None:
                 raise TopologyError(f"{device.hostname} {iface_name} is already connected.")

@@ -16,6 +16,8 @@ from simulator_core.cli.helpers import _cisco_mac, _mask_prefix
 from simulator_core.l3.dhcp import DHCPPool, client_id, lab_clock
 
 _NOT_ROUTER = "% DHCP server and relay are supported on routers only."
+#: The IOS answer to an L3 command on a multilayer switch's Layer 2 port.
+L2_LINK = "% IP addresses may not be configured on L2 links."
 
 
 def _ip(tok: str) -> Optional[IPv4Address]:
@@ -308,9 +310,13 @@ class DhcpCommands:
     # ------------------------------------------------------------------
 
     def _cmd_helper_address(self, tokens: list[str], negate: bool) -> str:
-        if self._get_router() is None:
-            return _NOT_ROUTER
         iface = self._get_current_iface()
+        if self._get_router() is None:
+            # A multilayer switch relays from its SVIs and routed ports.
+            if not self._is_l3_switch():
+                return _NOT_ROUTER
+            if iface is not None and iface.is_physical_switchport:
+                return L2_LINK
         if iface is None:
             return "% No interface selected."
         args = tokens[3:] if negate else tokens[2:]

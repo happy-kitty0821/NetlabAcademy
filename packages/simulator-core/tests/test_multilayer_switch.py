@@ -159,8 +159,9 @@ def test_identifies_as_a_9500(sim):
     assert "R S I" in row and "C9500-16X" in row
     core = cli(sim, "core")
     assert "cat9k_iosxe.17.06.04.SPA.bin" in core.execute("dir flash:")
-    assert "Routed ports are not supported" in core.execute("configure terminal") + \
-        core.execute("interface te1/0/5") + core.execute("no switchport")
+    for line in ("configure terminal", "interface te1/0/5", "no switchport"):
+        core.execute(line)
+    assert sim.topology.devices["core"].interfaces["Te1/0/5"].is_routed_port
 
 
 def test_a_2960_does_not_route():
