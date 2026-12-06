@@ -141,3 +141,30 @@ class UserProfile(models.Model):
 
     def __str__(self) -> str:
         return f"Profile({self.user.email})"
+
+
+class TokenPurpose(models.TextChoices):
+    INVITE = "invite", "Invitation"
+    PASSWORD_RESET = "password_reset", "Password reset"
+
+
+class AccountToken(models.Model):
+    """
+    A one-time link sent by email: an invitation (set a password, activate
+    the account) or a password reset.  Only a SHA-256 hash of the token is
+    stored; the token itself is only in the email.  See ``apps.accounts.tokens``.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="account_tokens")
+    purpose = models.CharField(max_length=20, choices=TokenPurpose.choices)
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.purpose} for {self.user}"

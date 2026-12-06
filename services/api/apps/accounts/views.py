@@ -9,17 +9,23 @@ route guards.
 
 import uuid
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Q
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from . import tokens
 from .models import AccountStatus, Role, User, UserProfile
 from .permissions import IsPlatformAdmin
 from .serializers import (
+    AccountLinkPasswordSerializer,
+    AccountLinkSerializer,
+    EmailSerializer,
     AdminUserCreateSerializer,
     AdminUserSerializer,
     BulkStatusSerializer,
@@ -162,7 +168,10 @@ class UserListCreateView(generics.ListCreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        return Response(AdminUserSerializer(user).data, status=status.HTTP_201_CREATED)
+        data = dict(AdminUserSerializer(user).data)
+        if serializer.validated_data.get("invite"):
+            data["invite_email_status"] = tokens.invite(user, invited_by=request.user).status
+        return Response(data, status=status.HTTP_201_CREATED)
 
 
 class UserBulkStatusView(APIView):
@@ -200,6 +209,95 @@ class UserBulkStatusView(APIView):
         return Response({
             "status": new_status, "updated": updated, "unchanged": unchanged, "skipped": skipped,
         })
+
+
+class UserInviteView(APIView):
+    """
+    POST /api/v1/users/<id>/invite/  — send (again) the invitation of an
+    "invited" account (admin only).  The previous link stops working.
+    """
+
+    permission_classes = [IsPlatformAdmin]
+
+    def post(self, request, user_id):
+        user = User.objects.filter(pk=user_id).first()
+        if user is None:
+            return Response({"detail": "No such account."}, status=status.HTTP_404_NOT_FOUND)
+        if user.status != AccountStatus.INVITED:
+            raise ValidationError({"status": ["Only invited accounts can be sent an invitation."]})
+        row = tokens.invite(user, invited_by=request.user)
+        return Response({"email_status": row.status, "email_id": str(row.pk)})
+
+
+class PasswordResetRequestView(APIView):
+    """
+    POST /api/v1/auth/password-reset/  {email}
+
+    Public.  Emails a reset link if the address belongs to an active
+    account; the answer is the same either way, so it cannot be used to
+    find out who has an account.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_reset"
+
+    def post(self, request):
+        serializer = EmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tokens.request_reset(serializer.validated_data["email"])
+        return Response({"detail": "If that email belongs to an account, a reset link is on its way."})
+
+
+class AccountLinkView(APIView):
+    """
+    POST /api/v1/auth/account-link/  {token}
+
+    Public.  What an emailed link (invitation or password reset) is for:
+    ``{purpose, email, first_name}``, or 400 when it is used or expired.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "account_link"
+
+    def post(self, request):
+        serializer = AccountLinkSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            row = tokens.check(serializer.validated_data["token"])
+        except tokens.TokenError as exc:
+            raise ValidationError({"token": [str(exc)]})
+        return Response({"purpose": row.purpose, "email": row.user.email,
+                         "first_name": row.user.first_name})
+
+
+class AccountLinkPasswordView(APIView):
+    """
+    POST /api/v1/auth/account-link/password/  {token, password}
+
+    Public.  Sets the password through an emailed link; an invitation also
+    activates the account.  The user then signs in as usual.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "account_link"
+
+    def post(self, request):
+        serializer = AccountLinkPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            user = tokens.use(serializer.validated_data["token"],
+                              serializer.validated_data["password"])
+        except tokens.TokenError as exc:
+            raise ValidationError({"token": [str(exc)]})
+        except DjangoValidationError as exc:
+            raise ValidationError({"password": list(exc.messages)})
+        return Response({"email": user.email})
 
 
 class UserDetailView(generics.RetrieveUpdateAPIView):

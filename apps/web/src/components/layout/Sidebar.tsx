@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Activity, BookOpen, FlaskConical, GraduationCap, LayoutDashboard,
-  Network, Settings, Users, ChevronLeft, ChevronRight,
+  Mail, Network, Settings, Users, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-context";
@@ -31,6 +31,7 @@ const BOTTOM_NAV: NavItem[] = [
   { label: "All courses", href: "/admin/courses", icon: GraduationCap, roles: ["admin"] },
   { label: "Users",    href: "/admin/users",   icon: Users,   roles: ["admin"] },
   { label: "Live labs", href: "/admin/simulations", icon: Activity, roles: ["admin"] },
+  { label: "Email",    href: "/admin/email",   icon: Mail,    roles: ["admin"] },
   { label: "Settings", href: "/settings",      icon: Settings },
 ];
 

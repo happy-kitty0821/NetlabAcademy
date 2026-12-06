@@ -51,6 +51,7 @@ LOCAL_APPS = [
     "apps.courses",
     "apps.labs",
     "apps.notifications",
+    "apps.mailer",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -184,6 +185,12 @@ REST_FRAMEWORK = {
         "rest_framework.parsers.MultiPartParser",
     ],
     "EXCEPTION_HANDLER": "netlab.api.exception_handler.custom_exception_handler",
+    # Only views that set throttle_scope are throttled (the public email
+    # endpoints: password reset and invitation links).
+    "DEFAULT_THROTTLE_RATES": {
+        "password_reset": config("THROTTLE_PASSWORD_RESET", default="5/hour"),
+        "account_link": config("THROTTLE_ACCOUNT_LINK", default="30/hour"),
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -245,6 +252,10 @@ EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 EMAIL_USE_TLS = True
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@netlabacademy.local")
+# Send in a background thread so a slow mail server never holds up a request.
+EMAIL_SEND_ASYNC = config("EMAIL_SEND_ASYNC", default=True, cast=bool)
+# Where the web app is: invitation and password-reset links point here.
+FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000")
 
 # ---------------------------------------------------------------------------
 # Logging

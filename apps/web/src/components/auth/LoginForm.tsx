@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
@@ -23,6 +24,14 @@ export function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Set after accepting an invitation or resetting a password.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("activated") === "1") setNotice("Your account is ready. Sign in with your new password.");
+    else if (params.get("reset") === "1") setNotice("Your password has been changed. Sign in with the new one.");
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -48,6 +57,14 @@ export function LoginForm() {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-5">
+      {notice && !error && (
+        <div
+          role="status"
+          className="rounded-md border border-ok/25 bg-ok/10 px-3 py-2.5 text-sm text-ok"
+        >
+          {notice}
+        </div>
+      )}
       {error && (
         <div
           role="alert"
@@ -91,7 +108,9 @@ export function LoginForm() {
           </button>
         </div>
         <p className="mt-1.5 text-xs text-fg-subtle">
-          Forgot your password? Ask an administrator to reset it.
+          <Link href="/forgot-password" className="font-medium text-accent hover:underline">
+            Forgot your password?
+          </Link>
         </p>
       </div>
 

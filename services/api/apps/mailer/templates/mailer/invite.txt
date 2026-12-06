@@ -1,0 +1,11 @@
+{% autoescape off %}Hello{% if first_name %} {{ first_name }}{% endif %},
+
+{% if invited_by %}{{ invited_by }} has invited you{% else %}You have been invited{% endif %} to {{ site_name }} as {{ role }}.
+
+Set your password to activate your account:
+{{ link }}
+
+The link works once and expires in {{ valid_days }} days. Your sign-in email is {{ email }}.
+
+If you were not expecting this invitation, you can ignore this email.
+{% endautoescape %}
