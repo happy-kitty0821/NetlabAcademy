@@ -107,3 +107,46 @@ export function fieldErrors(err: unknown): Record<string, string> {
     Object.entries(detail).map(([field, msgs]) => [field, String([msgs].flat()[0])]),
   );
 }
+
+// ---------------------------------------------------------------------------
+// CSV import — POST /users/import/
+// ---------------------------------------------------------------------------
+
+export interface ImportRow {
+  row: number;
+  email: string;
+  first_name: string;
+  last_name: string;
+  role: Role;
+  result: "new" | "existing" | "error";
+  /** Only when a course was chosen. */
+  course: "enrol" | "already" | "skip" | null;
+  errors: string[];
+  notes: string[];
+}
+
+export interface ImportResult {
+  committed: boolean;
+  course: { id: string; name: string } | null;
+  ignored_columns: string[];
+  summary: { total: number; new: number; existing: number; errors: number; enrol: number };
+  /** After an import with invitations: how the emails went. */
+  invites: { queued: number; sent: number; failed: number } | null;
+  rows: ImportRow[];
+}
+
+/** Check (commit false) or import (commit true) a CSV of people. */
+export function importUsers(file: File, options: {
+  commit: boolean;
+  sendInvites: boolean;
+  defaultRole: Role;
+  courseId?: string;
+}): Promise<ImportResult> {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("commit", String(options.commit));
+  body.append("send_invites", String(options.sendInvites));
+  body.append("default_role", options.defaultRole);
+  if (options.courseId) body.append("course_id", options.courseId);
+  return apiFetch("/users/import/", { method: "POST", body });
+}

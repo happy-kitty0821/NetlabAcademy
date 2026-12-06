@@ -105,7 +105,8 @@ export async function apiFetch<T>(
 
   const send = () => {
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
+      // A FormData body (file upload) sets its own multipart Content-Type.
+      ...(rest.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
       ...(extraHeaders as Record<string, string> | undefined),
     };
     const token = authenticated ? getAccessToken() : null;

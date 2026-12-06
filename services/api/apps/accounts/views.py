@@ -10,16 +10,17 @@ route guards.
 import uuid
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from . import tokens
+from . import importer, tokens
 from .models import AccountStatus, Role, User, UserProfile
 from .permissions import IsPlatformAdmin
 from .serializers import (
@@ -32,6 +33,7 @@ from .serializers import (
     NetlabTokenObtainPairSerializer,
     NetlabTokenRefreshSerializer,
     PasswordChangeSerializer,
+    UserImportSerializer,
     UserRegistrationSerializer,
     UserSerializer,
     UserUpdateSerializer,
@@ -208,6 +210,58 @@ class UserBulkStatusView(APIView):
                     updated += 1
         return Response({
             "status": new_status, "updated": updated, "unchanged": unchanged, "skipped": skipped,
+        })
+
+
+class UserImportView(APIView):
+    """
+    POST /api/v1/users/import/  (multipart)
+        file          the CSV (email, first_name, last_name, role)
+        commit        false: only say what would happen (default); true: do it
+        send_invites  email the new accounts their invitation (default true)
+        default_role  for rows without a role (default student)
+        course_id     enrol the students in this course (optional)
+
+    Answers with every row's result, so the page can show a preview first.
+    New accounts are created as "invited"; existing ones are not changed.
+    """
+
+    permission_classes = [IsPlatformAdmin]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        from apps.courses.models import Course, CourseStatus
+
+        serializer = UserImportSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        course = None
+        if data.get("course_id"):
+            course = Course.objects.filter(pk=data["course_id"]).first()
+            if course is None:
+                raise ValidationError({"course_id": ["Course not found."]})
+            if course.status == CourseStatus.ARCHIVED:
+                raise ValidationError({"course_id": ["Restore the course before adding students."]})
+        try:
+            rows, ignored = importer.read(data["file"].read(), default_role=data["default_role"])
+        except importer.CSVImportError as exc:
+            raise ValidationError({"file": [str(exc)]})
+        importer.check(rows, course=course)
+        invites = None
+        if data["commit"]:
+            try:
+                invites = importer.save(rows, by=request.user, course=course,
+                                        send_invites=data["send_invites"])
+            except IntegrityError:
+                raise ValidationError({"file": [
+                    "An account in the file was created meanwhile. Check the file again."]})
+        return Response({
+            "committed": data["commit"],
+            "course": {"id": str(course.pk), "name": course.name} if course else None,
+            "ignored_columns": ignored,
+            "summary": importer.summary(rows),
+            "invites": invites,
+            "rows": [r.as_dict() for r in rows],
         })
 
 
