@@ -84,6 +84,9 @@ RELEASE_TEXT = {
     "busy": "Busy", "unassigned number": "Unknown number",
     "not registered": "Number unavailable", "declined": "Call declined",
     "hung up": "Call ended", "call dropped": "Call dropped",
+    "trunk unreachable": "Call failed: no route to the far call server",
+    "trunk timeout": "Call failed: no answer from the far call server",
+    "call failed": "Call failed",
 }
 
 # BPDUs and CDP are never passed between the phone's ports.
@@ -396,7 +399,9 @@ class Phone(Host):
     def _voice(self, pkt: IPv4Packet) -> None:
         msg, now, kind = pkt.voice, self._sim.lab_time, pkt.voice.kind
         if kind == "rtp":
-            if self.call_state == "connected" and msg.call_id == self.call_id:
+            # The stream from the phone it talks to (across a SIP trunk the
+            # two phones' call ids come from different call servers).
+            if self.call_state == "connected" and pkt.src == self.peer_ip:
                 self.rtp_received += 1
             return
         if kind == "tftp_config":

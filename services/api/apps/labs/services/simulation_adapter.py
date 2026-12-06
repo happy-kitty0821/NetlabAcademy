@@ -1173,7 +1173,7 @@ def _frame_summary(frame) -> tuple[str, str]:
     """(protocol, one-line description) of a frame, as a packet capture shows it."""
     from simulator_core.frames import (
         ARPMessage, DHCPMessage, DNSMessage, ICMPMessage, IPv4Packet, SyslogMessage, UDPProbe,
-        VoiceMessage,
+        SipMessage, VoiceMessage,
     )
     tag = f" [VLAN {frame.vlan_tag}]" if getattr(frame, "vlan_tag", None) is not None else ""
     if getattr(frame, "span_copy", False):
@@ -1215,6 +1215,8 @@ def _frame_summary(frame) -> tuple[str, str]:
             return "Syslog", f"{route} {inner.text}{tag}"
         if isinstance(inner, VoiceMessage):
             return inner.protocol_name, f"{inner.summary} {route}{tag}"
+        if isinstance(inner, SipMessage):
+            return "SIP", f"{inner.summary} {route}{tag}"
         return "IPv4", f"{route}{tag}"
     return "Ethernet", f"{frame.src_mac.value} → {frame.dst_mac.value}{tag}"
 

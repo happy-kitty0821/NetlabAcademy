@@ -33,8 +33,9 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "ARP", "ICMP ping", "DHCP server and relay (ip helper-address)", "CDP", "LLDP",
       "Syslog to a server (logging host, logging trap)", "Traceroute",
       "Call server for IP phones (telephony-service, ephone-dn, ephone)", "DHCP option 150 (TFTP server)",
+      "SIP trunks between call servers (dial-peer voice, voice service voip)",
     ],
-    planned: ["OSPF", "NAT", "Access lists", "SIP trunks between call servers", "Voicemail and hunt groups"],
+    planned: ["OSPF", "NAT", "Access lists", "Voicemail and hunt groups"],
   },
   "cisco-server": {
     supported: [
@@ -59,6 +60,7 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "Registers with a router call server (TFTP from option 150, Skinny, keepalives)",
       "Phone screen with keypad, soft keys and handset: dial, answer, decline, redial",
       "Voice (RTP) sent straight to the other phone, counted on the screen",
+      "Calls phones on another router's call server over a SIP trunk",
     ],
     planned: ["Power over Ethernet", "QoS trust (mls qos trust device cisco-phone)", "Hold, transfer and conference"],
   },
