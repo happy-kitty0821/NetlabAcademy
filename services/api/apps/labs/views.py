@@ -342,6 +342,35 @@ class SimulationServerServicesView(APIView):
                          lambda s: adapter.clear_server_syslog(s, device_id))
 
 
+class SimulationPhoneView(APIView):
+    """
+    POST /api/v1/labs/simulations/<id>/devices/<device_id>/phone/
+         body {"action": "offhook" | "onhook" | "answer" | "redial"},
+         {"action": "press", "key": "5"} or {"action": "dial", "number": "1002"}
+         — press a key on an IP phone; returns {"phone": <its screen>}.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, session_id: str, device_id: str):
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
+        if not isinstance(request.data, dict):
+            return Response({"error": {"code": "invalid", "message": "Expected a JSON object."}},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            return Response(adapter.phone_action(session, device_id, request.data))
+        except KeyError as exc:
+            return Response(
+                {"error": {"code": "not_found", "message": str(exc.args[0] if exc.args else exc)}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except ValueError as exc:
+            return Response({"error": {"code": "invalid", "message": str(exc)}},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+
 class SimulationLiveStateView(APIView):
     """
     GET /api/v1/labs/simulations/<id>/live/ — what the canvas shows while

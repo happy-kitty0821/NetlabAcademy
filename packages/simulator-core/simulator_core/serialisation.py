@@ -40,7 +40,7 @@ from simulator_core.events import (
 )
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
-    UDPProbe,
+    UDPProbe, VoiceMessage,
 )
 
 
@@ -143,6 +143,7 @@ def _dhcp_to_dict(m: DHCPMessage) -> dict[str, Any]:
         "domain_name": m.domain_name,
         "lease_time": m.lease_time,
         "relay_info": m.relay_info,
+        "tftp_servers": [_ip_to_str(a) for a in m.tftp_servers],
     }
 
 
@@ -160,6 +161,7 @@ def _dhcp_from_dict(d: dict[str, Any]) -> DHCPMessage:
         domain_name=d.get("domain_name", ""),
         lease_time=d.get("lease_time"),
         relay_info=d.get("relay_info"),
+        tftp_servers=tuple(_ip_from_str(a) for a in d.get("tftp_servers", [])),
     )
 
 
@@ -181,12 +183,28 @@ def _syslog_from_dict(d: dict[str, Any]) -> SyslogMessage:
     return SyslogMessage(hostname=d["hostname"], severity=d["severity"], text=d["text"])
 
 
+def _voice_to_dict(m: VoiceMessage) -> dict[str, Any]:
+    return {"kind": m.kind, "mac": m.mac, "number": m.number, "name": m.name,
+            "call_id": m.call_id, "lines": [list(x) for x in m.lines],
+            "peer": _opt_ip(m.peer), "reason": m.reason, "seq": m.seq,
+            "summary": m.summary}
+
+
+def _voice_from_dict(d: dict[str, Any]) -> VoiceMessage:
+    return VoiceMessage(kind=d["kind"], mac=d.get("mac", ""), number=d.get("number", ""),
+                        name=d.get("name", ""), call_id=d.get("call_id", 0),
+                        lines=tuple((a, b) for a, b in d.get("lines", [])),
+                        peer=_opt_ip_from(d.get("peer")), reason=d.get("reason", ""),
+                        seq=d.get("seq", 0))
+
+
 # payload_type → (payload class, to_dict, from_dict); ICMP is the default.
 _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "dhcp": (DHCPMessage, _dhcp_to_dict, _dhcp_from_dict),
     "dns": (DNSMessage, _dns_to_dict, _dns_from_dict),
     "syslog": (SyslogMessage, _syslog_to_dict, _syslog_from_dict),
     "udp": (UDPProbe, _udp_probe_to_dict, _udp_probe_from_dict),
+    "voice": (VoiceMessage, _voice_to_dict, _voice_from_dict),
 }
 
 

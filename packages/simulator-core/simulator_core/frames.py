@@ -174,6 +174,9 @@ class DHCPMessage:
         Options 54 and 50.
     subnet_mask / routers / dns_servers / domain_name / lease_time:
         Options 1, 3, 6, 15 and 51 (``lease_time`` None = infinite).
+    tftp_servers:
+        Option 150 (Cisco): TFTP servers, where IP phones find their call
+        server.
     relay_info:
         Option 82 (relay agent information) as inserted by a DHCP snooping
         switch, or None.
@@ -193,6 +196,8 @@ class DHCPMessage:
     domain_name: str = ""
     lease_time: Optional[int] = None
     relay_info: Optional[str] = None
+    #: Option 150: TFTP servers (an IP phone's call server).
+    tftp_servers: tuple[IPv4Address, ...] = ()
 
     DISCOVER: ClassVar[int] = 1
     OFFER: ClassVar[int] = 2
@@ -260,9 +265,89 @@ class SyslogMessage:
     text: str
 
 
+@dataclass(frozen=True)
+class VoiceMessage:
+    """
+    IP telephony between a phone and its call server, or between two phones
+    in a call.
+
+    * TFTP (UDP 69): ``tftp_request`` asks the option-150 server for the
+      phone's configuration; ``tftp_config`` answers with the call server's
+      address (``peer``, the ``ip source-address`` of telephony-service).
+    * Skinny (SCCP, TCP 2000): ``register`` / ``register_ack`` (``lines``:
+      (number, name) per button) / ``register_reject`` (``reason``),
+      ``keepalive`` / ``keepalive_ack``, ``offhook`` / ``dialtone``,
+      ``digit`` (one key, in ``number``), ``ring`` (to the called phone:
+      the caller's ``number`` and ``name``), ``ringback`` (to the caller),
+      ``answer``, ``connect`` (to both: the other phone's address in
+      ``peer``), ``release`` (hang up, or the server ending a call, with a
+      ``reason``) and ``reset`` (the server asks the phone to register
+      again).
+    * RTP (UDP): ``rtp``, the voice itself, sent phone to phone (``seq``).
+    """
+
+    kind: str
+    mac: str = ""
+    number: str = ""
+    name: str = ""
+    call_id: int = 0
+    lines: tuple[tuple[str, str], ...] = ()
+    peer: Optional[IPv4Address] = None
+    reason: str = ""
+    seq: int = 0
+
+    SCCP_PORT = 2000
+    TFTP_PORT = 69
+
+    @property
+    def protocol_name(self) -> str:
+        if self.kind == "rtp":
+            return "RTP"
+        return "TFTP" if self.kind.startswith("tftp") else "SCCP"
+
+    @property
+    def ip_protocol(self) -> int:
+        """6 (TCP) for Skinny, 17 (UDP) for TFTP and RTP."""
+        return 17 if self.protocol_name != "SCCP" else 6
+
+    @property
+    def summary(self) -> str:
+        k = self.kind
+        if k == "tftp_request":
+            return f"read SEP{self.mac.replace('.', '').upper()}.cnf.xml"
+        if k == "tftp_config":
+            return f"config: call server {self.peer}"
+        if k == "register":
+            return f"Register SEP{self.mac.replace('.', '').upper()}"
+        if k == "register_ack":
+            lines = ", ".join(n for n, _ in self.lines) or "no lines"
+            return f"RegisterAck ({lines})"
+        if k == "register_reject":
+            return f"RegisterReject ({self.reason})"
+        if k == "digit":
+            return f"KeypadButton {self.number}"
+        if k == "ring":
+            return f"call {self.call_id}: ring from {self.number}"
+        if k == "ringback":
+            return f"call {self.call_id}: ringing {self.number}"
+        if k == "connect":
+            return f"call {self.call_id}: connected, voice to {self.peer}"
+        if k == "release":
+            why = f" ({self.reason})" if self.reason else ""
+            return f"call {self.call_id}: release{why}"
+        if k == "answer":
+            return f"call {self.call_id}: answer"
+        if k == "rtp":
+            return f"voice call {self.call_id} seq={self.seq}"
+        names = {"keepalive": "KeepAlive", "keepalive_ack": "KeepAliveAck",
+                 "offhook": "OffHook", "dialtone": "StartTone DialTone", "reset": "Reset"}
+        return names.get(k, k)
+
+
 # Type alias for payloads carried inside an IPv4 packet.  DHCP, DNS and
 # syslog messages each stand for a UDP datagram carrying them.
-IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe]
+IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe,
+                    VoiceMessage]
 
 
 @dataclass(frozen=True)
@@ -293,6 +378,7 @@ class IPv4Packet:
     payload: IPv4Payload
 
     PROTOCOL_ICMP: int = 1
+    PROTOCOL_TCP: int = 6
     PROTOCOL_UDP: int = 17
 
     @property
@@ -314,6 +400,11 @@ class IPv4Packet:
     def udp_probe(self) -> Optional[UDPProbe]:
         """The traceroute probe this packet carries, if any."""
         return self.payload if isinstance(self.payload, UDPProbe) else None
+
+    @property
+    def voice(self) -> Optional[VoiceMessage]:
+        """The telephony message (TFTP, Skinny, RTP) this packet carries, if any."""
+        return self.payload if isinstance(self.payload, VoiceMessage) else None
 
     @property
     def icmp(self) -> Optional[ICMPMessage]:

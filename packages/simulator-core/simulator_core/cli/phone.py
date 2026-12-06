@@ -110,5 +110,11 @@ class PhoneCommands:
             lines.append(row(label, text))
 
         lines += ["", "Call control"]
-        lines.append(row("Registration", "Not registered: no call server in this lab"))
+        lines.append(row("Registration", phone.registration_text()))
+        lines.append(row("TFTP server", phone.tftp_server or "- (DHCP option 150)"))
+        lines.append(row("Call server", phone.call_server or "-"))
+        for number, name in phone.lines:
+            lines.append(row("Line", f"{number}  {name}".rstrip()))
+        if phone.call_state != "onhook":
+            lines.append(row("Call", phone.call_text()))
         return "\n".join(lines)

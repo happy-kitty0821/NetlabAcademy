@@ -78,6 +78,9 @@ def _reset_learned(proto) -> None:
         for counters in (dhcp.received, dhcp.sent):
             for key in counters:
                 counters[key] = 0
+    telephony = getattr(proto, "telephony", None)
+    if telephony is not None:
+        telephony.clear_runtime()
     snooping = getattr(proto, "snooping", None)
     if snooping is not None:
         snooping.bindings.clear()

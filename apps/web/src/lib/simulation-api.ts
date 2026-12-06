@@ -294,8 +294,54 @@ export interface LiveDevice {
   /** The DNS server the host uses (static, or from DHCP). */
   dns?: string | null;
   dhcp?: boolean;
-  /** IP phones: the voice VLAN the switch gave it (CDP) and how DHCP is going. */
-  phone?: { voice_vlan: number | "dot1p" | null; dhcp: "bound" | "waiting" | "no answer" };
+  /** IP phones: voice VLAN (CDP), DHCP, call server and what the screen shows. */
+  phone?: PhoneScreen;
+}
+
+/**
+ * An IP phone: what its screen shows.  ``registration``: "no address",
+ * "no tftp" (DHCP gave no option 150), "tftp" (asking for its
+ * configuration), "registering", "registered" or "rejected".  ``state``:
+ * the call ("onhook", "offhook" waiting for dial tone, "dialing",
+ * "ringback", "ringing", "connected", "failed").
+ */
+export interface PhoneScreen {
+  voice_vlan: number | "dot1p" | null;
+  dhcp: "bound" | "waiting" | "no answer";
+  registration: "no address" | "no tftp" | "tftp" | "registering" | "registered" | "rejected";
+  registration_text: string;
+  reason: string;
+  attempts: number;
+  tftp_server: string | null;
+  call_server: string | null;
+  lines: { number: string; name: string }[];
+  state: "onhook" | "offhook" | "dialing" | "ringback" | "ringing" | "connected" | "failed";
+  dialled: string;
+  remote_number: string;
+  remote_name: string;
+  call_id: number;
+  peer: string | null;
+  /** Only in a key press's answer: seconds since the call connected. */
+  connected_for?: number | null;
+  rtp_sent: number;
+  rtp_received: number;
+  notice: string;
+  last_dialled: string;
+}
+
+export type PhoneAction =
+  | { action: "offhook" | "onhook" | "answer" | "redial" }
+  | { action: "press"; key: string }
+  | { action: "dial"; number: string };
+
+/** Press a key on an IP phone; the call server and the other phone answer in the same request. */
+export async function phoneAction(
+  sessionId: string, deviceId: string, body: PhoneAction,
+): Promise<{ phone: PhoneScreen }> {
+  return apiFetch(`/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/phone/`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export interface LiveLink {

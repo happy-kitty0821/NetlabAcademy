@@ -71,6 +71,9 @@ class DHCPPool:
     default_routers: list[IPv4Address] = field(default_factory=list)
     dns_servers: list[IPv4Address] = field(default_factory=list)
     domain_name: str = ""
+    #: "option 150 ip <address> ...": TFTP servers, where IP phones find
+    #: their call server (Cisco CME).
+    tftp_servers: list[IPv4Address] = field(default_factory=list)
     #: Lease in seconds; None = infinite.
     lease: Optional[int] = DEFAULT_LEASE
     #: The ``lease`` command as typed (days, hours, minutes) or None for
@@ -286,7 +289,7 @@ class DHCPServer:
             subnet_mask=pool.network.netmask if pool.network else None,
             routers=tuple(pool.default_routers), dns_servers=tuple(pool.dns_servers),
             domain_name=pool.domain_name, lease_time=pool.lease,
-            relay_info=request.relay_info,
+            relay_info=request.relay_info, tftp_servers=tuple(pool.tftp_servers),
         )
 
     # ------------------------------------------------------------------

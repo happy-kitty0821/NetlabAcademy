@@ -20,6 +20,7 @@
 
 import { createContext, useContext } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { BellRing, PhoneCall } from "lucide-react";
 import type { DeviceNode } from "@/lib/deviceTypes";
 import type { LiveDevice, LiveLink, LiveState } from "@/lib/simulation-api";
 
@@ -278,13 +279,34 @@ export function ServerNode({ id, data, selected }: NodeProps<DeviceNode>) {
 export function PhoneNode({ id, data, selected }: NodeProps<DeviceNode>) {
   const { live, common } = useTile(id, data, "Phone", selected);
   let sub: { sub: string; subTone?: "warn" } = { sub: "DHCP" };
-  if (live?.phone) {
-    const vlan = typeof live.phone.voice_vlan === "number" ? ` · VLAN ${live.phone.voice_vlan}` : "";
-    sub = live.ip ? { sub: `${live.ip}${vlan}` }
-      : live.phone.dhcp === "no answer" ? { sub: `no DHCP answer${vlan}`, subTone: "warn" }
-      : { sub: `no IP${vlan}` };
+  const phone = live?.phone;
+  if (phone) {
+    const vlan = typeof phone.voice_vlan === "number" ? ` · VLAN ${phone.voice_vlan}` : "";
+    const line = phone.lines[0]?.number;
+    sub = !live.ip
+      ? (phone.dhcp === "no answer" ? { sub: `no DHCP answer${vlan}`, subTone: "warn" }
+        : { sub: `no IP${vlan}` })
+      : line && phone.registration === "registered" ? { sub: `ext ${line} · ${live.ip}` }
+      : { sub: `${live.ip}${vlan}` };
   }
-  return <DeviceNodeView kind="phone" {...common} {...sub} />;
+  const ringing = phone?.state === "ringing";
+  return (
+    <div className="relative">
+      <DeviceNodeView kind="phone" {...common} {...sub} />
+      {ringing && (
+        <span role="status" aria-label="Ringing"
+          className="phone-ring absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-white shadow">
+          <BellRing size={11} aria-hidden="true" />
+        </span>
+      )}
+      {phone?.state === "connected" && (
+        <span role="status" aria-label="In a call"
+          className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-ok text-white shadow">
+          <PhoneCall size={11} aria-hidden="true" />
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function Switch2960Node({ id, data, selected }: NodeProps<DeviceNode>) {

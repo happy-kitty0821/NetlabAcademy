@@ -190,6 +190,7 @@ def load_config_text(sim: "Simulation", device_id: str, text: str) -> list[str]:
             session.mode = CLIMode.GLOBAL_CONFIG
             session.current_iface = session.current_vlan = session.current_line = None
             session.current_pool = None
+            session.current_voice = None
             session.current_range = []
             session.pending_input = None
         if command.startswith("banner ") and command.endswith("^C") and command.count("^C") == 1:

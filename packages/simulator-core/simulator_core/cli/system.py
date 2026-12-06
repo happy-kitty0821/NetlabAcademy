@@ -574,6 +574,9 @@ class SystemCommands:
         if switch is not None and switch.span_sessions:
             from simulator_core.cli.span import span_running_config
             lines += ["!"] + span_running_config(switch, device)
+        if router is not None and router.telephony.configured:
+            from simulator_core.cli.telephony import telephony_running_config
+            lines += telephony_running_config(router.telephony)
         from simulator_core.types import DeviceModel
         if device.model == DeviceModel.ROUTER and device.config.next_config_register != 0x2102:
             lines += ["!", f"config-register {device.config.next_config_register:#x}"]
