@@ -82,6 +82,8 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
             "dns": {"enabled": full["dns"]["enabled"], "records": full["dns"]["records"]},
             "syslog": {"enabled": full["syslog"]["enabled"]},
         }
+    if host.call_manager is not None:
+        state["cucm"] = host.call_manager.config()
     return state
 
 
@@ -146,6 +148,14 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
                 host.services.configure(services)
             except ValueError as exc:
                 errors.append(f"services: {exc}")
+    cucm = state.get("cucm")
+    if cucm and device.model == DeviceModel.HOST:
+        host = sim.get_host(device_id)
+        if host.call_manager is not None:
+            try:
+                host.call_manager.configure(cucm)
+            except ValueError as exc:
+                errors.append(f"cucm: {exc}")
     return errors
 
 

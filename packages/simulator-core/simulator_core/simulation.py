@@ -1964,12 +1964,16 @@ class Simulation:
         self.run_lldp()
 
     def run_call_servers(self) -> None:
-        """Routers running telephony-service drop phones they no longer hear."""
+        """Call servers (CME on routers, CUCM appliances) drop phones they no longer hear."""
         sent = False
         for device_id, router in sorted(self._routers.items()):
             tel = router.telephony
             if device_id not in self._offline and (tel.ephones or tel.calls):
                 sent = tel.tick(self._lab_time) or sent
+        for device_id, host in sorted(self._hosts.items()):
+            cm = getattr(host, "call_manager", None)
+            if cm is not None and device_id not in self._offline and (cm.tel.ephones or cm.tel.calls):
+                sent = cm.tick(self._lab_time, host._own_ip()) or sent
         if sent:
             self.run()
 

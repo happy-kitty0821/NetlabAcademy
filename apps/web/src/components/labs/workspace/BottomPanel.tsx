@@ -12,8 +12,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ChevronDown, ChevronUp, Phone, ScrollText, Server, Terminal, X } from "lucide-react";
+import { Activity, ChevronDown, ChevronUp, Phone, ScrollText, Server, Settings2, Terminal, X } from "lucide-react";
 import { DeviceTerminal } from "@/components/labs/DeviceTerminal";
+import { CucmPanel } from "@/components/labs/CucmPanel";
 import { PhonePanel } from "@/components/labs/PhonePanel";
 import { ServerServicesPanel } from "@/components/labs/ServerServicesPanel";
 import type { DeviceNode } from "@/lib/deviceTypes";
@@ -237,19 +238,22 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
     catalogId: node.data.catalogId,
     interfaces: [],
   };
-  // A server opens on its Services, an IP phone on its keypad and screen;
-  // the console stays mounted (scrollback).
+  // A server opens on its Services, a CUCM on CUCM Administration, an IP
+  // phone on its keypad and screen; the console stays mounted (scrollback).
   const isServer = node.data.catalogId === "cisco-server";
+  const isCucm = node.data.catalogId === "cisco-cucm";
   const isPhone = node.data.catalogId === "ip-phone";
-  const [view, setView] = useState<"services" | "phone" | "console">(
-    isServer ? "services" : isPhone ? "phone" : "console");
+  const [view, setView] = useState<"services" | "admin" | "phone" | "console">(
+    isServer ? "services" : isCucm ? "admin" : isPhone ? "phone" : "console");
   const showConsole = view === "console";
   return (
     <>
-      {(isServer || isPhone) && (
+      {(isServer || isCucm || isPhone) && (
         <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2 py-1 text-xs">
           {isServer
             ? <ViewButton active={!showConsole} onClick={() => setView("services")} icon={Server} label="Services" />
+            : isCucm
+            ? <ViewButton active={!showConsole} onClick={() => setView("admin")} icon={Settings2} label="Administration" />
             : <ViewButton active={!showConsole} onClick={() => setView("phone")} icon={Phone} label="Phone" />}
           <ViewButton active={showConsole} onClick={() => setView("console")} icon={Terminal} label="Console" />
         </div>
@@ -257,6 +261,11 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
       {isServer && !showConsole && (
         <div className="min-h-0 flex-1">
           <ServerServicesPanel sessionId={sessionId} deviceId={node.id} />
+        </div>
+      )}
+      {isCucm && !showConsole && (
+        <div className="min-h-0 flex-1">
+          <CucmPanel sessionId={sessionId} deviceId={node.id} />
         </div>
       )}
       {isPhone && !showConsole && (

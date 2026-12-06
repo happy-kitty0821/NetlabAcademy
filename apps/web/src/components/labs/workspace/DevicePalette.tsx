@@ -6,7 +6,7 @@ import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import { DeviceTile, type DeviceKind } from "@/components/labs/FlowNodes";
 
 const CATEGORIES = [
-  { label: "End Devices", ids: ["cisco-pc", "cisco-laptop", "cisco-server", "ip-phone"] },
+  { label: "End Devices", ids: ["cisco-pc", "cisco-laptop", "cisco-server", "cisco-cucm", "ip-phone"] },
   { label: "Switches",    ids: ["cisco-2960"] },
   { label: "Routers",     ids: ["cisco-2911"] },
 ];

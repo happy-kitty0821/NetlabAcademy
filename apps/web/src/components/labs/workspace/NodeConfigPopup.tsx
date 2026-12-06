@@ -77,7 +77,8 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
           gateway: gateway.trim() || undefined, dns: dns.trim() || undefined });
   }
 
-  const model = node.data.catalogId === "cisco-server" ? "Server" : isPhone ? "IP Phone"
+  const model = node.data.catalogId === "cisco-server" ? "Server"
+    : node.data.catalogId === "cisco-cucm" ? "CUCM" : isPhone ? "IP Phone"
     : isHost ? "PC / Host" : node.data.model === "switch" ? "Switch" : "Router";
 
   return (

@@ -619,6 +619,7 @@ export default function WorkspacePage() {
       entry.icon === "pc"       ? `PC-${String.fromCharCode(65 + count)}`
       : entry.icon === "laptop" ? `Laptop-${count + 1}`
       : entry.icon === "server" ? `Server-${count + 1}`
+      : entry.icon === "cucm"   ? `CUCM-${count + 1}`
       : entry.icon === "phone"  ? `Phone-${count + 1}`
       : entry.icon === "router" ? `R${count + 1}`
       : `SW${count + 1}`;

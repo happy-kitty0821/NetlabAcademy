@@ -27,7 +27,7 @@ import type { LiveDevice, LiveLink, LiveState } from "@/lib/simulation-api";
 /** Size of the icon tile, in px.  FlowEdge uses it to find the tile centre. */
 export const NODE_TILE = 52;
 
-export type DeviceKind = "router" | "switch-l2" | "pc" | "laptop" | "server" | "phone";
+export type DeviceKind = "router" | "switch-l2" | "pc" | "laptop" | "server" | "cucm" | "phone";
 
 const TILE_COLOR: Record<DeviceKind, string> = {
   "router":    "#1f4f82",
@@ -35,6 +35,7 @@ const TILE_COLOR: Record<DeviceKind, string> = {
   "pc":        "#3e6a96",
   "laptop":    "#3e6a96",
   "server":    "#3e6a96",
+  "cucm":      "#1f4f82",
   "phone":     "#3e6a96",
 };
 
@@ -119,6 +120,20 @@ function GlyphPaths({ kind }: { kind: DeviceKind }) {
             <g key={y}>
               <rect x="10" y={y} width="20" height="7" rx="1.5" {...STROKE} />
               <circle cx="14" cy={y + 3.5} r="0.9" fill="#ffffff" />
+            </g>
+          ))}
+        </>
+      );
+    case "cucm":
+      // A call server: two rack units under a handset.
+      return (
+        <>
+          <path d="M11 12 Q20 4 29 12 L27.5 15 L23.5 14 L23.5 12.3 Q20 11 16.5 12.3 L16.5 14 L12.5 15 Z" {...STROKE} />
+          {[19, 27].map((y) => (
+            <g key={y}>
+              <rect x="9" y={y} width="22" height="6" rx="1.5" {...STROKE} />
+              <circle cx="13" cy={y + 3} r="0.9" fill="#ffffff" />
+              <line x1="19" y1={y + 3} x2="27" y2={y + 3} stroke="#ffffff" strokeWidth="1" />
             </g>
           ))}
         </>
@@ -275,6 +290,18 @@ export function ServerNode({ id, data, selected }: NodeProps<DeviceNode>) {
   return <DeviceNodeView kind="server" {...common} {...hostSub(data, live)} />;
 }
 
+/** A CUCM: its address, then how many phones are registered while the lab runs. */
+export function CucmNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { live, common } = useTile(id, data, "CUCM", selected);
+  const sub = hostSub(data, live);
+  const cucm = live?.cucm;
+  if (cucm && live?.ip) {
+    const ip = live.ip.split("/")[0];
+    return <DeviceNodeView kind="cucm" {...common} sub={`${ip} · ${cucm.registered}/${cucm.phones} phones`} />;
+  }
+  return <DeviceNodeView kind="cucm" {...common} {...sub} />;
+}
+
 /** An IP phone: its address and voice VLAN while the lab runs. */
 export function PhoneNode({ id, data, selected }: NodeProps<DeviceNode>) {
   const { live, common } = useTile(id, data, "Phone", selected);
@@ -323,6 +350,7 @@ export const nodeTypes = {
   "cisco-pc":     PcNode,
   "cisco-laptop": LaptopNode,
   "cisco-server": ServerNode,
+  "cisco-cucm":   CucmNode,
   "ip-phone":     PhoneNode,
   "cisco-2960":   Switch2960Node,
   "cisco-2911":   Router2911Node,
