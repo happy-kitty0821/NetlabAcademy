@@ -675,6 +675,8 @@ class CLISession(
             if len(matches) == 0:
                 if any(c.arg is not None for c in node_list):
                     return _invalid_at(" ".join(tokens[:depth + 1]), tok)
+                if depth == 0:
+                    return "% Unrecognized command"      # IOS, e.g. "switchport ?" on a router
                 return f"% No help available for {tok!r}"
             if cmd_node is None:
                 return _format_help([c for c in node_list if c.keyword in matches])
