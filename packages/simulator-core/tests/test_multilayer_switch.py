@@ -172,3 +172,18 @@ def test_a_2960_does_not_route():
     s.execute("end")
     assert "0 percent" in ping(sim, "pc1", "10.0.20.10")
     assert "c2960-lanbasek9" in s.execute("dir flash:")
+
+
+def test_show_version_is_ios_xe(sim):
+    out = cli(sim, "core").execute("show version")
+    assert "Cisco IOS XE Software, Version 17.06.04" in out
+    assert "CORE uptime is 1 minute" in out
+    assert "cisco C9500-16X (X86) processor" in out
+    assert "8 Ten Gigabit Ethernet interfaces" in out
+    assert "*    1 8     C9500-16X" in out
+    assert "Configuration register is 0x102" in out
+    assert 'System image file is "flash:cat9k_iosxe.17.06.04.SPA.bin"' in out
+    # The same serial number every time.
+    assert out == cli(sim, "core").execute("show version")
+    # A 2960 keeps the simulator's own banner.
+    assert "NetLab Academy Educational Simulator" in cli(build("C2960"), "core").execute("show version")

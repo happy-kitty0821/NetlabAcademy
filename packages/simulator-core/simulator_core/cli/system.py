@@ -501,6 +501,15 @@ class SystemCommands:
         return f"% Interface {iface_name!r} not found."
 
     def _cmd_show_version(self, tokens: list[str]) -> str:
+        device = self.simulation.topology.devices.get(self.device_id)
+        switch = self._get_switch()
+        if device is not None and switch is not None and getattr(device, "platform", None) == "C9500":
+            from simulator_core.platforms import show_version_9500
+            ports = sum(1 for n, i in device.interfaces.items()
+                        if n.startswith("Te") and not i.is_svi)
+            return "\n" + show_version_9500(device.hostname, device.id,
+                                             self.simulation.lab_time, ports,
+                                             switch._base_mac)
         return (
             "\nNetLab Academy Educational Simulator\n"
             "Version 0.1.0 (simulator-core)\n"
