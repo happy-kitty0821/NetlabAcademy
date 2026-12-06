@@ -26,6 +26,8 @@ export type CLISignal = "break" | "power_cycle";
 
 export interface CompleteResponse {
   completed: string;
+  /** False when the last word wants more with no space (an interface type: "GigabitEthernet"). */
+  word_done?: boolean;
   prompt: string;
 }
 
