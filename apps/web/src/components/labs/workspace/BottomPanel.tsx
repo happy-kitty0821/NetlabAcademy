@@ -231,6 +231,7 @@ function ConsolePane({ node, sessionId, onTraceUpdate }: {
     id: node.id,
     model: node.data.model as TopologyNode["model"],
     hostname: String(node.data.hostname ?? node.id),
+    catalogId: node.data.catalogId,
     interfaces: [],
   };
   // A server opens on its Services; the console stays mounted (scrollback).

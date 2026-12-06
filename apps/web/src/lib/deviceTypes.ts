@@ -19,6 +19,8 @@ export interface PortGroup {
   startIndex: number;    // e.g. 1 (Catalyst access ports start at 1)
   speedMbps: number;
   stpCost: number;
+  /** A one-port group's own name instead of prefix + number (an IP phone's "SW", "PC"). */
+  name?: string;
 }
 
 export interface InterfaceTemplate extends PortGroup {
@@ -34,7 +36,7 @@ export interface InterfaceTemplate extends PortGroup {
 export function templatePortNames(t: InterfaceTemplate): string[] {
   const groups: PortGroup[] = [t, ...(t.uplinks ?? [])];
   return groups.flatMap((g) =>
-    Array.from({ length: g.count }, (_, i) => `${g.prefix}${g.startIndex + i}`),
+    g.name ? [g.name] : Array.from({ length: g.count }, (_, i) => `${g.prefix}${g.startIndex + i}`),
   );
 }
 
@@ -48,7 +50,7 @@ export interface DeviceCatalogEntry {
   /** Simulator model type */
   model: "host" | "switch" | "router";
   /** Icon identifier */
-  icon: "pc" | "laptop" | "server" | "switch-l2" | "router";
+  icon: "pc" | "laptop" | "server" | "phone" | "switch-l2" | "router";
   /** Whether the simulator supports this device type */
   simulated: boolean;
   /** Short description shown on hover */
@@ -141,6 +143,28 @@ export const DEFAULT_DEVICE_CATALOG: DeviceCatalogEntry[] = [
       startIndex: 0,
       speedMbps: 100,
       stpCost: 19,
+    },
+  },
+  {
+    id: "ip-phone",
+    label: "IP Phone",
+    modelName: "Cisco IP Phone 8841",
+    model: "host",
+    icon: "phone",
+    simulated: true,
+    description: "IP phone with a PC port. Takes its voice VLAN from the switch over CDP and its address by DHCP.",
+    // SW: uplink to the switch; PC: a computer shares the phone's cable.
+    interfaceTemplate: {
+      count: 1,
+      portType: "GigabitEthernet",
+      prefix: "",
+      name: "SW",
+      startIndex: 1,
+      speedMbps: 1000,
+      stpCost: 4,
+      uplinks: [
+        { count: 1, portType: "GigabitEthernet", prefix: "", name: "PC", startIndex: 2, speedMbps: 1000, stpCost: 4 },
+      ],
     },
   },
   {

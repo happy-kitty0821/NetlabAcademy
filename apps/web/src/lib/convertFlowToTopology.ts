@@ -160,7 +160,7 @@ export function convertFlowToTopology(
       // A PC without an address still starts (as in CML / Packet Tracer):
       // it comes up unaddressed and can be configured from its console
       // ("ipconfig <ip> <mask> [<gateway>]").
-      const interfaces = generateInterfacesFromTemplate(node, idx, 1);
+      const interfaces = generateInterfacesFromTemplate(node, idx, cablePorts(node).length);
       return {
         id: node.id,
         model: "host" as const,

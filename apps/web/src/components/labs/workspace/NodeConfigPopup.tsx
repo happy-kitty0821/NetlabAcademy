@@ -50,7 +50,8 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
   const dnsErr = dhcp ? "" : validateAddress(dns);
   const gwErr = dhcp ? "" : validateAddress(gateway);
   const [ipErr,    setIpErr]    = useState("");
-  const isHost = node.data.model === "host";
+  const isPhone = node.data.catalogId === "ip-phone";
+  const isHost = node.data.model === "host" && !isPhone;
   const first  = useRef<HTMLInputElement>(null);
   const ids    = useId();
 
@@ -76,7 +77,8 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
           gateway: gateway.trim() || undefined, dns: dns.trim() || undefined });
   }
 
-  const model = node.data.catalogId === "cisco-server" ? "Server" : isHost ? "PC / Host" : node.data.model === "switch" ? "Switch" : "Router";
+  const model = node.data.catalogId === "cisco-server" ? "Server" : isPhone ? "IP Phone"
+    : isHost ? "PC / Host" : node.data.model === "switch" ? "Switch" : "Router";
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-fg/40"
@@ -138,6 +140,13 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
                   placeholder="192.168.1.100" className={INPUT + (dnsErr ? " border-danger" : " border-line")} />
               </Field>
             </>
+          )}
+          {isPhone && (
+            <p className="text-[11px] leading-relaxed text-fg-subtle">
+              An IP phone takes its address by DHCP, in the voice VLAN its switch port gives it
+              (<span className="font-mono">switchport voice vlan</span>). Cable <span className="font-mono">SW</span> to
+              the switch and a PC to <span className="font-mono">PC</span>.
+            </p>
           )}
           {running && (
             <p className="text-[11px] text-fg-subtle">The lab is running: Save applies this to the device now.</p>

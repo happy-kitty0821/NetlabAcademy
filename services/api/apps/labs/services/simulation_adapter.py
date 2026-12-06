@@ -57,6 +57,8 @@ from simulator_core.types import DeviceModel, InterfaceState
 #   stp_cost    — IEEE 802.1D short-path STP cost
 #   uplinks     — optional list of further port groups with the same fields
 #                 (e.g. the 2960's two GigabitEthernet uplinks)
+#   name        — optional: the port's name, for a group of one port that is
+#                 not numbered (an IP phone's "SW" and "PC" ports)
 #   supports_svi        — switch accepts "interface vlan N" (management SVI)
 #   supports_l3_routing — switch routes between SVIs (multilayer switch)
 #
@@ -126,7 +128,37 @@ INTERFACE_CATALOG: dict[str, _InterfaceTemplateSpec] = {
         # Runs DHCP, DNS and syslog services (simulator_core.l3.server).
         "is_server": True,
     },
+    # An IP phone (simulator_core.devices.phone): two Gigabit ports, SW to
+    # the switch and PC for a computer.
+    "ip-phone": {
+        "count": 1,
+        "port_type": "GigabitEthernet",
+        "prefix": "",
+        "name": "SW",
+        "start_index": 1,
+        "speed_kbps": 1_000_000,
+        "stp_cost": 4,
+        "uplinks": [
+            {
+                "count": 1,
+                "port_type": "GigabitEthernet",
+                "prefix": "",
+                "name": "PC",
+                "start_index": 2,
+                "speed_kbps": 1_000_000,
+                "stp_cost": 4,
+            },
+        ],
+        "is_phone": True,
+    },
 }
+
+
+def _port_names(group: _InterfaceTemplateSpec) -> list[str]:
+    """A port group's names: its own name, or prefix and number."""
+    if group.get("name"):
+        return [group["name"]]
+    return [f"{group['prefix']}{group['start_index'] + i}" for i in range(group["count"])]
 
 
 def _generate_interfaces_from_catalog(
@@ -153,9 +185,7 @@ def _generate_interfaces_from_catalog(
         first_dns = original_interfaces[0].get("dns") or None
 
     groups = [template] + list(template.get("uplinks", []))
-    generated_names = [
-        f"{g['prefix']}{g['start_index'] + i}" for g in groups for i in range(g["count"])
-    ]
+    generated_names = [name for g in groups for name in _port_names(g)]
     # Settings the document gives for a port by its exact name win; the
     # legacy "first entry's IP goes on the first port" rule still applies
     # when that entry does not name a catalog port (e.g. "eth0" on a switch).
@@ -165,8 +195,7 @@ def _generate_interfaces_from_catalog(
 
     result: list[dict[str, Any]] = []
     for group in groups:
-        for i in range(group["count"]):
-            iface_name = f"{group['prefix']}{group['start_index'] + i}"
+        for iface_name in _port_names(group):
             # Use MD5 (truncated to 31 bits) for a stable seed across process
             # restarts.  Python's built-in hash() is PYTHONHASHSEED-randomised
             # and would produce different MACs on every server restart.
@@ -234,6 +263,10 @@ def build_device(node: dict[str, Any]) -> Device:
         device.stp_mode = INTERFACE_CATALOG[catalog_id]["stp_mode"]
     if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_server"):
         device.is_server = True
+    if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_phone"):
+        if model != DeviceModel.HOST:
+            raise ConfigurationError(f"Node {node_id!r}: an IP phone is a host device.")
+        device.is_phone = True
     original_interfaces = node.get("interfaces", [])
     if catalog_id and catalog_id in INTERFACE_CATALOG:
         iface_list = _generate_interfaces_from_catalog(
@@ -608,7 +641,9 @@ def _boot_devices(session: SimulationSession) -> None:
             errors = apply_lab_state(sim, node_id, node["config"])
             if errors:
                 session.config_errors[node_id] = errors
-        if node.get("dhcp") and sim.topology.devices[node_id].model == DeviceModel.HOST:
+        device = sim.topology.devices[node_id]
+        if (node.get("dhcp") and device.model == DeviceModel.HOST
+                and not getattr(device, "is_phone", False)):
             dhcp_clients.append(node_id)
     # The lab starts as if it had been running: spanning tree has settled
     # (changes from now on go through listening / learning).
@@ -777,6 +812,9 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
             dns = sim.get_host(dev_id).dns_server()     # static, or from DHCP
             entry["dns"] = str(dns) if dns else None
             entry["dhcp"] = sim.get_host(dev_id).dhcp_enabled
+            if getattr(device, "is_phone", False):
+                phone = sim.get_host(dev_id)
+                entry["phone"] = {"voice_vlan": phone.voice_vlan, "dhcp": phone.dhcp_state()}
         devices[dev_id] = entry
     links: dict[str, Any] = {}
     for link in sim.topology.links:
@@ -825,6 +863,9 @@ def update_live_device(session: SimulationSession, device_id: str,
         if device.model != DeviceModel.HOST:
             raise ValueError("Only PCs and servers take addressing here: configure routers "
                              "and switches from their console.")
+        if getattr(device, "is_phone", False):
+            raise ValueError("An IP phone takes its address by DHCP, in the voice VLAN "
+                             "its switch port gives it.")
         if not isinstance(addressing, dict):
             raise ValueError("addressing must be an object.")
         host = sim.get_host(device_id)

@@ -43,6 +43,7 @@ from simulator_core.cli.engine import (
 from simulator_core.cli.etherchannel import EtherChannelCommands
 from simulator_core.cli.interfaces import InterfaceCommands
 from simulator_core.cli.lldp import LldpCommands
+from simulator_core.cli.phone import PhoneCommands
 from simulator_core.cli.span import SpanCommands
 from simulator_core.cli.storm_control import StormControlCommands
 from simulator_core.cli.traceroute import TracerouteCommands, tracert_cmd
@@ -90,6 +91,7 @@ class CLISession(
     RoutingCommands,
     DhcpCommands,
     DhcpSnoopingCommands,
+    PhoneCommands,
 ):
     """
     Active terminal session on one simulated device.
@@ -298,7 +300,8 @@ class CLISession(
         else:
             output = self._dispatch(tokens, tree)
         if output.startswith("% Invalid input") and self._is_host():
-            output = self._host_fallback(tokens) or output
+            fallback = self._phone_fallback if self._is_phone() else self._host_fallback
+            output = fallback(tokens) or output
 
         # IOS: a command that is not valid in a sub-mode (interface, VLAN,
         # line) but is a valid global-configuration command runs in global
@@ -416,6 +419,8 @@ class CLISession(
     def _tree(self) -> list[Cmd]:
         """Return the command list for the current mode."""
         if self.mode in (CLIMode.USER_EXEC, CLIMode.PRIV_EXEC):
+            if self._is_phone():
+                return self._phone_tree()
             if self._is_host():
                 return self._host_tree()
             return self._user_tree() if self.mode == CLIMode.USER_EXEC else self._priv_tree()

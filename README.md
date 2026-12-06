@@ -52,7 +52,7 @@ routers and PCs from an IOS-style console, all in the browser.
 
 | Area | What is modelled |
 | :-- | :-- |
-| **Devices** | Catalyst 2960 switch, ISR 2911 router, PCs, laptops and servers |
+| **Devices** | Catalyst 2960 switch, ISR 2911 router, PCs, laptops, servers and IP phones (voice VLAN from CDP, a PC port, DHCP) |
 | **Layer 2** | Ethernet, MAC learning, ARP, ICMP (`ping`), CDP neighbours |
 | **VLANs** | VLAN database, access ports, 802.1Q trunks, allowed lists, native VLAN, DTP (`dynamic auto` / `desirable`, `nonegotiate`), inactive ports for deleted VLANs |
 | **Spanning tree** | Per-VLAN PVST+ / Rapid-PVST+, `root primary` / `secondary`, priority, port cost and port priority, PortFast, BPDU guard, VLAN ranges (`spanning-tree vlan 1-100 ...`) |

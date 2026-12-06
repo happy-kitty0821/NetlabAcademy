@@ -26,7 +26,7 @@ import type { LiveDevice, LiveLink, LiveState } from "@/lib/simulation-api";
 /** Size of the icon tile, in px.  FlowEdge uses it to find the tile centre. */
 export const NODE_TILE = 52;
 
-export type DeviceKind = "router" | "switch-l2" | "pc" | "laptop" | "server";
+export type DeviceKind = "router" | "switch-l2" | "pc" | "laptop" | "server" | "phone";
 
 const TILE_COLOR: Record<DeviceKind, string> = {
   "router":    "#1f4f82",
@@ -34,6 +34,7 @@ const TILE_COLOR: Record<DeviceKind, string> = {
   "pc":        "#3e6a96",
   "laptop":    "#3e6a96",
   "server":    "#3e6a96",
+  "phone":     "#3e6a96",
 };
 
 const C = {
@@ -119,6 +120,17 @@ function GlyphPaths({ kind }: { kind: DeviceKind }) {
               <circle cx="14" cy={y + 3.5} r="0.9" fill="#ffffff" />
             </g>
           ))}
+        </>
+      );
+    case "phone":
+      // A desk phone: handset on top, body with a keypad.
+      return (
+        <>
+          <path d="M9 14 Q20 6 31 14 L29 18 L24 16.5 L24 14.5 Q20 13 16 14.5 L16 16.5 L11 18 Z" {...STROKE} />
+          <rect x="11" y="20" width="18" height="12" rx="2" {...STROKE} />
+          {[15, 20, 25].flatMap((x) => [24, 28].map((y) => (
+            <circle key={`${x}-${y}`} cx={x} cy={y} r="1" fill="#ffffff" />
+          )))}
         </>
       );
     case "pc":
@@ -262,6 +274,19 @@ export function ServerNode({ id, data, selected }: NodeProps<DeviceNode>) {
   return <DeviceNodeView kind="server" {...common} {...hostSub(data, live)} />;
 }
 
+/** An IP phone: its address and voice VLAN while the lab runs. */
+export function PhoneNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { live, common } = useTile(id, data, "Phone", selected);
+  let sub: { sub: string; subTone?: "warn" } = { sub: "DHCP" };
+  if (live?.phone) {
+    const vlan = typeof live.phone.voice_vlan === "number" ? ` · VLAN ${live.phone.voice_vlan}` : "";
+    sub = live.ip ? { sub: `${live.ip}${vlan}` }
+      : live.phone.dhcp === "no answer" ? { sub: `no DHCP answer${vlan}`, subTone: "warn" }
+      : { sub: `no IP${vlan}` };
+  }
+  return <DeviceNodeView kind="phone" {...common} {...sub} />;
+}
+
 export function Switch2960Node({ id, data, selected }: NodeProps<DeviceNode>) {
   const { common } = useTile(id, data, "SW1", selected);
   return <DeviceNodeView kind="switch-l2" {...common} />;
@@ -276,6 +301,7 @@ export const nodeTypes = {
   "cisco-pc":     PcNode,
   "cisco-laptop": LaptopNode,
   "cisco-server": ServerNode,
+  "ip-phone":     PhoneNode,
   "cisco-2960":   Switch2960Node,
   "cisco-2911":   Router2911Node,
 } as const;
