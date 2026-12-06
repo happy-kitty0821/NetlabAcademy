@@ -76,7 +76,9 @@ class PhoneInLabTests(TestCase):
         # asked there before R1 had its pool; its next try finds the pool.
         self.let_time_pass(40)
         phone = self.client.get(f"{self.base}/live/").json()["devices"]["ph1"]
-        self.assertEqual(phone["phone"], {"voice_vlan": 150, "dhcp": "bound"})
+        self.assertEqual(phone["phone"]["voice_vlan"], 150)
+        self.assertEqual(phone["phone"]["dhcp"], "bound")
+        self.assertEqual(phone["phone"]["registration"], "no tftp")
         self.assertEqual(phone["ip"], "10.150.0.2/24")
         self.assertIn("SEP", self.cli("sw1", "show cdp neighbors"))
         status = self.cli("ph1", "status")

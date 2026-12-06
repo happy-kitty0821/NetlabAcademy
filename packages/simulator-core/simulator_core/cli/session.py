@@ -46,6 +46,7 @@ from simulator_core.cli.lldp import LldpCommands
 from simulator_core.cli.phone import PhoneCommands
 from simulator_core.cli.span import SpanCommands
 from simulator_core.cli.storm_control import StormControlCommands
+from simulator_core.cli.telephony import TelephonyCommands
 from simulator_core.cli.traceroute import TracerouteCommands, tracert_cmd
 from simulator_core.cli.vtp import VtpCommands
 from simulator_core.cli.routing import RoutingCommands
@@ -92,6 +93,7 @@ class CLISession(
     DhcpCommands,
     DhcpSnoopingCommands,
     PhoneCommands,
+    TelephonyCommands,
 ):
     """
     Active terminal session on one simulated device.
@@ -104,6 +106,8 @@ class CLISession(
     current_vlan: Optional[int] = None
     current_line: Optional[str] = None  # e.g. "console 0", "vty 0 4"
     current_pool: Optional[str] = None  # "ip dhcp pool <name>"
+    # ("telephony", 0), ("ephone-dn", n) or ("ephone", n) in VOICE_CONFIG
+    current_voice: Optional[tuple[str, int]] = None
     # Pending interactive input (IOS prompts that read the next line):
     #   "press_return"  — session ended; waiting for RETURN to start a new one
     #   "login_user"    — "Username:" (login local)
@@ -189,6 +193,8 @@ class CLISession(
             CLIMode.LINE_CONFIG:   "(config-line)#",
             CLIMode.DHCP_CONFIG:   "(dhcp-config)#",
         }
+        if self.mode == CLIMode.VOICE_CONFIG:
+            return f"{hostname}{self._voice_prompt()}"
         return f"{hostname}{suffixes.get(self.mode, '>')}"
 
     def execute(self, raw: str) -> str:
@@ -311,21 +317,24 @@ class CLISession(
         # commands applied to the previous interface.  An invalid-input
         # result has no side effects, so retrying in global mode is safe.
         if (self.mode in (CLIMode.IFACE_CONFIG, CLIMode.VLAN_CONFIG, CLIMode.LINE_CONFIG,
-                          CLIMode.DHCP_CONFIG)
+                          CLIMode.DHCP_CONFIG, CLIMode.VOICE_CONFIG)
                 and output.startswith("% Invalid input")):
             saved = (self.mode, self.current_iface, self.current_vlan,
-                     self.current_line, self.current_range, self.current_pool)
+                     self.current_line, self.current_range, self.current_pool,
+                     self.current_voice)
             self.mode = CLIMode.GLOBAL_CONFIG
             self.current_iface = None
             self.current_vlan = None
             self.current_line = None
             self.current_range = []
             self.current_pool = None
+            self.current_voice = None
             global_output = self._dispatch(tokens, self._global_tree())
             if global_output.startswith("%"):
                 # Not a usable global command either: stay in the sub-mode.
                 (self.mode, self.current_iface, self.current_vlan,
-                 self.current_line, self.current_range, self.current_pool) = saved
+                 self.current_line, self.current_range, self.current_pool,
+                 self.current_voice) = saved
                 if not global_output.startswith("% Invalid input"):
                     output = global_output  # e.g. a bad argument to a global command
             else:
@@ -434,6 +443,8 @@ class CLISession(
             return self._line_tree()
         if self.mode == CLIMode.DHCP_CONFIG:
             return self._dhcp_pool_tree()
+        if self.mode == CLIMode.VOICE_CONFIG:
+            return self._voice_tree()
         return []
 
     def _host_tree(self) -> list[Cmd]:
@@ -663,6 +674,7 @@ class CLISession(
                 CLIMode.VLAN_CONFIG,
                 CLIMode.LINE_CONFIG,
                 CLIMode.DHCP_CONFIG,
+                CLIMode.VOICE_CONFIG,
             ):
                 self._log_config_exit()
                 self.mode = CLIMode.PRIV_EXEC
@@ -670,6 +682,7 @@ class CLISession(
                 self.current_vlan  = None
                 self.current_line  = None
                 self.current_pool  = None
+                self.current_voice = None
             # In USER_EXEC or PRIV_EXEC, 'end' is a no-op (matches IOS: ignored
             # in EXEC modes rather than raising an error).
             return ""
@@ -687,6 +700,9 @@ class CLISession(
         elif self.mode == CLIMode.DHCP_CONFIG:
             self.mode = CLIMode.GLOBAL_CONFIG
             self.current_pool = None
+        elif self.mode == CLIMode.VOICE_CONFIG:
+            self.mode = CLIMode.GLOBAL_CONFIG
+            self.current_voice = None
         elif self.mode == CLIMode.GLOBAL_CONFIG:
             self._log_config_exit()
             self.mode = CLIMode.PRIV_EXEC

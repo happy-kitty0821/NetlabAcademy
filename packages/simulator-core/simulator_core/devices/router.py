@@ -14,6 +14,7 @@ Responsibilities:
   ``encapsulation dot1Q 10`` sends and receives VLAN-10-tagged frames on
   its physical parent; a ``native`` subinterface uses untagged frames.
 - DHCP server (ip dhcp pool) and relay agent (ip helper-address).
+- Call server for IP phones (telephony-service, l3/telephony.py).
 - CLI: ip route, show ip route.
 
 No host I/O, no sockets, no subprocess.
@@ -46,6 +47,7 @@ from simulator_core.frames import (
 )
 from simulator_core.l3 import traceroute
 from simulator_core.l3.dhcp import DHCPServer
+from simulator_core.l3.telephony import TelephonyService
 from simulator_core.l3.routing import RoutingTable, RouteSource
 from simulator_core.topology import Device
 from simulator_core.types import InterfaceState
@@ -110,6 +112,8 @@ class Router:
 
         # DHCP server ("ip dhcp pool ...") and relay ("ip helper-address").
         self.dhcp = DHCPServer()
+        # Call server for IP phones ("telephony-service", Cisco CME).
+        self.telephony = TelephonyService(self)
 
         # CDP manager
         hostname = device.hostname if hasattr(device, "hostname") else device.id
@@ -371,6 +375,8 @@ class Router:
                 elif pkt.udp_probe is not None:
                     # No service on a traceroute port: the trace has arrived.
                     self._send_routed(traceroute.port_unreachable(pkt))
+                elif pkt.voice is not None:
+                    self.telephony.receive(pkt)
                 return
 
         # Decrement TTL

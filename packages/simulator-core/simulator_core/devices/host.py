@@ -96,6 +96,7 @@ class DHCPLease:
     domain_name: str
     obtained: float                 # lab time
     lease_time: Optional[int]       # seconds; None = infinite
+    tftp_servers: tuple[IPv4Address, ...] = ()     # option 150 (IP phones)
 
 
 @dataclass
@@ -649,6 +650,7 @@ class Host:
             server=ack.server_id or IPv4Address("0.0.0.0"),
             dns_servers=ack.dns_servers, domain_name=ack.domain_name,
             obtained=self._sim.lab_time, lease_time=ack.lease_time,
+            tftp_servers=ack.tftp_servers,
         )
 
     def _send_dhcp(self, msg: DHCPMessage, dst: IPv4Address = LIMITED_BROADCAST) -> None:

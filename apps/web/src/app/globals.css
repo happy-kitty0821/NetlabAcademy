@@ -323,6 +323,15 @@
   100% { transform: scale(1); opacity: 0; }
 }
 
+/* A ringing IP phone: its badge on the canvas and its screen shake gently. */
+@keyframes phoneRing {
+  0%, 60%, 100% { transform: rotate(0); }
+  10%, 30%, 50% { transform: rotate(-14deg); }
+  20%, 40%      { transform: rotate(14deg); }
+}
+.phone-ring { animation: phoneRing 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .phone-ring { animation: none; } }
+
 /* A newly added item settles in (announcements, copied assignments). */
 @keyframes settleIn {
   from { opacity: 0; transform: translateY(-4px); }

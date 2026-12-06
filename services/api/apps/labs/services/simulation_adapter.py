@@ -749,6 +749,58 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
 
 
 # ---------------------------------------------------------------------------
+# IP phones: the phone's keys and screen
+# ---------------------------------------------------------------------------
+
+#: What the phone panel can press: action → the phone method it calls.
+PHONE_ACTIONS = ("offhook", "onhook", "press", "dial", "answer", "redial")
+
+
+def _phone_live(phone) -> dict[str, Any]:
+    """
+    A phone's screen for the live state.  The call timer is left out (it
+    would change the live state every second): the panel counts from the
+    moment it sees the call connect.
+    """
+    screen = phone.screen()
+    screen.pop("connected_for", None)
+    return {"voice_vlan": phone.voice_vlan, "dhcp": phone.dhcp_state(), **screen}
+
+
+def phone_action(session: SimulationSession, device_id: str,
+                 data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Press a key on an IP phone and run the simulation, so the call server
+    answers and the other phone rings in the same request.  *data* is
+    ``{"action": "offhook" | "onhook" | "answer" | "redial"}``,
+    ``{"action": "press", "key": "0"-"9" | "*" | "#"}`` or
+    ``{"action": "dial", "number": "1002"}``.
+
+    Returns the phone's screen (with the call timer).  Raises KeyError for
+    a device that is not an IP phone and ValueError for a bad action.
+    """
+    sim = session.simulation
+    device = sim.topology.devices.get(device_id)
+    if device is None or not getattr(device, "is_phone", False):
+        raise KeyError(f"No IP phone {device_id!r}.")
+    if sim.is_offline(device_id):
+        raise ValueError("The phone is starting up.")
+    action = data.get("action")
+    if action not in PHONE_ACTIONS:
+        raise ValueError(f"action: one of {', '.join(PHONE_ACTIONS)}.")
+    phone = sim.get_host(device_id)
+    if action == "press":
+        phone.press(str(data.get("key") or ""))
+    elif action == "dial":
+        phone.dial(str(data.get("number") or "").strip())
+    else:
+        getattr(phone, action)()
+    sim.run()
+    return {"phone": {"voice_vlan": phone.voice_vlan, "dhcp": phone.dhcp_state(),
+                      **phone.screen()}}
+
+
+# ---------------------------------------------------------------------------
 # Live state for the canvas
 # ---------------------------------------------------------------------------
 
@@ -813,8 +865,7 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
             entry["dns"] = str(dns) if dns else None
             entry["dhcp"] = sim.get_host(dev_id).dhcp_enabled
             if getattr(device, "is_phone", False):
-                phone = sim.get_host(dev_id)
-                entry["phone"] = {"voice_vlan": phone.voice_vlan, "dhcp": phone.dhcp_state()}
+                entry["phone"] = _phone_live(sim.get_host(dev_id))
         devices[dev_id] = entry
     links: dict[str, Any] = {}
     for link in sim.topology.links:
@@ -1122,6 +1173,7 @@ def _frame_summary(frame) -> tuple[str, str]:
     """(protocol, one-line description) of a frame, as a packet capture shows it."""
     from simulator_core.frames import (
         ARPMessage, DHCPMessage, DNSMessage, ICMPMessage, IPv4Packet, SyslogMessage, UDPProbe,
+        VoiceMessage,
     )
     tag = f" [VLAN {frame.vlan_tag}]" if getattr(frame, "vlan_tag", None) is not None else ""
     if getattr(frame, "span_copy", False):
@@ -1161,6 +1213,8 @@ def _frame_summary(frame) -> tuple[str, str]:
             return "DNS", f"{inner.summary} {route}{tag}"
         if isinstance(inner, SyslogMessage):
             return "Syslog", f"{route} {inner.text}{tag}"
+        if isinstance(inner, VoiceMessage):
+            return inner.protocol_name, f"{inner.summary} {route}{tag}"
         return "IPv4", f"{route}{tag}"
     return "Ethernet", f"{frame.src_mac.value} → {frame.dst_mac.value}{tag}"
 

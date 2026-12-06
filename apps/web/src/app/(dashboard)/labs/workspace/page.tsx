@@ -887,6 +887,7 @@ export default function WorkspacePage() {
         simState={simState}
         syslog={syslog}
         trace={trace}
+        live={running ? live : null}
         onTraceUpdate={refreshTrace}
         onClearTrace={() => setTrace([])}
       />

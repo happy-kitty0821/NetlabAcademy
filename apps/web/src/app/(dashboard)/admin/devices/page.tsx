@@ -32,8 +32,9 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "Interfaces and subinterfaces (router-on-a-stick)", "Connected and static routes",
       "ARP", "ICMP ping", "DHCP server and relay (ip helper-address)", "CDP", "LLDP",
       "Syslog to a server (logging host, logging trap)", "Traceroute",
+      "Call server for IP phones (telephony-service, ephone-dn, ephone)", "DHCP option 150 (TFTP server)",
     ],
-    planned: ["OSPF", "NAT", "Access lists"],
+    planned: ["OSPF", "NAT", "Access lists", "SIP trunks between call servers", "Voicemail and hunt groups"],
   },
   "cisco-server": {
     supported: [
@@ -55,8 +56,11 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "Voice VLAN from the switch over CDP", "Tags its own traffic (802.1Q, or 802.1p with dot1p)",
       "PC port: the computer stays untagged in the data VLAN", "DHCP client, retries until it has an address",
       "Shows in show cdp neighbors (H P M) and show lldp neighbors (T)", "Status screen and ping in the console",
+      "Registers with a router call server (TFTP from option 150, Skinny, keepalives)",
+      "Phone screen with keypad, soft keys and handset: dial, answer, decline, redial",
+      "Voice (RTP) sent straight to the other phone, counted on the screen",
     ],
-    planned: ["Call server (registration and calls)", "Power over Ethernet", "QoS trust (mls qos trust device cisco-phone)"],
+    planned: ["Power over Ethernet", "QoS trust (mls qos trust device cisco-phone)", "Hold, transfer and conference"],
   },
 };
 

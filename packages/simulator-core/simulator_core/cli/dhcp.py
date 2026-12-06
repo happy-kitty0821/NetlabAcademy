@@ -109,6 +109,12 @@ class DhcpCommands:
                 lambda s, t: s._cmd_pool_domain(t)),
             opt("lease", "Address lease time", "{<days> [<hours>] [<minutes>] | infinite}",
                 lambda s, t: s._cmd_pool_lease(t)),
+            Cmd("option", "Raw DHCP options", children=[
+                Cmd("150", "TFTP servers for IP phones (call server)", children=[
+                    Cmd("ip", "Option value is an IP address", args_hint="<A.B.C.D> [<A.B.C.D> ...]",
+                        handler=lambda s, t: s._cmd_pool_option150(t)),
+                ]),
+            ]),
         ]
         negated = [
             Cmd("network", "Network number and mask",
@@ -121,6 +127,10 @@ class DhcpCommands:
                 handler=lambda s, t: s._cmd_pool_clear("domain_name")),
             Cmd("lease", "Address lease time",
                 handler=lambda s, t: s._cmd_pool_clear("lease")),
+            Cmd("option", "Raw DHCP options", children=[
+                Cmd("150", "TFTP servers for IP phones",
+                    handler=lambda s, t: s._cmd_pool_clear("tftp_servers")),
+            ]),
         ]
         return settings + [
             Cmd("no", "Negate a command or set its defaults", children=negated),
@@ -233,6 +243,22 @@ class DhcpCommands:
                 return _invalid_at(" ".join(tokens[:i + 1]), tok)
             addresses.append(ip)
         setattr(pool, attr, addresses)
+        return ""
+
+    def _cmd_pool_option150(self, tokens: list[str]) -> str:
+        """option 150 ip <A.B.C.D> [...]: the TFTP (call) servers for IP phones."""
+        pool = self._current_pool()
+        if pool is None:
+            return "% No DHCP pool selected."
+        if len(tokens) < 4:
+            return "% Incomplete command."
+        addresses = []
+        for i, tok in enumerate(tokens[3:11], start=3):
+            ip = _ip(tok)
+            if ip is None:
+                return _invalid_at(" ".join(tokens[:i + 1]), tok)
+            addresses.append(ip)
+        pool.tftp_servers = addresses
         return ""
 
     def _cmd_pool_domain(self, tokens: list[str]) -> str:
@@ -501,6 +527,8 @@ def dhcp_running_config(router) -> list[str]:
             lines.append(" dns-server " + " ".join(str(a) for a in pool.dns_servers))
         if pool.domain_name:
             lines.append(f" domain-name {pool.domain_name}")
+        if pool.tftp_servers:
+            lines.append(" option 150 ip " + " ".join(str(a) for a in pool.tftp_servers))
         if pool.lease_config == "infinite":
             lines.append(" lease infinite")
         elif pool.lease_config is not None:

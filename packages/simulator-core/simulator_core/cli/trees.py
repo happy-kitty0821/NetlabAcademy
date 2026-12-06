@@ -171,9 +171,13 @@ class CommandTrees:
     def _global_tree(self) -> list[Cmd]:
         tree = self._global_tree_common()
         if self._is_router_device():
+            from simulator_core.cli.telephony import voice_global_cmds
             tree.append(Cmd("config-register", "Define the configuration register",
                             args_hint="<0x0-0xFFFF>",
                             handler=lambda s, t: s._cmd_config_register(t)))
+            tree += voice_global_cmds(negate=False)
+            no = next(c for c in tree if c.keyword == "no")
+            no.children = no.children + voice_global_cmds(negate=True)
         return tree
 
     def _global_tree_common(self) -> list[Cmd]:
@@ -672,6 +676,13 @@ class CommandTrees:
         ]
 
     def _show_subcmds(self) -> list[Cmd]:
+        cmds = self._show_subcmds_all()
+        if self._is_router_device():
+            from simulator_core.cli.telephony import voice_show_cmds
+            cmds += voice_show_cmds()
+        return cmds
+
+    def _show_subcmds_all(self) -> list[Cmd]:
         return [
             Cmd("version",     "System hardware and software status",
                 handler=lambda s, t: s._cmd_show_version(t)),

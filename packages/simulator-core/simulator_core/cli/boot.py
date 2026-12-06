@@ -246,6 +246,7 @@ class BootCommands:
         self.simulation.set_device_offline(self.device_id, True)
         self.mode = CLIMode.USER_EXEC
         self.current_iface = self.current_vlan = self.current_line = self.current_pool = None
+        self.current_voice = None
         self.current_range = []
         self.boot_loader = None
         self._session_started = True

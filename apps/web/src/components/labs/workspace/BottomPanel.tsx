@@ -12,11 +12,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ChevronDown, ChevronUp, ScrollText, Server, Terminal, X } from "lucide-react";
+import { Activity, ChevronDown, ChevronUp, Phone, ScrollText, Server, Terminal, X } from "lucide-react";
 import { DeviceTerminal } from "@/components/labs/DeviceTerminal";
+import { PhonePanel } from "@/components/labs/PhonePanel";
 import { ServerServicesPanel } from "@/components/labs/ServerServicesPanel";
 import type { DeviceNode } from "@/lib/deviceTypes";
-import type { SyslogEntry, TopologyNode, TraceEvent } from "@/lib/simulation-api";
+import type { LiveState, SyslogEntry, TopologyNode, TraceEvent } from "@/lib/simulation-api";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
 
 export type BottomTab = "log" | "trace" | `console:${string}`;
@@ -33,6 +34,8 @@ interface BottomPanelProps {
   simState:       SimState;
   syslog:         SyslogEntry[];
   trace:          TraceEvent[];
+  /** The running lab's live state (an IP phone's screen follows it). */
+  live:           LiveState | null;
   /** A console command ran (e.g. a ping): read the new trace events now. */
   onTraceUpdate:  () => void;
   onClearTrace:   () => void;
@@ -123,7 +126,7 @@ function usePanelHeight(rootRef: React.RefObject<HTMLDivElement | null>,
 
 export function BottomPanel({
   nodes, consoles, tab, open, onOpenChange, onTabChange, onCloseConsole,
-  sessionId, simState, syslog, trace, onTraceUpdate, onClearTrace,
+  sessionId, simState, syslog, trace, live, onTraceUpdate, onClearTrace,
 }: BottomPanelProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -187,7 +190,7 @@ export function BottomPanel({
                   to {String(node?.data.hostname ?? id)}.
                 </Empty>
               ) : (
-                <ConsolePane node={node} sessionId={sessionId!} onTraceUpdate={onTraceUpdate} />
+                <ConsolePane node={node} sessionId={sessionId!} onTraceUpdate={onTraceUpdate} live={live} />
               )}
             </div>
           );
@@ -224,8 +227,8 @@ function Empty({ icon: Icon, children }: { icon: React.ElementType; children: Re
   );
 }
 
-function ConsolePane({ node, sessionId, onTraceUpdate }: {
-  node: DeviceNode; sessionId: string; onTraceUpdate: () => void;
+function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
+  node: DeviceNode; sessionId: string; onTraceUpdate: () => void; live: LiveState | null;
 }) {
   const topoNode: TopologyNode = {
     id: node.id,
@@ -234,21 +237,31 @@ function ConsolePane({ node, sessionId, onTraceUpdate }: {
     catalogId: node.data.catalogId,
     interfaces: [],
   };
-  // A server opens on its Services; the console stays mounted (scrollback).
+  // A server opens on its Services, an IP phone on its keypad and screen;
+  // the console stays mounted (scrollback).
   const isServer = node.data.catalogId === "cisco-server";
-  const [view, setView] = useState<"services" | "console">(isServer ? "services" : "console");
+  const isPhone = node.data.catalogId === "ip-phone";
+  const [view, setView] = useState<"services" | "phone" | "console">(
+    isServer ? "services" : isPhone ? "phone" : "console");
   const showConsole = view === "console";
   return (
     <>
-      {isServer && (
+      {(isServer || isPhone) && (
         <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2 py-1 text-xs">
-          <ViewButton active={!showConsole} onClick={() => setView("services")} icon={Server} label="Services" />
+          {isServer
+            ? <ViewButton active={!showConsole} onClick={() => setView("services")} icon={Server} label="Services" />
+            : <ViewButton active={!showConsole} onClick={() => setView("phone")} icon={Phone} label="Phone" />}
           <ViewButton active={showConsole} onClick={() => setView("console")} icon={Terminal} label="Console" />
         </div>
       )}
       {isServer && !showConsole && (
         <div className="min-h-0 flex-1">
           <ServerServicesPanel sessionId={sessionId} deviceId={node.id} />
+        </div>
+      )}
+      {isPhone && !showConsole && (
+        <div className="min-h-0 flex-1">
+          <PhonePanel sessionId={sessionId} deviceId={node.id} live={live?.devices[node.id]?.phone} />
         </div>
       )}
       <div className={"min-h-0 flex-1" + (showConsole ? "" : " hidden")}>
@@ -318,7 +331,7 @@ function LabLogPane({ entries, running }: { entries: SyslogEntry[]; running: boo
   );
 }
 
-const PROTOCOLS = ["ARP", "ICMP", "UDP", "DHCP", "DNS", "Syslog", "CDP", "STP"] as const;
+const PROTOCOLS = ["ARP", "ICMP", "UDP", "DHCP", "DNS", "Syslog", "TFTP", "SCCP", "RTP", "CDP", "STP"] as const;
 const FRAME_EVENTS = new Set(["FrameTransmit", "FrameDropped"]);
 
 /** What an event did, in a word or two. */

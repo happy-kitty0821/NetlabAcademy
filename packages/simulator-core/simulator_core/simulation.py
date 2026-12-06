@@ -1945,11 +1945,16 @@ class Simulation:
         simulation if any sent something.
         """
         from simulator_core.devices.phone import UPLINK
-        asked = [device_id for device_id, phone in sorted(self._phones().items())
-                 if device_id not in self._offline and phone.tick(self._lab_time)]
+        phones = [(i, p) for i, p in sorted(self._phones().items()) if i not in self._offline]
+        asked = [device_id for device_id, phone in phones if phone.tick(self._lab_time)]
+        if asked:
+            self.run()
+        # Then the call server side: TFTP, registration, keepalives, voice.
+        if any([phone.voice_tick(self._lab_time) for _, phone in phones]):
+            self.run()
+        self.run_call_servers()
         if not asked:
             return
-        self.run()
         # A phone that got an address advertises again at once, so the
         # switch's CDP and LLDP tables show it (a triggered update).
         for device_id in asked:
@@ -1957,6 +1962,15 @@ class Simulation:
             self._lldp_last_tx.pop((device_id, UPLINK), None)
         self.run_cdp()
         self.run_lldp()
+
+    def run_call_servers(self) -> None:
+        """Routers running telephony-service drop phones they no longer hear."""
+        sent = False
+        for device_id, router in sorted(self._routers.items()):
+            if device_id not in self._offline and router.telephony.ephones:
+                sent = router.telephony.tick(self._lab_time) or sent
+        if sent:
+            self.run()
 
     # ------------------------------------------------------------------
     # VTP

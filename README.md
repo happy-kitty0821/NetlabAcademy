@@ -52,12 +52,13 @@ routers and PCs from an IOS-style console, all in the browser.
 
 | Area | What is modelled |
 | :-- | :-- |
-| **Devices** | Catalyst 2960 switch, ISR 2911 router, PCs, laptops, servers and IP phones (voice VLAN from CDP, a PC port, DHCP) |
+| **Devices** | Catalyst 2960 switch, ISR 2911 router, PCs, laptops, servers and IP phones (voice VLAN from CDP, a PC port, DHCP; a phone screen and keypad to make calls) |
 | **Layer 2** | Ethernet, MAC learning, ARP, ICMP (`ping`), CDP neighbours |
 | **VLANs** | VLAN database, access ports, 802.1Q trunks, allowed lists, native VLAN, DTP (`dynamic auto` / `desirable`, `nonegotiate`), inactive ports for deleted VLANs |
 | **Spanning tree** | Per-VLAN PVST+ / Rapid-PVST+, `root primary` / `secondary`, priority, port cost and port priority, PortFast, BPDU guard, VLAN ranges (`spanning-tree vlan 1-100 ...`) |
 | **Layer 3** | Router interfaces and subinterfaces (router-on-a-stick), connected and static routes, switch SVIs, default gateways |
 | **EtherChannel** | LACP and PAgP mode negotiation |
+| **IP telephony** | A call server on the router like Cisco CME (`telephony-service`, `ephone-dn`, `ephone`, `auto assign`, DHCP `option 150`). Phones fetch their configuration over TFTP, register over Skinny and keep alive; calls ring, connect and send RTP voice phone to phone, all as packets in the trace (`show ephone`, `show ephone-dn summary`, `show telephony-service`) |
 | **CLI** | User / privileged / config modes, `show` commands with IOS-style output, `do`, `|` filters, `interface range`. PCs also take `ipconfig` |
 | **Engine** | Deterministic discrete-event simulation with replayable traces, implemented in pure Python with no runtime dependencies |
 
