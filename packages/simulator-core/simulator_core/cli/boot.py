@@ -38,8 +38,7 @@ from simulator_core.cli.engine import CLIMode, _invalid_at
 from simulator_core.device_config import CONFREG_IGNORE_CONFIG, SavedConfig
 
 
-# Files on a 2960's flash besides saved configurations.
-_SWITCH_IMAGE = "c2960-lanbasek9-mz.150-2.SE4.bin"
+# A switch's image is in simulator_core.platforms (2960 or 9500).
 _ROUTER_IMAGE = "c2900-universalk9-mz.SPA.151-4.M4.bin"
 
 # Lab seconds a booting device waits for Break / the Mode button before IOS
@@ -111,6 +110,11 @@ class BootCommands:
     def _is_switch_device(self) -> bool:
         from simulator_core.types import DeviceModel
         return self._device_model() == DeviceModel.SWITCH
+
+    def _switch_platform(self):
+        """What this switch is (Catalyst 2960 or 9500): image, banner, CDP strings."""
+        from simulator_core.platforms import switch_platform
+        return switch_platform(self.simulation.topology.devices.get(self.device_id))
 
     def _is_router_device(self) -> bool:
         from simulator_core.types import DeviceModel
@@ -196,10 +200,11 @@ class BootCommands:
     def _flash_listing(self) -> str:
         config = self._get_config()
         if self._is_switch_device():
-            files = [(_SWITCH_IMAGE, 11_593_728, "-rwx"), ("vlan.dat", 616, "-rwx")]
+            plat = self._switch_platform()
+            files = [(plat.image, plat.image_size, "-rwx"), ("vlan.dat", 616, "-rwx")]
             for name, saved in sorted(config.saved_configs.items()):
                 files.append((name, len(saved.text.encode()), "-rwx"))
-            header, total = "Directory of flash:/", 32_514_048
+            header, total = "Directory of flash:/", plat.flash_total
         else:
             files = [(_ROUTER_IMAGE, 97_794_040, "-rw-")]
             header, total = "Directory of flash0:/", 256_487_424
@@ -258,12 +263,13 @@ class BootCommands:
         if self._is_switch_device():
             switch = self._get_switch()
             mac = switch._base_mac if switch is not None else "00:00:00:00:00:01"
+            plat = self._switch_platform()
             return (
-                "\nNetLab Academy boot loader (simulated Catalyst 2960)\n"
+                f"\nNetLab Academy boot loader (simulated {plat.name})\n"
                 f"Base ethernet MAC Address: {mac}\n"
                 "Xmodem file system is available.\n"
                 "The password-recovery mechanism is enabled.\n\n"
-                f'Loading "flash:{_SWITCH_IMAGE}"...\n'
+                f'Loading "flash:{plat.image}"...\n'
                 "[Press the Mode button now to stop in the boot loader (switch:).]"
             )
         return (
@@ -319,7 +325,8 @@ class BootCommands:
         self._syslog_cursor = self.simulation.syslog_last_seq
         self.simulation.set_device_offline(self.device_id, False)
         self.history.clear()
-        platform = "C2900 (ISR 2911)" if router else "C2960 (Catalyst 2960)"
+        plat = self._switch_platform()
+        platform = "C2900 (ISR 2911)" if router else f"{plat.short} ({plat.name})"
         out = f"\nNetLab Academy IOS (simulated), {platform}\n"
         if saved is None:
             self.pending_input = "setup_dialog"
@@ -425,7 +432,8 @@ class BootCommands:
                     "flashfs[0]: Total bytes: 32514048\n"
                     "...done Initializing Flash.")
         if cmd == "boot":
-            return f'Loading "flash:{_SWITCH_IMAGE}"...@@@@@@@@@@@@@@@@@@@@\n' + self._finish_boot()
+            return (f'Loading "flash:{self._switch_platform().image}"...@@@@@@@@@@@@@@@@@@@@\n'
+                    + self._finish_boot())
         if cmd == "reset":
             return self._power_on()
         if cmd in ("dir", "rename", "delete"):

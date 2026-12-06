@@ -1719,7 +1719,11 @@ class Simulation:
         appliance_vlan = None
         hostname, port_id, software = device.hostname, iface_name, "NetLab Academy Simulator 1.0"
         if device.model == DeviceModel.SWITCH:
-            capabilities, platform = "Switch", "WS-C2960-24TT-L"
+            from simulator_core.platforms import switch_platform
+            # A multilayer switch with "ip routing" also advertises R.
+            capabilities = ("Router Switch" if device.supports_l3_routing
+                            and getattr(device.config, "ip_routing", False) else "Switch")
+            platform = switch_platform(device).cdp_platform
             # Appliance VLAN TLV: an access port's voice VLAN, for an IP phone.
             # ("untagged" tells the phone to send untagged: no VLAN for it.)
             if iface.is_access and iface.voice_vlan not in (None, "untagged"):
@@ -1910,8 +1914,8 @@ class Simulation:
             )
         if switch:
             chassis = self._switches[device.id]._base_mac
-            description = ("Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), "
-                           "NetLab Academy simulator")
+            from simulator_core.platforms import switch_platform
+            description = switch_platform(device).software
             addressed = [i for _, i in sorted(device.interfaces.items())
                          if i.is_svi and i.ip_config is not None]
         else:

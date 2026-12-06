@@ -27,11 +27,12 @@ import type { LiveDevice, LiveLink, LiveState } from "@/lib/simulation-api";
 /** Size of the icon tile, in px.  FlowEdge uses it to find the tile centre. */
 export const NODE_TILE = 52;
 
-export type DeviceKind = "router" | "switch-l2" | "pc" | "laptop" | "server" | "cucm" | "phone";
+export type DeviceKind = "router" | "switch-l2" | "switch-l3" | "pc" | "laptop" | "server" | "cucm" | "phone";
 
 const TILE_COLOR: Record<DeviceKind, string> = {
   "router":    "#1f4f82",
   "switch-l2": "#1f4f82",
+  "switch-l3": "#1f4f82",
   "pc":        "#3e6a96",
   "laptop":    "#3e6a96",
   "server":    "#3e6a96",
@@ -104,6 +105,16 @@ function GlyphPaths({ kind }: { kind: DeviceKind }) {
           <Arrow x1={31} y1={17} x2={10} y2={17} />
           <Arrow x1={9}  y1={23} x2={30} y2={23} />
           <Arrow x1={31} y1={29} x2={10} y2={29} />
+        </>
+      );
+    case "switch-l3":
+      // Multilayer switch: switching lanes in a box, crossed by routing arrows.
+      return (
+        <>
+          <rect x="6" y="7" width="28" height="26" rx="3" {...STROKE} />
+          <Arrow x1={11} y1={13} x2={29} y2={13} />
+          <Arrow x1={29} y1={27} x2={11} y2={27} />
+          <Arrow x1={14} y1={24} x2={26} y2={16.5} />
         </>
       );
     case "laptop":
@@ -341,6 +352,12 @@ export function Switch2960Node({ id, data, selected }: NodeProps<DeviceNode>) {
   return <DeviceNodeView kind="switch-l2" {...common} />;
 }
 
+/** A Catalyst 9500: its management / routing address while the lab runs. */
+export function Switch9500Node({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { common } = useTile(id, data, "MLS1", selected);
+  return <DeviceNodeView kind="switch-l3" {...common} />;
+}
+
 export function Router2911Node({ id, data, selected }: NodeProps<DeviceNode>) {
   const { common } = useTile(id, data, "R1", selected);
   return <DeviceNodeView kind="router" {...common} />;
@@ -353,5 +370,6 @@ export const nodeTypes = {
   "cisco-cucm":   CucmNode,
   "ip-phone":     PhoneNode,
   "cisco-2960":   Switch2960Node,
+  "cisco-9500":   Switch9500Node,
   "cisco-2911":   Router2911Node,
 } as const;

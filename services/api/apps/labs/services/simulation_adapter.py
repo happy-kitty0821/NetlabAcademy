@@ -61,6 +61,7 @@ from simulator_core.types import DeviceModel, InterfaceState
 #                 not numbered (an IP phone's "SW" and "PC" ports)
 #   supports_svi        — switch accepts "interface vlan N" (management SVI)
 #   supports_l3_routing — switch routes between SVIs (multilayer switch)
+#   platform            — hardware for CDP/LLDP/boot text ("C9500"); default 2960
 #
 # Port numbering follows the real hardware: a Catalyst 2960-24TT has
 # Fa0/1-Fa0/24 plus uplinks Gi0/1-Gi0/2; a 2911 has Gi0/0-Gi0/2.
@@ -93,6 +94,32 @@ INTERFACE_CATALOG: dict[str, _InterfaceTemplateSpec] = {
         "supports_l3_routing": False,
         # Catalyst 2960 factory default is PVST+ ("spanning-tree mode pvst").
         "stp_mode": "pvst",
+    },
+    # Catalyst 9500-16X: a multilayer switch (core / distribution).  16 SFP+
+    # 10G ports plus an 8 x 10G network module; routes between its SVIs
+    # with "ip routing" (simulator_core.l3.ml_switch).
+    "cisco-9500": {
+        "count": 16,
+        "port_type": "TenGigabitEthernet",
+        "prefix": "Te1/0/",
+        "start_index": 1,
+        "speed_kbps": 10_000_000,
+        "stp_cost": 2,
+        "uplinks": [
+            {
+                "count": 8,
+                "port_type": "TenGigabitEthernet",
+                "prefix": "Te1/1/",
+                "start_index": 1,
+                "speed_kbps": 10_000_000,
+                "stp_cost": 2,
+            },
+        ],
+        "supports_svi": True,
+        "supports_l3_routing": True,
+        # Catalyst 9000 factory default is Rapid PVST+.
+        "stp_mode": "rapid-pvst",
+        "platform": "C9500",      # simulator_core.platforms: CDP, LLDP, boot, flash
     },
     "cisco-2911": {
         "count": 3,
@@ -272,6 +299,8 @@ def build_device(node: dict[str, Any]) -> Device:
         )
     if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("stp_mode"):
         device.stp_mode = INTERFACE_CATALOG[catalog_id]["stp_mode"]
+    if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("platform"):
+        device.platform = INTERFACE_CATALOG[catalog_id]["platform"]
     if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_server"):
         device.is_server = True
     if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_cucm"):

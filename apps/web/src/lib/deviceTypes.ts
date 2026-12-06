@@ -14,7 +14,7 @@ import type { Node } from "@xyflow/react";
 
 export interface PortGroup {
   count: number;
-  portType: 'FastEthernet' | 'GigabitEthernet' | 'Ethernet';
+  portType: 'FastEthernet' | 'GigabitEthernet' | 'TenGigabitEthernet' | 'Ethernet';
   prefix: string;        // e.g. 'Fa0/'
   startIndex: number;    // e.g. 1 (Catalyst access ports start at 1)
   speedMbps: number;
@@ -50,7 +50,7 @@ export interface DeviceCatalogEntry {
   /** Simulator model type */
   model: "host" | "switch" | "router";
   /** Icon identifier */
-  icon: "pc" | "laptop" | "server" | "cucm" | "phone" | "switch-l2" | "router";
+  icon: "pc" | "laptop" | "server" | "cucm" | "phone" | "switch-l2" | "switch-l3" | "router";
   /** Whether the simulator supports this device type */
   simulated: boolean;
   /** Short description shown on hover */
@@ -208,6 +208,34 @@ export const DEFAULT_DEVICE_CATALOG: DeviceCatalogEntry[] = [
           startIndex: 1,
           speedMbps: 1000,
           stpCost: 4,
+        },
+      ],
+    },
+  },
+  {
+    id: "cisco-9500",
+    label: "9500 Multilayer",
+    modelName: "Cisco Catalyst 9500",
+    model: "switch",
+    icon: "switch-l3",
+    simulated: true,
+    description: "Multilayer switch: VLANs and trunks, plus routing between SVIs with ip routing and static routes.",
+    // Catalyst 9500-16X: Te1/0/1-16 + an 8 x 10G network module, Te1/1/1-8.
+    interfaceTemplate: {
+      count: 16,
+      portType: "TenGigabitEthernet",
+      prefix: "Te1/0/",
+      startIndex: 1,
+      speedMbps: 10000,
+      stpCost: 2,
+      uplinks: [
+        {
+          count: 8,
+          portType: "TenGigabitEthernet",
+          prefix: "Te1/1/",
+          startIndex: 1,
+          speedMbps: 10000,
+          stpCost: 2,
         },
       ],
     },

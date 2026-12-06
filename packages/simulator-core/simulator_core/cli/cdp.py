@@ -16,7 +16,7 @@ def _cdp_port(name: str) -> str:
 
 
 # "show cdp neighbors detail" capability words for an IP phone.
-_DETAIL_CAPS = {"Phone": "Host Phone Two-port Mac Relay"}
+_DETAIL_CAPS = {"Phone": "Host Phone Two-port Mac Relay", "Router Switch": "Router Switch IGMP"}
 
 
 class CdpCommands:
@@ -77,6 +77,7 @@ class CdpCommands:
             # Capability abbreviation (a Catalyst switch also does IGMP snooping)
             # (an IP phone: Host, Phone, two-port Mac relay)
             cap_abbr = {"Switch": "S I", "Router": "R", "Host": "H",
+                        "Router Switch": "R S I",       # multilayer switch, ip routing
                         "Phone": "H P M"}.get(entry.capabilities, "?")
             hold = mgr.remaining_holdtime(local_iface, now)
             # IOS prints a phone's platform without the vendor ("IP Phone 8841").

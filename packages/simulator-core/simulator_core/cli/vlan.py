@@ -301,6 +301,11 @@ class VlanCommands:
         if iface is None:
             return ""
         words = [t.lower() for t in tokens[2:]]
+        device = self.simulation.topology.devices.get(self.device_id)
+        if not words and device is not None and device.supports_l3_routing:
+            # A multilayer switch would make this a routed port.
+            return ("% Routed ports are not supported in the simulator yet.\n"
+                    "  Route through an SVI instead: interface vlan <id>, ip address, no shutdown.")
         if words and "access".startswith(words[0]):
             iface.vlan = 1
         elif words and "trunk".startswith(words[0]) and len(words) > 1:

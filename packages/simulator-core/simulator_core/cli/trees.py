@@ -306,6 +306,8 @@ class CommandTrees:
                             Cmd("route", "Remove a static route",
                                 args_hint="<network> <mask> <next-hop>",
                                 handler=lambda s, t: s._cmd_no_ip_route(t)),
+                            Cmd("routing", "Disable IP routing",
+                                handler=lambda s, t: s._cmd_ip_routing(t, False)),
                             Cmd("default-gateway", "Remove default gateway",
                                 handler=lambda s, t: s._cmd_no_ip_default_gateway(t)),
                             Cmd("domain-lookup", "Disable DNS lookups",
@@ -343,7 +345,7 @@ class CommandTrees:
             Cmd("ip",         "IP configuration",
                 children=[
                     Cmd("routing", "Enable IP routing",
-                        handler=lambda s, t: ""),
+                        handler=lambda s, t: s._cmd_ip_routing(t, True)),
                     Cmd("route",   "Establish a static route",
                         args_hint="<network> <mask> <next-hop>",
                         handler=lambda s, t: s._cmd_ip_route(t)),

@@ -41,9 +41,11 @@ from simulator_core.l2.dhcp_snooping import ArpInspection, DHCPSnooping, Snoopin
 from simulator_core.l2.span import SpanSession, mirrorable, span_copy
 from simulator_core.l2.stp import STPManager, STPMode, PortState
 from simulator_core.naming import short_name
+from simulator_core.platforms import switch_platform
 from simulator_core.topology import Device
 from simulator_core.types import DEFAULT_VLAN, InterfaceState
 from simulator_core.l2.cdp import CDPManager
+from simulator_core.l3.ml_switch import L3Switching
 from simulator_core.l2.etherchannel import (  # noqa: F401  (re-exported)
     DEFAULT_LOAD_BALANCE, EtherChannelMode, EtherChannelProtocol, PortChannelGroup,
     copy_l2_config, l2_config, protocols_compatible,
@@ -73,7 +75,7 @@ def _dotted(mac: str) -> str:
 # A frame reaching the same switch more often than this is circling a loop.
 LOOP_FRAME_LIMIT = 3
 
-class Switch:
+class Switch(L3Switching):
     """
     Protocol logic for a simulated Ethernet switch.
 
@@ -170,7 +172,7 @@ class Switch:
             device_id=device.id,
             hostname=hostname,
             capabilities="Switch",
-            platform="Cisco Catalyst 2960",
+            platform=switch_platform(device).cdp_long,
         )
 
         # Management plane (SVI) state.
@@ -1488,6 +1490,11 @@ class Switch:
 
         if frame.dst_mac != svi.mac:
             return False
+        if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet) and frame.payload.dst != own_ip):
+            # Multilayer switch with "ip routing": route it (l3/ml_switch.py).
+            self.l3_receive(time, frame, vlan, svi)
+            return True
         if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet)
                 and frame.payload.dst == own_ip
@@ -1639,6 +1646,9 @@ class Switch:
         gateway's subnet.  A string says why there is no way.
         """
         from ipaddress import IPv4Address
+        if self.routing_enabled:
+            # "ip routing": the routing table decides, not ip default-gateway.
+            return self.l3_next_hop(dst)
         chosen = next(((v, i) for v, i in svis if dst in i.ip_config.network), None)
         if chosen is not None:
             return chosen, dst

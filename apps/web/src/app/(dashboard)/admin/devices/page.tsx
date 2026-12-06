@@ -27,6 +27,17 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
     ],
     planned: ["MST"],
   },
+  "cisco-9500": {
+    supported: [
+      "Everything the 2960 switches: VLANs, trunks, Rapid PVST+, EtherChannel, port security, CDP, LLDP",
+      "16 x 10G ports (Te1/0/1-16) and an 8 x 10G network module (Te1/1/1-8)",
+      "ip routing: routes between SVIs (inter-VLAN routing)",
+      "Static and default routes (ip route), show ip route",
+      "Ping and traceroute through the switch (ICMP time exceeded, unreachable)",
+      "Shows as C9500-16X with R S I capabilities in CDP",
+    ],
+    planned: ["Routed ports (no switchport)", "DHCP relay on SVIs (ip helper-address)", "OSPF"],
+  },
   "cisco-2911": {
     supported: [
       "Interfaces and subinterfaces (router-on-a-stick)", "Connected and static routes",
