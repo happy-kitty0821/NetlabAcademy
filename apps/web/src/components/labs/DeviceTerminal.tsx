@@ -330,7 +330,7 @@ export function DeviceTerminal({ sessionId, device, onCommand }: DeviceTerminalP
     try {
       const res = await completeCLICommand(sessionId, device.id, partial);
       if (res.completed && res.completed !== partial.trimEnd() && inputRef.current === partial) {
-        setLine(res.completed + " ");
+        setLine(res.completed + (res.word_done === false ? "" : " "));
       }
     } catch {
       // Silent — tab on error does nothing (IOS behaviour)

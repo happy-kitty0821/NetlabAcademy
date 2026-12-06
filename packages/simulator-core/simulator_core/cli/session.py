@@ -73,6 +73,24 @@ _HOST_HINT = (
 )
 
 
+
+def _is_iface_keyword(token: str) -> bool:
+    """``int``, ``interface``, ``interfaces``: the next word is an interface name."""
+    t = token.lower()
+    return len(t) >= 2 and ("interface".startswith(t) or "interfaces".startswith(t))
+
+
+def _iface_context(before: list[str]) -> bool:
+    """True when the word after *before* is an interface name."""
+    last = before[-1].lower()
+    if _is_iface_keyword(last):
+        return True
+    # interface range Fa0/1 - 2 , Gi0/1
+    if last == "," or ("range".startswith(last) and len(before) >= 2
+                       and _is_iface_keyword(before[-2])):
+        return True
+    return False
+
 @dataclass
 class CLISession(
     CommandTrees,
@@ -379,6 +397,82 @@ class CLISession(
         or the original line unchanged if zero or multiple matches.
         Mirrors Cisco IOS tab behaviour.
         """
+        return self.complete_line(partial)[0]
+
+    def complete_line(self, partial: str) -> tuple[str, bool]:
+        """
+        Tab-complete *partial*: ``(line, word_done)``.
+
+        Keywords complete as before.  After ``interface`` / ``interfaces``
+        (and in an ``interface range`` list) the last word also completes as
+        an interface name, as on IOS: ``gi`` → ``GigabitEthernet`` (the word
+        is not done: the number follows with no space), ``fa0/1`` →
+        ``FastEthernet0/1``, ``r`` → ``range``.
+        """
+        keyword = self._complete_keywords(partial)
+        if not partial.strip() or partial.endswith(" "):
+            return keyword, True
+        tokens = partial.split()
+        if len(tokens) < 2 or self._is_host() or self._is_phone() or not _iface_context(tokens[:-1]):
+            return keyword, True
+        found = self._complete_iface_word(tokens[-1], tokens[:-1])
+        if found is None:
+            return keyword, True
+        word, done = found
+        kw_tokens = keyword.split()
+        head = tokens[:-1]
+        if len(kw_tokens) == len(tokens):
+            head = kw_tokens[:-1]
+            kw_last = kw_tokens[-1]
+            device = self.simulation.topology.devices.get(self.device_id)
+            names = set(device.interfaces) if device else set()
+            if kw_last != tokens[-1] and kw_last not in names:
+                # Both a keyword ("status") and an interface type fit: ambiguous.
+                return partial.rstrip(), True
+        return " ".join(head + [word]), done
+
+    def _iface_types(self) -> list[str]:
+        """Full IOS interface-type names this device accepts after ``interface``."""
+        from simulator_core.naming import long_name
+        from simulator_core.types import DeviceModel
+        device = self.simulation.topology.devices.get(self.device_id)
+        if device is None:
+            return []
+        types: list[str] = []
+        for name in device.interfaces:
+            m = re.match(r"^([A-Za-z-]+)\d", long_name(name))
+            if m and m.group(1) not in types:
+                types.append(m.group(1))
+        extra = ["Loopback"]
+        if getattr(device, "supports_svi", False):
+            extra.append("Vlan")
+        if device.model == DeviceModel.SWITCH:
+            extra.append("Port-channel")
+        return types + [t for t in extra if t not in types]
+
+    def _complete_iface_word(self, word: str, before: list[str]) -> Optional[tuple[str, bool]]:
+        """An interface name for *word* (or ``range``), or None if none or several fit."""
+        m = re.match(r"^([A-Za-z-]+)(.*)$", word)
+        if not m:
+            return None
+        alpha, rest = m.group(1).lower(), m.group(2)
+        candidates = [t for t in self._iface_types() if t.lower().startswith(alpha)]
+        if (not rest and self.mode in _CONFIG_MODES and _is_iface_keyword(before[-1])
+                and "range".startswith(alpha)):
+            candidates.append("range")
+        if len(candidates) != 1:
+            return None
+        found = candidates[0]
+        if found == "range":
+            return "range", True
+        if not rest:
+            return found, False                 # the number follows with no space
+        if not rest[0].isdigit():
+            return None
+        return found + rest, True
+
+    def _complete_keywords(self, partial: str) -> str:
+        """Keyword completion (see :meth:`complete`)."""
         if not partial.strip():
             return partial
 

@@ -98,3 +98,16 @@ class CLIViewTests(TestCase):
         self.assertEqual(body["output"], "")
         self.assertEqual(body["prompt"], "SW1>")
         self.assertFalse(body["boot_window"])
+
+    def test_tab_completes_interface_names(self):
+        for cmd in ("", "enable", "configure terminal"):
+            self.cli("sw1", cmd)
+        body = self.cli("sw1", "int fa", action="complete")
+        self.assertEqual(body["completed"], "interface FastEthernet")
+        self.assertFalse(body["word_done"])          # the number follows with no space
+        body = self.cli("sw1", "int fa0/1", action="complete")
+        self.assertEqual(body["completed"], "interface FastEthernet0/1")
+        self.assertTrue(body["word_done"])
+        body = self.cli("r1", "sh int gi0/0", action="complete")
+        self.assertEqual(body["completed"], "show interfaces GigabitEthernet0/0")
+        self.assertTrue(body["word_done"])

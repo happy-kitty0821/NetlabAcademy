@@ -609,7 +609,7 @@ class SimulationCLIView(APIView):
       boot_window    — the device is booting: Break / the Mode button would
                        stop it in the boot loader; otherwise the terminal
                        sends an empty line to let the boot continue.
-    Response (complete): { "completed": "show ip interface brief", "prompt": "PC-A>" }
+    Response (complete): { "completed": "show ip interface brief", "word_done": true, "prompt": "PC-A>" }
     Response (help):      { "help": "...", "prompt": "PC-A>" }
     """
 
@@ -636,9 +636,12 @@ class SimulationCLIView(APIView):
             )
 
         if action == "complete":
-            completed = cli_session.complete(command)
+            completed, word_done = cli_session.complete_line(command)
             return Response({
                 "completed": completed,
+                # False after an interface type ("GigabitEthernet"): the
+                # number follows with no space.
+                "word_done": word_done,
                 "prompt": cli_session.prompt(),
             })
 
