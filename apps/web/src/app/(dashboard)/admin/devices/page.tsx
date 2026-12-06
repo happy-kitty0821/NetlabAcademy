@@ -37,6 +37,7 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "Shows as C9500-16X with R S I capabilities in CDP",
       "Routed ports (no switchport, ip address on the port, show vlan internal usage)",
       "DHCP relay on SVIs and routed ports (ip helper-address)",
+      "DHCP server (ip dhcp pool, excluded-address, option 150, show ip dhcp binding)",
     ],
     planned: ["Routed port-channels", "OSPF"],
   },
