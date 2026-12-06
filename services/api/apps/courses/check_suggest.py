@@ -1,0 +1,325 @@
+"""
+apps.courses.check_suggest
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+Suggest automatic checks from a solution lab.
+
+The instructor finishes a copy of the starting lab (the solution) and saves
+it.  ``suggest(starter, solution)`` starts both, the way the checks see a
+student's lab, and compares them device by device; what the solution adds
+becomes a list of checks for the instructor to pick from:
+
+  addresses      a PC's address and gateway, or that it uses DHCP
+  VLANs          new VLANs, their names and access ports
+  interfaces     trunks, shut-down ports, interface addresses
+  routing        static routes
+  spanning tree  a switch made the root of a VLAN
+  configuration  other new configuration (hostname, DHCP pools, lines...)
+                 with password values left out
+  connectivity   pings between PCs that work in the solution but not in
+                 the starting lab
+
+Devices are matched by their id (a copy of a lab keeps them), then by
+hostname.  Suggestions are cleaned like any check, and those the
+assignment already has are left out.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from typing import Any
+
+from rest_framework import serializers
+
+from apps.labs.services import simulation_adapter as adapter
+
+from . import checks as lab_checks
+
+MAX_SUGGESTIONS = lab_checks.MAX_CHECKS
+MAX_PINGS = 10
+_DEFAULT_VLANS = {1, 1002, 1003, 1004, 1005}
+_SECRET = re.compile(r"\b(password|secret|key-string|key)\b", re.IGNORECASE)
+# Top-level lines that are not the student's work, or that other
+# suggestions already cover.
+_SKIP_TOP = re.compile(
+    r"^(building configuration|current configuration|version |service timestamps|"
+    r"logging buffered|end$|interface |vlan \d|ip route |spanning-tree (vlan|mode pvst|extend)|"
+    r"hostname |line (con|vty|aux)|no ip address|boot-start|boot-end|!)", re.IGNORECASE)
+
+
+class _Lab:
+    """A started lab and what the suggestions read from it."""
+
+    def __init__(self, canvas: dict | None):
+        self.session = None
+        self.devices: dict[str, Any] = {}
+        self.hostnames = {d["id"]: d["hostname"] for d in lab_checks.canvas_devices(canvas)}
+        if canvas and (canvas.get("nodes") or []):
+            self.session = lab_checks.boot_for_checks(canvas)
+            self.devices = self.session.simulation.topology.devices
+        self._cache: dict[tuple[str, str], str] = {}
+
+    def run(self, device_id: str, command: str) -> str:
+        key = (device_id, command)
+        if key not in self._cache:
+            self._cache[key] = (adapter.run_device_command(self.session, device_id, command)
+                                if self.session and device_id in self.devices else "")
+        return self._cache[key]
+
+    def iface_facts(self, device_id: str) -> dict[str, dict[str, Any]]:
+        device = self.devices.get(device_id)
+        if device is None:
+            return {}
+        facts = {}
+        for name, iface in device.interfaces.items():
+            facts[lab_checks.iface_key(name)] = {
+                "name": lab_checks.iface_name(name),
+                "status": lab_checks._iface_status(iface),
+                "mode": lab_checks._iface_mode(device, iface),
+                "vlan": iface.vlan,
+                "ip": str(iface.ip_config) if iface.ip_config else "",
+                "gateway": iface.default_gateway or "",
+            }
+        return facts
+
+    def vlans(self, device_id: str) -> dict[int, str]:
+        device = self.devices.get(device_id)
+        if device is None or device.model.value != "switch":
+            return {}
+        return self.session.simulation.get_switch(device_id).vlans
+
+    def is_root(self, device_id: str, vid: int) -> bool:
+        return "This bridge is the root" in self.run(device_id, f"show spanning-tree vlan {vid}")
+
+    def static_routes(self, device_id: str) -> set[tuple[str, str]]:
+        return {(r["prefix"], r["next_hop"]) for r in lab_checks._routes(self.run(device_id, "show ip route"))
+                if r["source"] == "static"}
+
+    def sections(self, device_id: str) -> list[tuple[str, list[str]]]:
+        return lab_checks.config_sections(self.run(device_id, "show running-config"))
+
+    def host(self, device_id: str):
+        return self.session.simulation.get_host(device_id)
+
+
+def _match_devices(starter: _Lab, solution: _Lab, starter_models: dict[str, str]) -> dict[str, str]:
+    """Starter device id → solution device id (same id, else same hostname)."""
+    by_name = {name.lower(): dev_id for dev_id, name in solution.hostnames.items()}
+    mapping = {}
+    for dev_id, name in starter.hostnames.items():
+        if dev_id in solution.devices:
+            mapping[dev_id] = dev_id
+        elif name.lower() in by_name and by_name[name.lower()] in solution.devices:
+            mapping[dev_id] = by_name[name.lower()]
+    return {k: v for k, v in mapping.items()
+            if solution.devices[v].model.value == starter_models.get(k)}
+
+
+def _secret_pattern(line: str) -> str:
+    """"enable secret 5 $1$..." → "^enable secret\\b" (the value is the student's own)."""
+    words = line.split()
+    for i, word in enumerate(words):
+        if _SECRET.fullmatch(word):
+            return "^" + r"\s+".join(re.escape(w) for w in words[: i + 1]) + r"\b"
+    return "^" + re.escape(line)
+
+
+def _config_check(device: str, lines: list[str], section: str = "") -> dict[str, Any] | None:
+    """A config check for *lines* (patterns when a password is among them)."""
+    lines = lines[: lab_checks.MAX_LINES]
+    if not lines:
+        return None
+    check: dict[str, Any] = {"kind": "config", "device": device}
+    if any(_SECRET.search(l) for l in lines):
+        check["match"] = "regex"
+        check["line"] = "\n".join(_secret_pattern(l) if _SECRET.search(l) else "^" + re.escape(l) + "$"
+                                  for l in lines)
+    else:
+        check["line"] = "\n".join(lines)
+    if section:
+        check["section"] = section
+    return check
+
+
+def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, model: str):
+    """(category, raw check) pairs for one device."""
+    out: list[tuple[str, dict]] = []
+    if model == "host":
+        host = solution.host(t_id)
+        facts = next(iter(solution.iface_facts(t_id).values()), None)
+        before = next(iter(starter.iface_facts(s_id).values()), None) or {}
+        if facts is None:
+            return out
+        if getattr(host, "dhcp_enabled", False) and getattr(host, "dhcp_lease", None) and facts["ip"]:
+            if not (getattr(starter.host(s_id), "dhcp_enabled", False) and before.get("ip")):
+                network = str(ipaddress.IPv4Interface(facts["ip"]).network)
+                out.append(("Addressing", {"kind": "dhcp", "device": s_id, "subnet": network,
+                                           "gateway": facts["gateway"]}))
+        elif facts["ip"] and (facts["ip"], facts["gateway"]) != (before.get("ip"), before.get("gateway")):
+            out.append(("Addressing", {"kind": "address", "device": s_id, "address": facts["ip"],
+                                       "gateway": facts["gateway"]}))
+        return out
+
+    # Routers and switches.
+    t_hostname = solution.devices[t_id].hostname
+    s_hostname = starter.devices[s_id].hostname if s_id in starter.devices else starter.hostnames.get(s_id, "")
+    if t_hostname and t_hostname != s_hostname:
+        out.append(("Configuration", {"kind": "config", "device": s_id, "line": f"hostname {t_hostname}"}))
+
+    after, before = solution.iface_facts(t_id), starter.iface_facts(s_id)
+    for key, f in after.items():
+        b = before.get(key, {})
+        if f["ip"] and f["ip"] != b.get("ip"):
+            check = {"kind": "interface", "device": s_id, "interface": f["name"], "ip": f["ip"]}
+            if f["status"] == "up":
+                check["status"] = "up"
+            out.append(("Interfaces", check))
+        elif f["mode"] == "trunk" and b.get("mode") != "trunk":
+            out.append(("Interfaces", {"kind": "interface", "device": s_id, "interface": f["name"],
+                                       "mode": "trunk"}))
+        elif f["status"] == "admin-down" and b.get("status") not in (None, "admin-down"):
+            out.append(("Interfaces", {"kind": "interface", "device": s_id, "interface": f["name"],
+                                       "status": "admin-down"}))
+        elif f["mode"] == "routed" and model == "switch" and b.get("mode") != "routed" and not f["ip"]:
+            out.append(("Interfaces", {"kind": "interface", "device": s_id, "interface": f["name"],
+                                       "mode": "routed"}))
+
+    if model == "switch":
+        t_vlans, s_vlans = solution.vlans(t_id), starter.vlans(s_id)
+        for vid, name in sorted(t_vlans.items()):
+            if vid in _DEFAULT_VLANS:
+                continue
+            ports = sorted((f["name"] for f in after.values()
+                            if f["mode"] == "access" and f["vlan"] == vid),
+                           key=lambda n: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", n)])
+            old_ports = {f["name"] for f in before.values() if f["mode"] == "access" and f["vlan"] == vid}
+            named = name and name != f"VLAN{vid:04d}"
+            if vid not in s_vlans or (named and s_vlans.get(vid) != name) or set(ports) - old_ports:
+                check = {"kind": "vlan", "device": s_id, "vlan": vid, "ports": ", ".join(ports[:48])}
+                if named:
+                    check["name"] = name
+                out.append(("VLANs", check))
+            if solution.is_root(t_id, vid) and not (s_id in starter.devices and starter.is_root(s_id, vid)):
+                if any(lab_checks._norm(h).startswith(("spanning-tree vlan", "spanning-tree mst"))
+                       for h, _ in solution.sections(t_id)):
+                    out.append(("Spanning tree", {"kind": "stp_root", "device": s_id, "vlan": vid}))
+
+    for prefix, next_hop in sorted(solution.static_routes(t_id) - starter.static_routes(s_id)):
+        out.append(("Routing", {"kind": "route", "device": s_id, "prefix": prefix, "source": "static",
+                                "next_hop": next_hop}))
+
+    old = {lab_checks._norm(h): {lab_checks._norm(l) for l in lines} for h, lines in starter.sections(s_id)}
+    for header, lines in solution.sections(t_id):
+        if _SKIP_TOP.match(header):
+            continue
+        key = lab_checks._norm(header)
+        if key not in old:
+            if lines:
+                check = _config_check(s_id, lines, section=header)
+            elif _SECRET.search(header):
+                check = _config_check(s_id, [header])
+            else:
+                check = {"kind": "config", "device": s_id, "line": header}
+            if check:
+                out.append(("Configuration", check))
+        else:
+            new_lines = [l for l in lines if lab_checks._norm(l) not in old[key]]
+            check = _config_check(s_id, new_lines, section=header)
+            if check:
+                out.append(("Configuration", check))
+    # Lines under "line vty" / "line con": passwords and login.
+    for header, lines in solution.sections(t_id):
+        if not re.match(r"(?i)^line (con|vty|aux)", header):
+            continue
+        new_lines = [l for l in lines if lab_checks._norm(l) not in old.get(lab_checks._norm(header), set())]
+        check = _config_check(s_id, new_lines, section=header)
+        if check:
+            out.append(("Configuration", check))
+    return out
+
+
+def _ping_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], models: dict[str, str]):
+    hosts = [(s, t) for s, t in mapping.items() if models.get(s) == "host"]
+    sources, targets = [], []
+    for s, t in hosts:
+        facts = next(iter(solution.iface_facts(t).values()), None)
+        if not (facts and facts["ip"]):
+            continue
+        sources.append((s, t))
+        # A leased address can differ in a student's lab: ping only fixed ones.
+        if not getattr(solution.host(t), "dhcp_enabled", False):
+            targets.append((s, str(ipaddress.IPv4Interface(facts["ip"]).ip)))
+    out = []
+    for s_from, t_from in sources:
+        for s_to, ip in targets:
+            if s_to == s_from or len(out) >= MAX_PINGS:
+                continue
+            ok, _ = lab_checks._run_ping(_Ctx(solution), {"device": t_from, "target": ip, "expect": "reach"})
+            if not ok:
+                continue
+            if s_from in starter.devices:
+                before, _ = lab_checks._run_ping(_Ctx(starter), {"device": s_from, "target": ip, "expect": "reach"})
+                if before:
+                    continue
+            out.append(("Connectivity", {"kind": "ping", "device": s_from, "target": ip, "points": 2}))
+    return out
+
+
+class _Ctx:
+    def __init__(self, lab: _Lab):
+        self.session = lab.session
+
+
+def suggest(starter_canvas: dict | None, solution_canvas: dict | None,
+            existing: list[dict] | None = None) -> dict[str, Any]:
+    """
+    Checks the solution passes and the starting lab doesn't.  Returns
+    ``{"suggestions": [{check, description, category}], "unmatched": [hostnames]}``.
+    Raises LabError when the solution lab can't be started.
+    """
+    starter_devices = {d["id"]: d for d in lab_checks.canvas_devices(starter_canvas)}
+    if not starter_devices:
+        raise lab_checks.LabError("The assignment has no starting lab to compare with.")
+    try:
+        solution = _Lab(solution_canvas)
+    except lab_checks.LabError:
+        raise
+    except Exception as exc:
+        raise lab_checks.LabError(str(exc) or "The solution lab couldn't be started.") from None
+    if solution.session is None:
+        raise lab_checks.LabError("The solution lab has no devices.")
+    try:
+        starter = _Lab(starter_canvas)
+    except Exception:
+        starter = _Lab(None)
+        starter.hostnames = {d: v["hostname"] for d, v in starter_devices.items()}
+    models = {d: v["model"] for d, v in starter_devices.items()}
+    mapping = _match_devices(starter, solution, models)
+
+    raw: list[tuple[str, dict]] = []
+    for s_id, t_id in mapping.items():
+        try:
+            raw += _device_suggestions(starter, solution, s_id, t_id, models[s_id])
+        except Exception:  # one odd device must not hide the rest
+            continue
+    raw += _ping_suggestions(starter, solution, mapping, models)
+
+    hostnames = {d: v["hostname"] for d, v in starter_devices.items()}
+    known = {lab_checks.describe(c, hostnames) for c in existing or []}
+    suggestions, seen = [], set()
+    for category, check in raw:
+        check.setdefault("points", 1)
+        try:
+            cleaned = lab_checks.clean_check(check, starter_devices)
+        except serializers.ValidationError:
+            continue
+        cleaned.pop("id", None)
+        text = lab_checks.describe(cleaned, hostnames)
+        if text in known or text in seen:
+            continue
+        seen.add(text)
+        suggestions.append({"check": cleaned, "description": text, "category": category})
+        if len(suggestions) >= MAX_SUGGESTIONS:
+            break
+    unmatched = sorted(v["hostname"] for d, v in starter_devices.items() if d not in mapping)
+    return {"suggestions": suggestions, "unmatched": unmatched}

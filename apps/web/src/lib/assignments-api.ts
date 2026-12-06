@@ -16,12 +16,22 @@ export type SubmissionState = "not_started" | "missing" | SubmissionStatus;
 
 // ── Automatic checks ─────────────────────────────────────────────────────────
 
-export type CheckKind = "ping" | "show" | "config" | "address";
+export type CheckKind =
+  | "ping"
+  | "show"
+  | "config"
+  | "address"
+  | "interface"
+  | "vlan"
+  | "route"
+  | "neighbor"
+  | "stp_root"
+  | "dhcp";
 
 /**
  * One automatic check.  The course's managers get every field; students
- * only get ``id``, ``label`` (filled in from the check when it has none)
- * and ``points``.
+ * only get ``id``, ``label`` (filled in from the check when it has none),
+ * ``points``, and ``hint`` and ``group`` when set.
  */
 export interface AssignmentCheck {
   id: string;
@@ -30,14 +40,47 @@ export interface AssignmentCheck {
   device?: string;
   points: number;
   label: string;
-  /** ping: reach | fail; show: contains | absent; config: present | absent. */
+  /**
+   * ping: reach | fail; show: contains | absent; config, route, neighbor:
+   * present | absent; vlan: exists | absent; stp_root: root | not_root.
+   */
   expect?: string;
+  /** Shown to the student when the check fails. */
+  hint?: string;
+  /** Checks with the same group are listed together. */
+  group?: string;
+  /** All checks in the group must pass to earn any of its points. */
+  group_all?: boolean;
+  // ping
   target?: string;
+  // show
   command?: string;
+  /** show: lines to find (each one), or patterns with match "regex". */
   text?: string;
+  match?: "text" | "regex";
+  // config
   line?: string;
+  section?: string;
+  // address, dhcp
   address?: string;
   gateway?: string;
+  subnet?: string;
+  // interface
+  interface?: string;
+  status?: "" | "up" | "down" | "admin-down";
+  mode?: "" | "access" | "trunk" | "routed";
+  access_vlan?: number | null;
+  ip?: string;
+  // vlan, stp_root
+  vlan?: number;
+  name?: string;
+  ports?: string[];
+  // route
+  prefix?: string;
+  source?: "any" | "connected" | "static";
+  next_hop?: string;
+  // neighbor (a device id)
+  neighbor?: string;
 }
 
 export interface CheckResult {
@@ -45,6 +88,8 @@ export interface CheckResult {
   passed: boolean;
   earned: number;
   detail: string;
+  /** In an all-or-nothing group where another check failed. */
+  group_failed?: boolean;
 }
 
 export interface StarterDevice {
@@ -53,18 +98,66 @@ export interface StarterDevice {
   model: "host" | "switch" | "router";
 }
 
+const quoteLines = (text = "") =>
+  text
+    .split("\n")
+    .filter((l) => l.trim())
+    .map((l) => `“${l}”`)
+    .join(" and ");
+
 /** What the check looks for, in words (as the server describes it). */
 export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]): string {
-  const name = devices.find((d) => d.id === check.device)?.hostname ?? check.device ?? "?";
+  const hostname = (id?: string) => devices.find((d) => d.id === id)?.hostname ?? id ?? "?";
+  const name = hostname(check.device);
+  const regex = check.match === "regex" ? "the pattern " : "";
   switch (check.kind) {
     case "ping":
       return `${name} ${check.expect === "fail" ? "can't ping" : "can ping"} ${check.target}`;
     case "show":
-      return `“${check.command}” on ${name} ${check.expect === "absent" ? "doesn't show" : "shows"} “${check.text}”`;
+      return `“${check.command}” on ${name} ${check.expect === "absent" ? "doesn't show" : "shows"} ${regex}${quoteLines(check.text)}`;
     case "config":
-      return `${name}'s configuration ${check.expect === "absent" ? "doesn't have" : "has"} “${check.line}”`;
+      return (
+        `${name}'s configuration ${check.expect === "absent" ? "doesn't have" : "has"} ${quoteLines(check.line)}` +
+        (check.section ? ` under “${check.section}”` : "")
+      );
     case "address":
       return `${name} has address ${check.address}${check.gateway ? ` and gateway ${check.gateway}` : ""}`;
+    case "interface": {
+      const parts: string[] = [];
+      if (check.status)
+        parts.push({ up: "is up", down: "is down", "admin-down": "is shut down" }[check.status]);
+      if (check.mode) parts.push(`is ${check.mode === "access" ? "an" : "a"} ${check.mode} port`);
+      if (check.access_vlan) parts.push(`is in VLAN ${check.access_vlan}`);
+      if (check.ip) parts.push(`has address ${check.ip}`);
+      return `${check.interface} on ${name} ${parts.join(", ")}`;
+    }
+    case "vlan":
+      if (check.expect === "absent") return `${name} has no VLAN ${check.vlan}`;
+      return (
+        `${name} has VLAN ${check.vlan}` +
+        (check.name ? ` named ${check.name}` : "") +
+        (check.ports?.length ? ` on ${check.ports.join(", ")}` : "")
+      );
+    case "route": {
+      const source = check.source === "connected" || check.source === "static" ? `${check.source} ` : "";
+      return (
+        `${name} ${check.expect === "absent" ? "has no" : "has"} ${source}route to ${check.prefix}` +
+        (check.next_hop ? ` via ${check.next_hop}` : "")
+      );
+    }
+    case "neighbor":
+      return (
+        `${name} ${check.expect === "absent" ? "doesn't see" : "sees"} ${hostname(check.neighbor)} by CDP` +
+        (check.interface ? ` on ${check.interface}` : "")
+      );
+    case "stp_root":
+      return `${name} ${check.expect === "not_root" ? "isn't" : "is"} the spanning-tree root for VLAN ${check.vlan}`;
+    case "dhcp":
+      return (
+        `${name} gets an address by DHCP` +
+        (check.subnet ? ` in ${check.subnet}` : "") +
+        (check.gateway ? ` with gateway ${check.gateway}` : "")
+      );
     default:
       return check.label;
   }
@@ -204,6 +297,31 @@ export function checkMyWork(id: string): Promise<Submission> {
 export function rerunChecks(id: string, studentId: string): Promise<Submission> {
   return apiFetch<Submission>(`/courses/assignments/${id}/submissions/${studentId}/check/`, {
     method: "POST",
+  });
+}
+
+export interface CheckSuggestion {
+  /** A check ready to add (no id yet). */
+  check: Omit<AssignmentCheck, "id">;
+  description: string;
+  /** Addressing, Interfaces, VLANs, Spanning tree, Routing, Configuration or Connectivity. */
+  category: string;
+}
+
+export interface CheckSuggestions {
+  suggestions: CheckSuggestion[];
+  /** Hostnames in the solution lab with no matching device in the starting lab. */
+  unmatched: string[];
+}
+
+/**
+ * Checks for what a solution lab adds to the starting lab, leaving out
+ * checks the assignment already has.  Takes a while: both labs are started.
+ */
+export function suggestChecks(id: string, labId: string): Promise<CheckSuggestions> {
+  return apiFetch<CheckSuggestions>(`/courses/assignments/${id}/checks/suggest/`, {
+    method: "POST",
+    body: JSON.stringify({ lab_id: labId }),
   });
 }
 
