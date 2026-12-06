@@ -323,6 +323,9 @@ class Device:
     # A host that is the Server appliance: it can run DHCP, DNS and syslog
     # services (l3/server.py).
     is_server: bool = False
+    # A host that is an IP phone (devices/phone.py): an uplink port (SW) to
+    # the switch and a PC port, with a small switch inside between them.
+    is_phone: bool = False
 
     def add_interface(self, interface: Interface) -> None:
         """

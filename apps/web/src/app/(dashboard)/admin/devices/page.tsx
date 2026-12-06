@@ -22,15 +22,16 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "Port security", "DHCP snooping", "Dynamic ARP inspection", "Err-disable recovery",
       "MAC address table", "Management SVI", "CDP", "LLDP", "Syslog to a server (logging host)",
       "Speed / duplex negotiation and mismatches", "Voice VLAN (switchport voice vlan)",
-      "VTP (versions 1 and 2)",
+      "VTP (versions 1 and 2)", "Storm control", "SPAN (local port mirroring)",
+      "Traceroute", "CDP voice VLAN for IP phones",
     ],
-    planned: ["MST", "Storm control", "SPAN"],
+    planned: ["MST"],
   },
   "cisco-2911": {
     supported: [
       "Interfaces and subinterfaces (router-on-a-stick)", "Connected and static routes",
       "ARP", "ICMP ping", "DHCP server and relay (ip helper-address)", "CDP", "LLDP",
-      "Syslog to a server (logging host, logging trap)",
+      "Syslog to a server (logging host, logging trap)", "Traceroute",
     ],
     planned: ["OSPF", "NAT", "Access lists"],
   },
@@ -38,16 +39,24 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
     supported: [
       "IPv4 address and default gateway", "ARP", "ICMP ping",
       "DHCP server (local and relayed, pools with start address and max users)",
-      "DNS server (A records)", "Syslog server",
+      "DNS server (A records)", "Syslog server", "tracert",
     ],
     planned: ["TFTP (configuration backup)", "NTP"],
   },
   host: {
     supported: [
       "IPv4 address and default gateway", "ipconfig", "DHCP client (ipconfig /renew)",
-      "DNS client (nslookup, ping by name)", "ARP", "ICMP ping",
+      "DNS client (nslookup, ping by name)", "ARP", "ICMP ping", "tracert",
     ],
     planned: [],
+  },
+  "ip-phone": {
+    supported: [
+      "Voice VLAN from the switch over CDP", "Tags its own traffic (802.1Q, or 802.1p with dot1p)",
+      "PC port: the computer stays untagged in the data VLAN", "DHCP client, retries until it has an address",
+      "Shows in show cdp neighbors (H P M) and show lldp neighbors (T)", "Status screen and ping in the console",
+    ],
+    planned: ["Call server (registration and calls)", "Power over Ethernet", "QoS trust (mls qos trust device cisco-phone)"],
   },
 };
 
@@ -56,6 +65,7 @@ function capabilitiesFor(device: DeviceCatalogEntry) {
 }
 
 function portRange(g: PortGroup): string {
+  if (g.name) return g.name;
   const first = `${g.prefix}${g.startIndex}`;
   return g.count === 1 ? first : `${first} – ${g.prefix}${g.startIndex + g.count - 1}`;
 }

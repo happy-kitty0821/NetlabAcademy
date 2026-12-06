@@ -619,13 +619,17 @@ export default function WorkspacePage() {
       entry.icon === "pc"       ? `PC-${String.fromCharCode(65 + count)}`
       : entry.icon === "laptop" ? `Laptop-${count + 1}`
       : entry.icon === "server" ? `Server-${count + 1}`
+      : entry.icon === "phone"  ? `Phone-${count + 1}`
       : entry.icon === "router" ? `R${count + 1}`
       : `SW${count + 1}`;
 
     const newNode: DeviceNode = {
       id, type: entry.id, position,
-      data: { hostname, model: entry.model, catalogId: entry.id,
-              ip: entry.model === "host" ? "" : undefined },
+      data: entry.icon === "phone"
+        // An IP phone always takes its address by DHCP.
+        ? { hostname, model: entry.model, catalogId: entry.id, dhcp: true }
+        : { hostname, model: entry.model, catalogId: entry.id,
+            ip: entry.model === "host" ? "" : undefined },
     };
 
     setNodes((nds) => [...nds, newNode]);
@@ -669,7 +673,8 @@ export default function WorkspacePage() {
     setConfigNode(null);
     if (!running || !sessionId) return;
     const node = nodes.find((n) => n.id === id);
-    const isHost = node?.data.model === "host";
+    // An IP phone's address comes from DHCP: only its hostname is edited.
+    const isHost = node?.data.model === "host" && node.data.catalogId !== "ip-phone";
     try {
       const res = await updateLiveDevice(sessionId, id, {
         hostname: patch.hostname,

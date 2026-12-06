@@ -294,6 +294,8 @@ export interface LiveDevice {
   /** The DNS server the host uses (static, or from DHCP). */
   dns?: string | null;
   dhcp?: boolean;
+  /** IP phones: the voice VLAN the switch gave it (CDP) and how DHCP is going. */
+  phone?: { voice_vlan: number | "dot1p" | null; dhcp: "bound" | "waiting" | "no answer" };
 }
 
 export interface LiveLink {

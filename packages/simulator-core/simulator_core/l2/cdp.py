@@ -47,6 +47,8 @@ class CDPEntry:
         VTP management domain (empty string if not configured).
     advertisement_version:
         CDP advertisement version (default 2).
+    appliance_vlan:
+        Voice VLAN offered to an IP phone on the sending port, if any.
     """
 
     device_id: str
@@ -60,6 +62,9 @@ class CDPEntry:
     duplex: str
     vtp_domain: str
     advertisement_version: int = 2
+    # Appliance VLAN TLV: the voice VLAN a switch port offers an IP phone
+    # (a VLAN id, or "dot1p" for priority tags in the access VLAN), or None.
+    appliance_vlan: Optional[object] = None
 
 
 class CDPManager:

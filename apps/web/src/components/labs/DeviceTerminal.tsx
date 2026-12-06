@@ -449,7 +449,8 @@ export function DeviceTerminal({ sessionId, device, onCommand }: DeviceTerminalP
 
       // Welcome banner
       writeLine(`${C.bold}${C.cyan}NetLab Academy — Educational Network Simulator${C.reset}`);
-      writeLine(`${C.gray}Connected to: ${device.hostname ?? device.id} (${device.model})${C.reset}`);
+      const kind = device.catalogId === "ip-phone" ? "IP phone" : device.model;
+      writeLine(`${C.gray}Connected to: ${device.hostname ?? device.id} (${kind})${C.reset}`);
       writeLine(`${C.gray}Type ? for available commands. Tab to complete.${C.reset}`);
       writeLine("");
       render();

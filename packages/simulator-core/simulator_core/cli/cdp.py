@@ -15,6 +15,10 @@ def _cdp_port(name: str) -> str:
     return f"{m.group(1)[:3]} {m.group(2)}" if m else name
 
 
+# "show cdp neighbors detail" capability words for an IP phone.
+_DETAIL_CAPS = {"Phone": "Host Phone Two-port Mac Relay"}
+
+
 class CdpCommands:
     """CDP configuration and ``show cdp``. (mixed into ``CLISession``)."""
 
@@ -59,7 +63,8 @@ class CdpCommands:
         neighbors = mgr.get_neighbors()
         lines = [
             "Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge",
-            "                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone",
+            "                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone,",
+            "                  D - Remote, C - CVTA, M - Two-port Mac Relay",
             "",
             f"{'Device ID':<16} {'Local Intrfce':<17} {'Holdtme':<10} {'Capability':<11} {'Platform':<18} {'Port ID'}",
         ]
@@ -70,11 +75,15 @@ class CdpCommands:
         now = self.simulation.lab_time
         for local_iface, entry in sorted(neighbors):
             # Capability abbreviation (a Catalyst switch also does IGMP snooping)
-            cap_abbr = {"Switch": "S I", "Router": "R", "Host": "H"}.get(entry.capabilities, "?")
+            # (an IP phone: Host, Phone, two-port Mac relay)
+            cap_abbr = {"Switch": "S I", "Router": "R", "Host": "H",
+                        "Phone": "H P M"}.get(entry.capabilities, "?")
             hold = mgr.remaining_holdtime(local_iface, now)
+            # IOS prints a phone's platform without the vendor ("IP Phone 8841").
+            platform = entry.platform.removeprefix("Cisco ")
             lines.append(
                 f"{entry.device_id:<16} {_cdp_port(local_iface):<17} {hold:<10} {cap_abbr:<11} "
-                f"{entry.platform:<18} {_cdp_port(entry.local_interface)}"
+                f"{platform:<18} {_cdp_port(entry.local_interface)}"
             )
         lines.append("")
         lines.append(f"Total cdp entries displayed : {len(neighbors)}")
@@ -98,7 +107,7 @@ class CdpCommands:
                 f"Device ID: {entry.device_id}\n"
                 f"Entry address(es):\n"
                 f"  IP address: {ip_str}\n"
-                f"Platform: {entry.platform},  Capabilities: {entry.capabilities}\n"
+                f"Platform: {entry.platform},  Capabilities: {_DETAIL_CAPS.get(entry.capabilities, entry.capabilities)}\n"
                 f"Interface: {local_iface},  Port ID (outgoing port): {entry.local_interface}\n"
                 f"Holdtime : {mgr.remaining_holdtime(local_iface, self.simulation.lab_time)} sec\n"
                 f"\n"

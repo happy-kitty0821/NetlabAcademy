@@ -65,6 +65,9 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
             ]
         return state
 
+    if getattr(device, "is_phone", False):
+        # An IP phone keeps nothing: it asks for an address by DHCP each run.
+        return {"ip": None, "gateway": None, "dns": None, "dhcp": True}
     host = sim.get_host(device_id)
     iface = host._primary_interface()
     state["ip"] = str(iface.ip_config) if iface.ip_config is not None else None

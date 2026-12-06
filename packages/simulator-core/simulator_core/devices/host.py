@@ -227,6 +227,11 @@ class Host:
     def _own_iface_name(self) -> str:
         return self._primary_interface().name
 
+    def _egress(self, frame: EthernetFrame) -> EthernetFrame:
+        """A frame this host sends, as it leaves the port (an IP phone tags
+        it with its voice VLAN; a PC sends it as it is)."""
+        return frame
+
     # ------------------------------------------------------------------
     # Ping — public API
     # ------------------------------------------------------------------
@@ -562,7 +567,7 @@ class Host:
         self._sim.schedule(FrameTransmit(
             time=time if time is not None else self._sim.clock + 1,
             seq=self._sim.next_seq(), device_id=self.device_id,
-            interface_name=self._own_iface_name(), frame=frame,
+            interface_name=self._own_iface_name(), frame=self._egress(frame),
         ))
 
     # ------------------------------------------------------------------
@@ -667,7 +672,7 @@ class Host:
         self._sim.schedule(FrameTransmit(
             time=self._sim.clock + 1, seq=self._sim.next_seq(),
             device_id=self.device_id, interface_name=self._own_iface_name(),
-            frame=frame,
+            frame=self._egress(frame),
         ))
 
     # ------------------------------------------------------------------
@@ -707,7 +712,7 @@ class Host:
             time=t, seq=seq_tx,
             device_id=self.device_id,
             interface_name=self._own_iface_name(),
-            frame=frame,
+            frame=self._egress(frame),
         )
         self._sim.schedule(tx_event)
 
@@ -746,7 +751,7 @@ class Host:
             time=t, seq=seq_tx,
             device_id=self.device_id,
             interface_name=self._own_iface_name(),
-            frame=frame,
+            frame=self._egress(frame),
         )
         self._sim.schedule(tx_event)
 
@@ -851,7 +856,7 @@ class Host:
             time=t, seq=seq_tx,
             device_id=self.device_id,
             interface_name=self._own_iface_name(),
-            frame=frame,
+            frame=self._egress(frame),
         )
         self._sim.schedule(tx_event)
 
@@ -913,7 +918,7 @@ class Host:
             time=t, seq=seq_tx,
             device_id=self.device_id,
             interface_name=self._own_iface_name(),
-            frame=reply_frame,
+            frame=self._egress(reply_frame),
         )
         self._sim.schedule(tx_event)
 

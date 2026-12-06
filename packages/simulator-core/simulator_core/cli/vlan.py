@@ -278,6 +278,7 @@ class VlanCommands:
             return _invalid_at(" ".join(tokens[:4]), tokens[3])
         switch._notify_stp_change()      # the port now runs in the voice VLAN's tree
         self.simulation.refresh_interface_states()
+        self.simulation.cdp_changed(self.device_id, iface.name)
         return message
 
     def _cmd_no_switchport_voice_vlan(self, tokens: list[str]) -> str:
@@ -285,6 +286,7 @@ class VlanCommands:
         switch = self._get_switch()
         if iface is not None:
             iface.voice_vlan = None
+            self.simulation.cdp_changed(self.device_id, iface.name)
         if switch is not None:
             switch._notify_stp_change()
             self.simulation.refresh_interface_states()

@@ -84,6 +84,13 @@ if TYPE_CHECKING:
 DUPLEX_LOSS_EVERY = 5
 
 
+def _host_class(device):
+    """The protocol class for a HOST device: an IP phone or a PC/server."""
+    from simulator_core.devices.host import Host
+    from simulator_core.devices.phone import Phone
+    return Phone if getattr(device, "is_phone", False) else Host
+
+
 class Simulation:
     """
     Discrete-event simulation runtime.
@@ -236,6 +243,7 @@ class Simulation:
         self.storm_control.tick()
         self.run_cdp()
         self.run_lldp()
+        self.run_phones()
         self.deliver_syslog()
 
     def set_boot_timer(self, device_id: str, seconds: float,
@@ -919,7 +927,7 @@ class Simulation:
         self._topology.add_device(device)
         self._topology_snapshot.add_device(copy.deepcopy(device))   # kept across Wipe
         if device.model == DeviceModel.HOST:
-            self._hosts[device.id] = Host(device=device, simulation=self)
+            self._hosts[device.id] = _host_class(device)(device=device, simulation=self)
         elif device.model == DeviceModel.SWITCH:
             self._switches[device.id] = Switch(device=device, simulation=self)
         else:
@@ -1100,7 +1108,7 @@ class Simulation:
 
         for device in self._topology.devices.values():
             if device.model == DeviceModel.HOST:
-                self._hosts[device.id] = Host(device=device, simulation=self)
+                self._hosts[device.id] = _host_class(device)(device=device, simulation=self)
             elif device.model == DeviceModel.SWITCH:
                 self._switches[device.id] = Switch(device=device, simulation=self)
             elif device.model == DeviceModel.ROUTER:
@@ -1705,29 +1713,42 @@ class Simulation:
 
     def _cdp_entry(self, device, iface_name: str, iface, cdp_manager):
         """The CDP advertisement *device* sends out of *iface_name*."""
+        from simulator_core.devices import phone as _phone
         from simulator_core.l2.cdp import CDPEntry
         from simulator_core.types import DeviceModel
+        appliance_vlan = None
+        hostname, port_id, software = device.hostname, iface_name, "NetLab Academy Simulator 1.0"
         if device.model == DeviceModel.SWITCH:
             capabilities, platform = "Switch", "WS-C2960-24TT-L"
+            # Appliance VLAN TLV: an access port's voice VLAN, for an IP phone.
+            # ("untagged" tells the phone to send untagged: no VLAN for it.)
+            if iface.is_access and iface.voice_vlan not in (None, "untagged"):
+                appliance_vlan = iface.voice_vlan
         elif device.model == DeviceModel.ROUTER:
             capabilities, platform = "Router", "CISCO2911/K9"
+        elif getattr(device, "is_phone", False):
+            capabilities, platform = "Phone", _phone.CDP_PLATFORM
+            hostname = cdp_manager.hostname
+            port_id = _phone.PORT_ID.get(iface_name, iface_name)
+            software = _phone.SOFTWARE
         else:
             capabilities, platform = "Host", "Generic Host"
         ip_addresses = tuple(str(i.ip_config.address) for i in device.interfaces.values()
                              if i.ip_config is not None)
         return CDPEntry(
-            device_id=device.hostname,
-            local_interface=iface_name,
+            device_id=hostname,
+            local_interface=port_id,
             holdtime=cdp_manager.holdtime,
             capabilities=capabilities,
             platform=platform,
-            software_version="NetLab Academy Simulator 1.0",
+            software_version=software,
             ip_addresses=ip_addresses,
             native_vlan=getattr(iface, "trunk_native_vlan", 1) or 1,
             duplex=iface.oper_duplex or "full",
             vtp_domain=(self._switches[device.id].vtp.domain
                         if device.id in self._switches else ""),
             advertisement_version=2,
+            appliance_vlan=appliance_vlan,
         )
 
     def run_cdp(self) -> None:
@@ -1744,14 +1765,18 @@ class Simulation:
         again as soon as it comes back up.  ``no cdp run`` / ``no cdp
         enable`` stop both sending and receiving.
         """
+        from simulator_core.devices.phone import UPLINK
         from simulator_core.types import InterfaceState
         now = self._lab_time
-        speakers = {**self._switches, **self._routers}
+        phones = self._phones()
+        speakers = {**self._switches, **self._routers, **phones}
 
         def cdp_port(dev_id: str, name: str):
             """The interface if it is a physical, up, CDP-enabled port."""
             device = self._topology.devices.get(dev_id)
             iface = device.interfaces.get(name) if device is not None else None
+            if dev_id in phones and name != UPLINK:
+                return None                 # a phone speaks CDP to its switch only
             if (iface is None or iface.is_svi or iface.is_loopback
                     or iface.is_subinterface or iface.is_port_channel
                     or iface.oper_state != InterfaceState.UP
@@ -1782,8 +1807,10 @@ class Simulation:
                 peer_iface = cdp_port(*peer)
                 if not peer_mgr.is_enabled or peer_iface is None:
                     continue
-                peer_mgr.update_neighbor(peer[1], self._cdp_entry(device, name, iface, mgr),
-                                         current_tick=now)
+                entry = self._cdp_entry(device, name, iface, mgr)
+                peer_mgr.update_neighbor(peer[1], entry, current_tick=now)
+                if peer[0] in phones:
+                    phones[peer[0]].heard_cdp(peer[1], entry)
                 if (iface.oper_duplex and peer_iface.oper_duplex
                         and iface.oper_duplex != peer_iface.oper_duplex):
                     from simulator_core.naming import long_name
@@ -1795,6 +1822,14 @@ class Simulation:
         for dev in speakers.values():
             dev.cdp_manager.expire_neighbors(now)
 
+    def cdp_changed(self, device_id: str, iface_name: str) -> None:
+        """
+        What a port advertises in CDP changed (its voice VLAN): it sends a
+        triggered update, at the next run_cdp, instead of waiting for the
+        timer -- so an IP phone moves to its new voice VLAN at once.
+        """
+        self._cdp_last_tx.pop((device_id, iface_name), None)
+
     def run_lldp(self) -> None:
         """
         LLDP on lab time, like run_cdp: on a switch or router with ``lldp
@@ -1804,13 +1839,17 @@ class Simulation:
         within their holdtime age out.  A port that goes down, or stops
         receiving, forgets its neighbour.
         """
+        from simulator_core.devices.phone import UPLINK
         from simulator_core.types import InterfaceState
         now = self._lab_time
-        speakers = {**self._switches, **self._routers}
+        phones = self._phones()
+        speakers = {**self._switches, **self._routers, **phones}
 
         def port(dev_id: str, name: str):
             device = self._topology.devices.get(dev_id)
             iface = device.interfaces.get(name) if device is not None else None
+            if dev_id in phones and name != UPLINK:
+                return None
             if (iface is None or iface.is_svi or iface.is_loopback or iface.is_subinterface
                     or iface.is_port_channel or iface.oper_state != InterfaceState.UP):
                 return None
@@ -1855,6 +1894,20 @@ class Simulation:
         from simulator_core.naming import long_name, short_name
         from simulator_core.types import DeviceModel
         switch = device.model == DeviceModel.SWITCH
+        if device.id in self._hosts and getattr(device, "is_phone", False):
+            from simulator_core.devices import phone as _phone
+            ph = self._hosts[device.id]
+            mac = ph._own_mac().value.replace(":", "").lower()
+            return LLDPEntry(
+                chassis_id=".".join(mac[i:i + 4] for i in range(0, 12, 4)),
+                port_id=_phone.PORT_ID.get(iface_name, iface_name),
+                port_description="SW PORT",
+                system_name=ph.sep_name,
+                system_description=f"{_phone.MODEL}, {_phone.SOFTWARE}",
+                capabilities=("B", "T"),
+                mgmt_ip=str(ph._own_ip()) if ph._own_ip() is not None else None,
+                holdtime=lldp.holdtime,
+            )
         if switch:
             chassis = self._switches[device.id]._base_mac
             description = ("Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), "
@@ -1878,6 +1931,32 @@ class Simulation:
             mgmt_ip=str(addressed[0].ip_config.address) if addressed else None,
             holdtime=lldp.holdtime,
         )
+
+    def _phones(self) -> dict:
+        """The IP phones (devices/phone.py), by device id."""
+        from simulator_core.devices.phone import Phone
+        return {i: h for i, h in self._hosts.items() if isinstance(h, Phone)}
+
+    def run_phones(self) -> None:
+        """
+        IP phones on lab time: each follows its uplink and asks for an
+        address by DHCP when its link comes up, when its voice VLAN changes
+        and, while it has none, every DHCP_RETRY_SECONDS.  Runs the
+        simulation if any sent something.
+        """
+        from simulator_core.devices.phone import UPLINK
+        asked = [device_id for device_id, phone in sorted(self._phones().items())
+                 if device_id not in self._offline and phone.tick(self._lab_time)]
+        if not asked:
+            return
+        self.run()
+        # A phone that got an address advertises again at once, so the
+        # switch's CDP and LLDP tables show it (a triggered update).
+        for device_id in asked:
+            self._cdp_last_tx.pop((device_id, UPLINK), None)
+            self._lldp_last_tx.pop((device_id, UPLINK), None)
+        self.run_cdp()
+        self.run_lldp()
 
     # ------------------------------------------------------------------
     # VTP
