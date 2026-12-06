@@ -24,41 +24,75 @@ def _voice_text(voice, vname) -> str:
 class VlanCommands:
     """VLANs, access ports, 802.1Q trunks and DTP, ``show vlan`` and (mixed into ``CLISession``)."""
 
+    @staticmethod
+    def _vlan_id_list(text: str) -> tuple[Optional[list[int]], str]:
+        """
+        ``10``, ``10,20,30`` or ``10-15,20`` -> the VLAN ids in order (no
+        repeats), or None and why not.
+        """
+        ids: list[int] = []
+        for part in "".join(text.split()).split(","):
+            low, sep, high = part.partition("-")
+            try:
+                first, last = int(low), int(high) if sep else int(low)
+            except ValueError:
+                return None, f"% Invalid VLAN ID: {text!r}"
+            for v in (first, last):
+                if not 1 <= v <= 4094:
+                    return None, f"% VLAN ID must be 1-4094, got {v}"
+            if last < first:
+                return None, f"% Invalid VLAN range {part}: the first VLAN must be the lower"
+            ids += [v for v in range(first, last + 1) if v not in ids]
+        return ids, ""
+
     def _cmd_enter_vlan(self, tokens: list[str]) -> str:
+        """vlan <list>: create each VLAN and configure them together (VLAN mode)."""
         if len(tokens) < 2:
             return "% Incomplete command."
-        try:
-            vlan_id = int(tokens[1])
-        except ValueError:
-            return f"% Invalid VLAN ID: {tokens[1]!r}"
-        if not (1 <= vlan_id <= 4094):
-            return f"% VLAN ID must be 1-4094, got {vlan_id}"
+        ids, err = self._vlan_id_list("".join(tokens[1:]))
+        if ids is None:
+            return err
         switch = self._get_switch()
         if switch is None:
             return "% VLAN configuration is only available on switch devices."
-        if vlan_id not in switch.vlans and any(v == vlan_id for v, _ in switch.internal_vlans()):
+        internal = {v for v, _ in switch.internal_vlans()} - set(switch.vlans)
+        taken = [v for v in ids if v in internal]
+        if taken:
             # A routed port's internal VLAN (show vlan internal usage).
-            return f"% Failed to create VLANs {vlan_id}\nVLAN(s) not available in Port Manager."
-        switch.create_vlan(vlan_id)
+            listed = ",".join(str(v) for v in taken)
+            return f"% Failed to create VLANs {listed}\nVLAN(s) not available in Port Manager."
+        for vlan_id in ids:
+            switch.create_vlan(vlan_id)
         self.mode = CLIMode.VLAN_CONFIG
-        self.current_vlan = vlan_id
+        self.current_vlan = ids[0]
+        self.current_vlans = ids
         return ""
 
+    def _vlan_targets(self) -> list[int]:
+        """The VLANs VLAN mode is configuring (all of "vlan 10,20", or just one)."""
+        if self.current_vlan is None:
+            return []
+        if self.current_vlans and self.current_vlans[0] == self.current_vlan:
+            return list(self.current_vlans)
+        return [self.current_vlan]
+
     def _cmd_no_vlan(self, tokens: list[str]) -> str:
+        """no vlan <list>: delete each VLAN (VLAN 1 and missing VLANs are reported)."""
         if len(tokens) < 3:
             return "% Incomplete command."
-        try:
-            vlan_id = int(tokens[2])
-        except ValueError:
-            return f"% Invalid VLAN ID: {tokens[2]!r}"
+        ids, err = self._vlan_id_list("".join(tokens[2:]))
+        if ids is None:
+            return err
         switch = self._get_switch()
         if switch is None:
             return "% VLAN configuration is only available on switch devices."
-        try:
-            switch.delete_vlan(vlan_id)
-        except ValueError as exc:
-            return f"% {exc}"
-        return ""
+        errors = []
+        for vlan_id in ids:
+            try:
+                switch.delete_vlan(vlan_id)
+            except ValueError as exc:
+                errors.append(f"% {exc}")
+        return "\n".join(errors)
 
     def _cmd_vlan_name(self, tokens: list[str]) -> str:
         if len(tokens) < 2:
@@ -66,7 +100,8 @@ class VlanCommands:
         switch = self._get_switch()
         if switch is None or self.current_vlan is None:
             return "% Not in VLAN configuration mode."
-        switch.name_vlan(self.current_vlan, " ".join(tokens[1:]))
+        for vlan_id in self._vlan_targets():
+            switch.name_vlan(vlan_id, " ".join(tokens[1:]))
         return ""
 
     def _cmd_vlan_shutdown(self, tokens: list[str], shut: bool) -> str:
@@ -81,17 +116,20 @@ class VlanCommands:
         switch = self._get_switch()
         if switch is None or self.current_vlan is None:
             return "% Not in VLAN configuration mode."
-        try:
-            apply(switch, self.current_vlan)
-        except ValueError as exc:
-            return f"%{exc}"
-        return ""
+        errors = []
+        for vlan_id in self._vlan_targets():
+            try:
+                apply(switch, vlan_id)
+            except ValueError as exc:
+                errors.append(f"%{exc}")
+        return "\n".join(errors)
 
     def _cmd_no_vlan_name(self, tokens: list[str]) -> str:
         switch = self._get_switch()
         if switch is None or self.current_vlan is None:
             return "% Not in VLAN configuration mode."
-        switch.name_vlan(self.current_vlan, f"VLAN{self.current_vlan:04d}")
+        for vlan_id in self._vlan_targets():
+            switch.name_vlan(vlan_id, f"VLAN{vlan_id:04d}")
         return ""
 
     def _cmd_switchport_mode_access(self, tokens: list[str]) -> str:

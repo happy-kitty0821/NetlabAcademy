@@ -252,7 +252,7 @@ class CommandTrees:
                 args_hint="<interface-name> | range | vlan | loopback",
                 handler=lambda s, t: s._cmd_enter_iface(t)),
             Cmd("vlan",       "Configure a VLAN",
-                args_hint="<vlan-id>",
+                args_hint="<vlan-list e.g. 10,20-25>",
                 handler=lambda s, t: s._cmd_enter_vlan(t)),
             Cmd("line",       "Configure a terminal line",
                 args_hint="[console|vty|aux] <first> [last]",
@@ -299,7 +299,7 @@ class CommandTrees:
                     _errdisable_tree(negate=True),
                     _mac_table_tree(negate=True),
                     Cmd("vlan", "Delete a VLAN",
-                        args_hint="<vlan-id>",
+                        args_hint="<vlan-list e.g. 10,20-25>",
                         handler=lambda s, t: s._cmd_no_vlan(t)),
                     Cmd("ip",   "Negate IP configuration",
                         children=[

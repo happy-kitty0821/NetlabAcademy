@@ -122,6 +122,8 @@ class CLISession(
     mode: CLIMode = CLIMode.USER_EXEC
     current_iface: Optional[str] = None
     current_vlan: Optional[int] = None
+    # Every VLAN of "vlan 10,20-25" (VLAN mode applies name/shutdown/state to each).
+    current_vlans: list = field(default_factory=list)
     current_line: Optional[str] = None  # e.g. "console 0", "vty 0 4"
     current_pool: Optional[str] = None  # "ip dhcp pool <name>"
     # ("telephony", 0), ("ephone-dn", n), ("ephone", n), ("dial-peer", n),
