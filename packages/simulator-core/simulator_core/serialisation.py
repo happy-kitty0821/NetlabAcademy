@@ -40,7 +40,7 @@ from simulator_core.events import (
 )
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
-    UDPProbe, VoiceMessage,
+    SipMessage, UDPProbe, VoiceMessage,
 )
 
 
@@ -198,6 +198,21 @@ def _voice_from_dict(d: dict[str, Any]) -> VoiceMessage:
                         seq=d.get("seq", 0))
 
 
+def _sip_to_dict(m: SipMessage) -> dict[str, Any]:
+    return {"method": m.method, "status": m.status, "cseq": m.cseq, "call_id": m.call_id,
+            "from_number": m.from_number, "from_name": m.from_name,
+            "to_number": m.to_number, "to_name": m.to_name, "media": _opt_ip(m.media),
+            "summary": m.summary}
+
+
+def _sip_from_dict(d: dict[str, Any]) -> SipMessage:
+    return SipMessage(method=d.get("method", ""), status=d.get("status", 0),
+                      cseq=d.get("cseq", ""), call_id=d.get("call_id", ""),
+                      from_number=d.get("from_number", ""), from_name=d.get("from_name", ""),
+                      to_number=d.get("to_number", ""), to_name=d.get("to_name", ""),
+                      media=_opt_ip_from(d.get("media")))
+
+
 # payload_type → (payload class, to_dict, from_dict); ICMP is the default.
 _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "dhcp": (DHCPMessage, _dhcp_to_dict, _dhcp_from_dict),
@@ -205,6 +220,7 @@ _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "syslog": (SyslogMessage, _syslog_to_dict, _syslog_from_dict),
     "udp": (UDPProbe, _udp_probe_to_dict, _udp_probe_from_dict),
     "voice": (VoiceMessage, _voice_to_dict, _voice_from_dict),
+    "sip": (SipMessage, _sip_to_dict, _sip_from_dict),
 }
 
 

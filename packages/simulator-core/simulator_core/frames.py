@@ -344,10 +344,60 @@ class VoiceMessage:
         return names.get(k, k)
 
 
+#: SIP response codes the call servers use, and their reason phrases.
+SIP_REASONS = {
+    100: "Trying", 180: "Ringing", 200: "OK", 404: "Not Found",
+    480: "Temporarily Unavailable", 481: "Call/Transaction Does Not Exist",
+    486: "Busy Here", 487: "Request Terminated", 603: "Decline",
+}
+
+
+@dataclass(frozen=True)
+class SipMessage:
+    """
+    SIP (UDP 5060) between two call servers over a SIP trunk.
+
+    A request has a ``method`` (INVITE, ACK, BYE, CANCEL); a response has
+    a ``status`` (180 Ringing, 200 OK, 486 Busy Here, ...) and ``cseq``,
+    the method it answers.  ``call_id`` ties the messages of one call
+    together.  ``from_*`` is the caller, ``to_*`` the called number (and,
+    in a response, its name).  ``media`` is the SDP connection address:
+    where the sender's phone wants the RTP voice packets.
+    """
+
+    method: str = ""
+    status: int = 0
+    cseq: str = ""
+    call_id: str = ""
+    from_number: str = ""
+    from_name: str = ""
+    to_number: str = ""
+    to_name: str = ""
+    media: Optional[IPv4Address] = None
+
+    PORT = 5060
+
+    @property
+    def is_request(self) -> bool:
+        return bool(self.method)
+
+    @property
+    def summary(self) -> str:
+        if self.method == "INVITE":
+            who = f"{self.from_name} <{self.from_number}>" if self.from_name else self.from_number
+            sdp = f" (voice at {self.media})" if self.media else ""
+            return f"INVITE sip:{self.to_number} from {who}{sdp}"
+        if self.method:
+            return f"{self.method} sip:{self.to_number}"
+        reason = SIP_REASONS.get(self.status, "")
+        sdp = f", voice at {self.media}" if self.media else ""
+        return f"SIP/2.0 {self.status} {reason} ({self.cseq}{sdp})"
+
+
 # Type alias for payloads carried inside an IPv4 packet.  DHCP, DNS and
 # syslog messages each stand for a UDP datagram carrying them.
 IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe,
-                    VoiceMessage]
+                    VoiceMessage, SipMessage]
 
 
 @dataclass(frozen=True)
@@ -405,6 +455,11 @@ class IPv4Packet:
     def voice(self) -> Optional[VoiceMessage]:
         """The telephony message (TFTP, Skinny, RTP) this packet carries, if any."""
         return self.payload if isinstance(self.payload, VoiceMessage) else None
+
+    @property
+    def sip(self) -> Optional[SipMessage]:
+        """The SIP message (a SIP trunk between call servers) this packet carries, if any."""
+        return self.payload if isinstance(self.payload, SipMessage) else None
 
     @property
     def icmp(self) -> Optional[ICMPMessage]:

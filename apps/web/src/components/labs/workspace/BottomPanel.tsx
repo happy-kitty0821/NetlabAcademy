@@ -261,7 +261,8 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
       )}
       {isPhone && !showConsole && (
         <div className="min-h-0 flex-1">
-          <PhonePanel sessionId={sessionId} deviceId={node.id} live={live?.devices[node.id]?.phone} />
+          <PhonePanel sessionId={sessionId} deviceId={node.id} live={live?.devices[node.id]?.phone}
+            hostname={String(node.data.hostname ?? node.id)} />
         </div>
       )}
       <div className={"min-h-0 flex-1" + (showConsole ? "" : " hidden")}>
@@ -331,7 +332,7 @@ function LabLogPane({ entries, running }: { entries: SyslogEntry[]; running: boo
   );
 }
 
-const PROTOCOLS = ["ARP", "ICMP", "UDP", "DHCP", "DNS", "Syslog", "TFTP", "SCCP", "RTP", "CDP", "STP"] as const;
+const PROTOCOLS = ["ARP", "ICMP", "UDP", "DHCP", "DNS", "Syslog", "TFTP", "SCCP", "SIP", "RTP", "CDP", "STP"] as const;
 const FRAME_EVENTS = new Set(["FrameTransmit", "FrameDropped"]);
 
 /** What an event did, in a word or two. */

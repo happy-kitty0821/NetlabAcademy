@@ -377,6 +377,8 @@ class Router:
                     self._send_routed(traceroute.port_unreachable(pkt))
                 elif pkt.voice is not None:
                     self.telephony.receive(pkt)
+                elif pkt.sip is not None:
+                    self.telephony.receive_sip(pkt)
                 return
 
         # Decrement TTL

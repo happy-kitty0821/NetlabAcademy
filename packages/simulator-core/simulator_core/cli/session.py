@@ -106,7 +106,8 @@ class CLISession(
     current_vlan: Optional[int] = None
     current_line: Optional[str] = None  # e.g. "console 0", "vty 0 4"
     current_pool: Optional[str] = None  # "ip dhcp pool <name>"
-    # ("telephony", 0), ("ephone-dn", n) or ("ephone", n) in VOICE_CONFIG
+    # ("telephony", 0), ("ephone-dn", n), ("ephone", n), ("dial-peer", n),
+    # ("voice-service", 0) or ("voice-sip", 0) in VOICE_CONFIG
     current_voice: Optional[tuple[str, int]] = None
     # Pending interactive input (IOS prompts that read the next line):
     #   "press_return"  — session ended; waiting for RETURN to start a new one
@@ -701,8 +702,11 @@ class CLISession(
             self.mode = CLIMode.GLOBAL_CONFIG
             self.current_pool = None
         elif self.mode == CLIMode.VOICE_CONFIG:
-            self.mode = CLIMode.GLOBAL_CONFIG
-            self.current_voice = None
+            if self.current_voice and self.current_voice[0] == "voice-sip":
+                self.current_voice = ("voice-service", 0)     # sip is under voice service
+            else:
+                self.mode = CLIMode.GLOBAL_CONFIG
+                self.current_voice = None
         elif self.mode == CLIMode.GLOBAL_CONFIG:
             self._log_config_exit()
             self.mode = CLIMode.PRIV_EXEC

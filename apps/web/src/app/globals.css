@@ -42,6 +42,17 @@
   --canvas-link:     #0969da;
   --canvas-active:   #0969da;
 
+  /* IP phone colour screen (the lab's phone panel): dark, like the consoles. */
+  --phone-screen:        #0d1117;
+  --phone-screen-raised: #161b22;
+  --phone-screen-line:   #30363d;
+  --phone-screen-fg:     #e6edf3;
+  --phone-screen-muted:  #8b949e;
+  --phone-screen-accent: #58a6ff;
+  --phone-screen-ok:     #3fb950;
+  --phone-screen-warn:   #d29922;
+  --phone-screen-danger: #f85149;
+
   /* Typography */
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
@@ -65,6 +76,15 @@
   --color-warn:          var(--status-warning);
   --color-danger:        var(--status-error);
   --color-terminal:      #010409;
+  --color-screen:        var(--phone-screen);
+  --color-screen-raised: var(--phone-screen-raised);
+  --color-screen-line:   var(--phone-screen-line);
+  --color-screen-fg:     var(--phone-screen-fg);
+  --color-screen-muted:  var(--phone-screen-muted);
+  --color-screen-accent: var(--phone-screen-accent);
+  --color-screen-ok:     var(--phone-screen-ok);
+  --color-screen-warn:   var(--phone-screen-warn);
+  --color-screen-danger: var(--phone-screen-danger);
 }
 
 /* ── Base reset ─────────────────────────────────────────────────── */
@@ -331,6 +351,14 @@
 }
 .phone-ring { animation: phoneRing 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .phone-ring { animation: none; } }
+
+/* A phone's line lamp blinks while a call rings in. */
+@keyframes phoneLamp {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.25; }
+}
+.phone-lamp { animation: phoneLamp 0.9s steps(2, jump-none) infinite; }
+@media (prefers-reduced-motion: reduce) { .phone-lamp { animation: none; } }
 
 /* A newly added item settles in (announcements, copied assignments). */
 @keyframes settleIn {

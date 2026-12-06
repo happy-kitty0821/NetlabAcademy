@@ -28,6 +28,10 @@ as much as signalling depends on the path to the router.
 Configuration changes reach a registered phone when it registers again
 (``restart`` / ``reset`` under ``ephone``, or ``reset all``), as on CME.
 
+A number that is not one of the router's ephone-dns but matches a
+``dial-peer voice ... voip`` goes over a SIP trunk to another call server
+(l3/sip_trunk.py).
+
 No host I/O, no socket imports.
 """
 
@@ -39,6 +43,7 @@ from ipaddress import IPv4Address
 from typing import TYPE_CHECKING, Optional
 
 from simulator_core.frames import IPv4Packet, VoiceMessage
+from simulator_core.l3.sip_trunk import SipTrunk, TrunkLeg
 
 if TYPE_CHECKING:
     from simulator_core.devices.router import Router
@@ -90,16 +95,17 @@ class Ephone:
 @dataclass
 class Call:
     id: int
-    caller: int                 # ephone tags
-    called: int
-    caller_dn: int              # ephone-dn tags
-    called_dn: int
-    state: str = "alerting"     # alerting | connected
+    caller: Optional[int]       # ephone tags (None: across the SIP trunk)
+    called: Optional[int]
+    caller_dn: Optional[int]    # ephone-dn tags
+    called_dn: Optional[int]
+    state: str = "alerting"     # trying (INVITE sent) | alerting | connected
     started: float = 0.0
     connected_at: Optional[float] = None
+    trunk: Optional[TrunkLeg] = None
 
 
-class TelephonyService:
+class TelephonyService(SipTrunk):
     """``telephony-service`` on one router (see the module docstring)."""
 
     def __init__(self, router: "Router") -> None:
@@ -115,6 +121,7 @@ class TelephonyService:
         self.ephones: dict[int, Ephone] = {}
         self.calls: dict[int, Call] = {}
         self._next_call = 1
+        self._init_trunk()
 
     # ------------------------------------------------------------------
     # Configuration
@@ -123,7 +130,7 @@ class TelephonyService:
     @property
     def configured(self) -> bool:
         """Anything to show in the running-config."""
-        return self.enabled or bool(self.dns) or bool(self.ephones)
+        return self.enabled or bool(self.dns) or bool(self.ephones) or self.trunk_configured
 
     def disable(self) -> None:
         """``no telephony-service``: every phone loses its registration."""
@@ -289,16 +296,20 @@ class TelephonyService:
         ephone.digits += digit
         dialled = ephone.digits
         numbers = {tag: dn.number for tag, dn in self.dns.items() if dn.number}
-        if not any(n.startswith(dialled) for n in numbers.values()):
-            ephone.digits = ""
-            self._send(ephone.ip, VoiceMessage("release", number=dialled,
-                                               reason="unassigned number"))
-            return
         exact = [tag for tag, n in numbers.items() if n == dialled]
         longer = [tag for tag, n in numbers.items() if n.startswith(dialled) and n != dialled]
+        # Numbers on other call servers (dial-peers, l3/sip_trunk.py).
+        remote, remote_pending = self.match_dial_peers(dialled)
         if exact and not longer:
             ephone.digits = ""
             self._place_call(ephone, exact[0])
+        elif remote and not longer and not remote_pending:
+            ephone.digits = ""
+            self._place_trunk_call(ephone, remote[0], dialled.rstrip("#"))
+        elif not exact and not longer and not remote and not remote_pending:
+            ephone.digits = ""
+            self._send(ephone.ip, VoiceMessage("release", number=dialled,
+                                               reason="unassigned number"))
 
     def _place_call(self, caller: Ephone, dn_tag: int) -> None:
         caller_dn_tag = self.lines_of(caller)[0][1].tag
@@ -328,6 +339,9 @@ class TelephonyService:
     def _answer(self, ephone: Ephone, call_id: int) -> None:
         call = self.calls.get(call_id)
         if call is None or call.called != ephone.tag or call.state != "alerting":
+            return
+        if call.trunk is not None:
+            self._trunk_answer(ephone, call)
             return
         caller = self.ephones.get(call.caller)
         if caller is None or not caller.registered:
@@ -367,8 +381,10 @@ class TelephonyService:
         ephone.call_id = None
         if call is None:
             return
+        if call.trunk is not None:
+            self._trunk_end(call, reason)        # the far side is another call server
         other_tag = call.called if call.caller == ephone.tag else call.caller
-        other = self.ephones.get(other_tag)
+        other = self.ephones.get(other_tag) if other_tag is not None else None
         if other is not None and other.call_id == call.id:
             other.call_id = None
             if self._idle_after_release(call, other):
@@ -378,7 +394,7 @@ class TelephonyService:
         if tell_self and self._idle_after_release(call, ephone):
             ephone.offhook = False
         if tell_self and ephone.registered:
-            self._send(ephone.ip, VoiceMessage("release", call_id=call.id, reason=reason))
+            self._release_phone(ephone, call, reason)
 
     # ------------------------------------------------------------------
     # Lab time
@@ -392,7 +408,7 @@ class TelephonyService:
                 had_call = ephone.call_id is not None
                 self._unregister(ephone, abnormal=True)
                 sent = sent or had_call
-        return sent
+        return self._trunk_tick(now) or sent
 
     def _drop(self, ephone: Ephone, kind: str) -> None:
         """Tell a registered phone to register again, and forget it."""

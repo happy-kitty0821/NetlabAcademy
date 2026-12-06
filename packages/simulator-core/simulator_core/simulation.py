@@ -1967,8 +1967,9 @@ class Simulation:
         """Routers running telephony-service drop phones they no longer hear."""
         sent = False
         for device_id, router in sorted(self._routers.items()):
-            if device_id not in self._offline and router.telephony.ephones:
-                sent = router.telephony.tick(self._lab_time) or sent
+            tel = router.telephony
+            if device_id not in self._offline and (tel.ephones or tel.calls):
+                sent = tel.tick(self._lab_time) or sent
         if sent:
             self.run()
 
