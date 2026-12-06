@@ -42,6 +42,12 @@ from simulator_core.cli.traceroute import traceroute_cmd
 from simulator_core.cli.switching import _errdisable_tree, _mac_table_tree, _port_security_tree
 
 
+# Interface commands only a switch port has.
+_SWITCH_ONLY_IFACE = frozenset({
+    "switchport", "spanning-tree", "channel-group", "channel-protocol", "storm-control",
+})
+
+
 class CommandTrees:
     """The command tree of every CLI mode (user, privileged, global, (mixed into ``CLISession``)."""
 
@@ -391,6 +397,16 @@ class CommandTrees:
         ]
 
     def _iface_tree(self) -> list[Cmd]:
+        tree = self._iface_tree_common()
+        if self._is_router_device():
+            # A router's ports are routed: no switchport, spanning-tree,
+            # EtherChannel or storm control (IOS: "% Invalid input").
+            tree = [c for c in tree if c.keyword not in _SWITCH_ONLY_IFACE]
+            no = next(c for c in tree if c.keyword == "no")
+            no.children = [c for c in no.children if c.keyword not in _SWITCH_ONLY_IFACE]
+        return tree
+
+    def _iface_tree_common(self) -> list[Cmd]:
         return [
             Cmd("ip",          "Interface IP commands",
                 children=[
