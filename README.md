@@ -65,7 +65,9 @@ routers and PCs from an IOS-style console, all in the browser.
 ### Platform
 
 - JWT authentication with persistent users and **Admin / Instructor / Student** roles, enforced by the API
-- Admin user management
+- Admin user management, with email invitations (the user sets their own password from a one-time link) and a resend button
+- Forgot password: a one-time reset link by email, valid for an hour
+- Administrators' **Email** page (`/admin/email`): delivery set-up, a test email and the log of recent emails
 - Labs dashboard and sample labs
 
 ---
@@ -163,6 +165,13 @@ CPU and memory, each API process, and charts of labs, people, CPU and memory
 over the last hour to the last 90 days. The API saves a sample every minute
 in the database (`USAGE_SAMPLE_SECONDS`, `0` turns it off) and keeps
 `USAGE_KEEP_DAYS` days (90).
+
+Invitations and password resets are sent by email. Until a mail server is
+set in `services/api/.env`, they are printed in the API's console instead.
+To send them for real, set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`,
+`EMAIL_HOST`, `EMAIL_PORT` (STARTTLS, usually 587), `EMAIL_HOST_USER`,
+`EMAIL_HOST_PASSWORD` and `DEFAULT_FROM_EMAIL`, and `FRONTEND_URL` to the
+address people open the site at (the links in the emails use it).
 
 Options: `--skip-pull`, `--skip-frontend-build`, `--skip-migrate`,
 `--lab-workers N`.

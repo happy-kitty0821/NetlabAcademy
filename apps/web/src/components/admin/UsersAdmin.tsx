@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BookOpen, Plus, Search, ShieldAlert, Shuffle, UserCheck, UserX, Users, X,
+  BookOpen, Plus, Search, Send, ShieldAlert, Shuffle, UserCheck, UserX, Users, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
@@ -30,6 +30,7 @@ import {
   errorText,
   fieldErrors,
   listUsers,
+  resendInvite,
   updateUser,
   type BulkSkip,
   type UserFilters,
@@ -78,6 +79,22 @@ function skippedLines(skipped: BulkSkip[]): string[] {
 }
 
 interface Notice { kind: "ok" | "error"; text: string; details?: string[] }
+
+/** What happened to an invitation email, for the notice. */
+function inviteSent(email: string, status: "queued" | "sent" | "failed" | undefined): Notice {
+  if (status === "failed") {
+    return { kind: "error", text: `The invitation to ${email} could not be sent. Check the Email page, then use Resend.` };
+  }
+  return { kind: "ok", text: `Invitation sent to ${email}.` };
+}
+
+function createdNotice(created: AdminUser & { invite_email_status?: "queued" | "sent" | "failed" }): Notice {
+  if (created.invite_email_status) {
+    const sent = inviteSent(created.email, created.invite_email_status);
+    return { ...sent, text: `Created ${created.email} (${created.role}). ${sent.text}` };
+  }
+  return { kind: "ok", text: `Created ${created.email} (${created.role}).` };
+}
 
 export function UsersAdmin() {
   const { user: me, isLoading: authLoading } = useAuth();
@@ -165,6 +182,19 @@ export function UsersAdmin() {
       setNotice({ kind: "ok", text: `Updated ${updated.email}.` });
     } catch (err) {
       setNotice({ kind: "error", text: `Could not update ${target.email}: ${errorText(err)}` });
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function resend(target: AdminUser) {
+    setSavingId(target.id);
+    setNotice(null);
+    try {
+      const res = await resendInvite(target.id);
+      setNotice(inviteSent(target.email, res.email_status));
+    } catch (err) {
+      setNotice({ kind: "error", text: `Could not resend the invitation to ${target.email}: ${errorText(err)}` });
     } finally {
       setSavingId(null);
     }
@@ -294,7 +324,7 @@ export function UsersAdmin() {
         <CreateUserForm
           onCreated={(created) => {
             setShowCreate(false);
-            setNotice({ kind: "ok", text: `Created ${created.email} (${created.role}).` });
+            setNotice(createdNotice(created));
             void load();
           }}
         />
@@ -449,6 +479,14 @@ export function UsersAdmin() {
                           >
                             {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                           </select>
+                          {u.status === "invited" && (
+                            <button
+                              type="button" disabled={busy} onClick={() => void resend(u)}
+                              className="mt-1 flex items-center gap-1 text-xs font-medium text-accent hover:underline disabled:opacity-60"
+                            >
+                              <Send size={11} aria-hidden="true" /> Resend invite
+                            </button>
+                          )}
                         </td>
                         <td className="py-2.5 pr-3">
                           <CourseChips user={u} />
@@ -540,8 +578,11 @@ function CourseChips({ user }: { user: AdminUser }) {
   );
 }
 
-function CreateUserForm({ onCreated }: { onCreated: (user: AdminUser) => void }) {
+type CreatedUser = Awaited<ReturnType<typeof createUser>>;
+
+function CreateUserForm({ onCreated }: { onCreated: (user: CreatedUser) => void }) {
   const [form, setForm] = useState({ email: "", first_name: "", last_name: "", role: "instructor" as Role, password: "" });
+  const [invite, setInvite] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -555,7 +596,8 @@ function CreateUserForm({ onCreated }: { onCreated: (user: AdminUser) => void })
     setErrors({});
     setFormError(null);
     try {
-      onCreated(await createUser(form));
+      const { password, ...rest } = form;
+      onCreated(await createUser(invite ? { ...rest, invite: true } : { ...rest, password }));
     } catch (err) {
       const fields = fieldErrors(err);
       setErrors(fields);
@@ -580,15 +622,41 @@ function CreateUserForm({ onCreated }: { onCreated: (user: AdminUser) => void })
                 {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
               </select>
             </div>
-            <Input
-              label="Temporary password" id="new-password" type="password" autoComplete="new-password"
-              required value={form.password} onChange={set("password")} error={errors.password}
-              hint="Share it with the user privately; at least 8 characters, not too common."
-            />
           </div>
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-medium text-fg-muted uppercase tracking-wide">Password</legend>
+            <div className="flex flex-col gap-2 sm:flex-row sm:gap-5">
+              <label className="flex items-start gap-2 text-sm text-fg">
+                <input type="radio" name="new-password-mode" checked={invite} onChange={() => setInvite(true)} className="mt-0.5" />
+                <span>
+                  Email an invitation
+                  <span className="block text-xs text-fg-muted">They choose their own password from a link valid for 7 days.</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-sm text-fg">
+                <input type="radio" name="new-password-mode" checked={!invite} onChange={() => setInvite(false)} className="mt-0.5" />
+                <span>
+                  Set a password
+                  <span className="block text-xs text-fg-muted">You share it with them yourself.</span>
+                </span>
+              </label>
+            </div>
+            {!invite && (
+              <div className="sm:w-1/2 sm:pr-1.5">
+                <Input
+                  label="Temporary password" id="new-password" type="password" autoComplete="new-password"
+                  required value={form.password} onChange={set("password")} error={errors.password}
+                  hint="Share it with the user privately; at least 8 characters, not too common."
+                />
+              </div>
+            )}
+            {invite && errors.password && <p role="alert" className="text-xs text-danger">{errors.password}</p>}
+          </fieldset>
           {formError && <p role="alert" className="text-xs text-danger">{formError}</p>}
           <div className="flex justify-end">
-            <Button type="submit" loading={submitting} disabled={submitting}>Create account</Button>
+            <Button type="submit" loading={submitting} disabled={submitting}>
+              {invite ? "Create and send invitation" : "Create account"}
+            </Button>
           </div>
         </form>
       </CardBody>

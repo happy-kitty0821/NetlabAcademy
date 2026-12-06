@@ -1,0 +1,5 @@
+{% extends "mailer/base.html" %}
+{% block content %}
+<p style="margin-top:0;">This is a test email from {{ site_name }}, sent by {{ sent_by }}.</p>
+<p>If you can read it, the platform can send email: invitations and password resets will arrive.</p>
+{% endblock %}

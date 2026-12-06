@@ -1,0 +1,4 @@
+{% autoescape off %}This is a test email from {{ site_name }}, sent by {{ sent_by }}.
+
+If you can read it, the platform can send email: invitations and password resets will arrive.
+{% endautoescape %}

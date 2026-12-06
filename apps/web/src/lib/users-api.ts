@@ -65,17 +65,27 @@ export function bulkSetStatus(userIds: string[], status: "active" | "suspended")
   });
 }
 
+/**
+ * Create an account: with a password the administrator shares, or with
+ * `invite: true` (no password) to email the user a link to set their own.
+ */
 export async function createUser(data: {
   email: string;
   first_name: string;
   last_name: string;
   role: Role;
-  password: string;
-}): Promise<AdminUser> {
-  return apiFetch<AdminUser>("/users/", {
+  password?: string;
+  invite?: boolean;
+}): Promise<AdminUser & { invite_email_status?: "queued" | "sent" | "failed" }> {
+  return apiFetch("/users/", {
     method: "POST",
     body: JSON.stringify(data),
   });
+}
+
+/** Email an invited account its invitation again; the previous link stops working. */
+export function resendInvite(id: string): Promise<{ email_status: "queued" | "sent" | "failed" }> {
+  return apiFetch(`/users/${id}/invite/`, { method: "POST" });
 }
 
 /** Human-readable message from an API error (field errors included). */

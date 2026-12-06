@@ -1,0 +1,9 @@
+{% extends "mailer/base.html" %}
+{% block content %}
+<p style="margin-top:0;">Hello{% if first_name %} {{ first_name }}{% endif %},</p>
+<p>{% if invited_by %}{{ invited_by }} has invited you{% else %}You have been invited{% endif %} to {{ site_name }} as {{ role }}.
+   Set your password to activate your account.</p>
+{% include "mailer/button.html" with label="Set your password" %}
+<p>The link works once and expires in {{ valid_days }} days. Your sign-in email is <strong>{{ email }}</strong>.</p>
+{% endblock %}
+{% block footer %}If you were not expecting this invitation, you can ignore this email.{% endblock %}

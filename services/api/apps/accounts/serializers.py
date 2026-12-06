@@ -257,16 +257,54 @@ class BulkStatusSerializer(serializers.Serializer):
 
 
 class AdminUserCreateSerializer(serializers.ModelSerializer):
-    """An administrator creates an account with any role (e.g. instructors)."""
+    """
+    An administrator creates an account with any role (e.g. instructors):
+    either with a password they share themselves, or with ``invite: true``
+    (no password), which creates it as "invited" and emails the user a
+    link to set their own password (apps.accounts.tokens).
+    """
 
-    password = serializers.CharField(write_only=True, validators=[validate_password])
+    password = serializers.CharField(write_only=True, required=False, allow_blank=True,
+                                     trim_whitespace=False)
+    invite = serializers.BooleanField(write_only=True, required=False, default=False)
 
     class Meta:
         model = User
-        fields = ["id", "email", "first_name", "last_name", "role", "status", "password"]
+        fields = ["id", "email", "first_name", "last_name", "role", "status", "password", "invite"]
         read_only_fields = ["id"]
 
+    def validate(self, attrs):
+        password = attrs.get("password") or ""
+        if attrs.get("invite"):
+            if password:
+                raise serializers.ValidationError(
+                    {"password": "Leave the password empty: the user sets it from the invitation."})
+            attrs["status"] = AccountStatus.INVITED
+        else:
+            if not password:
+                raise serializers.ValidationError(
+                    {"password": "Enter a password, or send an invitation instead."})
+            try:
+                validate_password(password)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"password": list(exc.messages)})
+        return attrs
+
     def create(self, validated_data):
-        user = User.objects.create_user(**validated_data)
+        validated_data.pop("invite", None)
+        password = validated_data.pop("password", "") or None
+        user = User.objects.create_user(password=password, **validated_data)
         UserProfile.objects.get_or_create(user=user)
         return user
+
+
+class EmailSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class AccountLinkSerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=200, trim_whitespace=True)
+
+
+class AccountLinkPasswordSerializer(AccountLinkSerializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
