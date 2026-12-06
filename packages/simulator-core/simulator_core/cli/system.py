@@ -561,9 +561,10 @@ class SystemCommands:
             lines += _iface_config_lines(device, name, iface, switch.stp if switch else None,
                                          switch.port_security_config(name) if switch else None,
                                          switch=switch)
-        if router is not None and router.routing_table.static_routes:
+        route_owner = self._route_owner()
+        if route_owner is not None and route_owner.routing_table.static_routes:
             lines.append("!")
-            for r in router.routing_table.static_routes:
+            for r in route_owner.routing_table.static_routes:
                 target = " ".join(
                     part for part in (
                         _long_name(r.exit_interface) if r.exit_interface else "",

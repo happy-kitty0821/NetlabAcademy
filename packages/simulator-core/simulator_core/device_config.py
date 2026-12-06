@@ -292,6 +292,7 @@ class DeviceConfig:
     no_ip_domain_lookup: bool = False
     ip_domain_name: str = ""
     ip_default_gateway: str = ""    # L2 switch management default gateway
+    ip_routing: bool = False        # multilayer switch: "ip routing" (routers always route)
     hostname_override: str = ""    # set by 'hostname' command
 
     # Set when the student leaves configuration mode; cleared by saving
@@ -395,6 +396,8 @@ class DeviceConfig:
             lines.append("no ip domain-lookup")
         if self.ip_domain_name:
             lines.append(f"ip domain-name {self.ip_domain_name}")
+        if self.ip_routing:
+            lines.append("ip routing")
         if self.ip_default_gateway:
             lines.append(f"ip default-gateway {self.ip_default_gateway}")
 

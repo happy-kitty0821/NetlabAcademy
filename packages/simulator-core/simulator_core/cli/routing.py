@@ -113,7 +113,7 @@ class RoutingCommands:
         network = self._parse_network_and_mask(net_str, mask_str)
         if network is None:
             return "%Inconsistent address and mask"
-        router = self._get_router()
+        router = self._route_owner()
         if router is None:
             return "% ip route is only available on router devices."
         from ipaddress import IPv4Address
@@ -147,11 +147,37 @@ class RoutingCommands:
         network = self._parse_network_and_mask(net_str, mask_str)
         if network is None:
             return f"% Invalid network or mask: {net_str} {mask_str}"
-        router = self._get_router()
+        router = self._route_owner()
         if router is None:
             return "% ip route is only available on router devices."
         if not router.routing_table.remove_static_route(network):
             return f"% Route {network} not found."
+        return ""
+
+    def _route_owner(self):
+        """The router, or a multilayer switch (Catalyst 9500): whoever keeps routes."""
+        router = self._get_router()
+        if router is not None:
+            return router
+        device = self.simulation.topology.devices.get(self.device_id)
+        if device is not None and device.supports_l3_routing:
+            try:
+                return self.simulation.get_switch(self.device_id)
+            except KeyError:
+                return None
+        return None
+
+    def _cmd_ip_routing(self, tokens: list[str], on: bool) -> str:
+        """
+        [no] ip routing.  A router always routes; a multilayer switch routes
+        between its SVIs only with "ip routing" (off at first, as in labs).
+        """
+        device = self.simulation.topology.devices.get(self.device_id)
+        if device is None or self._get_router() is not None:
+            return ""
+        if not device.supports_l3_routing:
+            return "% IP routing is not supported on this switch."
+        device.config.ip_routing = on
         return ""
 
     def _cmd_ip_default_gateway(self, tokens: list[str]) -> str:
@@ -290,10 +316,19 @@ class RoutingCommands:
         classful "is subnetted" / "is variably subnetted" headers, entries in
         address order, full interface names.
         """
-        try:
-            router = self.simulation.get_router(self.device_id)
-        except KeyError:
+        router = self._route_owner()
+        if router is None:
             return "% show ip route is only available on router devices."
+        if not getattr(router, "routing_enabled", True):
+            # A multilayer switch without "ip routing" is a host: IOS shows
+            # its default gateway instead of a routing table.
+            gw = self._get_config().ip_default_gateway
+            return "\n".join([
+                f"Default gateway is {gw or 'not set'}",
+                "",
+                "Host               Gateway           Last Use    Total Uses  Interface",
+                "ICMP redirect cache is empty",
+            ])
         from ipaddress import IPv4Address as _Addr, IPv4Network as _Net
         from simulator_core.l3.routing import RouteSource
 

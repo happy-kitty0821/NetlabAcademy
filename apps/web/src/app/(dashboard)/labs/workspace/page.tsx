@@ -622,6 +622,7 @@ export default function WorkspacePage() {
       : entry.icon === "cucm"   ? `CUCM-${count + 1}`
       : entry.icon === "phone"  ? `Phone-${count + 1}`
       : entry.icon === "router" ? `R${count + 1}`
+      : entry.icon === "switch-l3" ? `MLS${count + 1}`
       : `SW${count + 1}`;
 
     const newNode: DeviceNode = {
