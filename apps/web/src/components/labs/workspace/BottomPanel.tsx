@@ -261,7 +261,8 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
       )}
       {isPhone && !showConsole && (
         <div className="min-h-0 flex-1">
-          <PhonePanel sessionId={sessionId} deviceId={node.id} live={live?.devices[node.id]?.phone} />
+          <PhonePanel sessionId={sessionId} deviceId={node.id} live={live?.devices[node.id]?.phone}
+            hostname={String(node.data.hostname ?? node.id)} />
         </div>
       )}
       <div className={"min-h-0 flex-1" + (showConsole ? "" : " hidden")}>
