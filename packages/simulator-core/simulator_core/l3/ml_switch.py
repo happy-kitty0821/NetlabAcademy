@@ -20,6 +20,10 @@ like a router whose interfaces are the VLANs.
   client's broadcast is sent on to each helper with giaddr set to the
   interface's address; the server's answer to giaddr is broadcast back out
   of that interface.
+* DHCP server (``ip dhcp pool``, the IOS engine in l3/dhcp.py): a client
+  on an SVI or routed port whose subnet has a pool is answered there, as
+  are requests relayed to one of the switch's addresses.  As on a router,
+  a local pool takes precedence over the helper addresses.
 
 Mixed into :class:`simulator_core.devices.switch.Switch`; a switch without
 ``supports_l3_routing`` (a 2960) never routes.
@@ -195,7 +199,7 @@ class L3Switching:
     def _l3_local(self, time: int, pkt: IPv4Packet) -> None:
         """A packet for another of the switch's SVI addresses."""
         if pkt.dhcp is not None:
-            self.l3_dhcp_reply(pkt)
+            self.l3_dhcp_unicast(pkt)
             return
         if pkt.udp_probe is not None:
             from simulator_core.l3.traceroute import port_unreachable
@@ -230,41 +234,85 @@ class L3Switching:
     # DHCP relay (ip helper-address)
     # ------------------------------------------------------------------
 
-    def l3_dhcp_relay(self, frame: EthernetFrame, svi) -> bool:
+    @property
+    def supports_dhcp_server(self) -> bool:
+        """A multilayer switch can serve and relay DHCP (a 2960 cannot)."""
+        return bool(self._device.supports_l3_routing)
+
+    def l3_dhcp_broadcast(self, frame: EthernetFrame, svi, vlan: int) -> None:
         """
-        A client's DHCP broadcast heard on *svi* (an SVI or routed port with
-        helper addresses): relay it to each helper.  True if relayed.
+        A client's DHCP broadcast heard on *svi* (an SVI or routed port):
+        answer it from a pool for the interface's subnet, or relay it to the
+        interface's helper addresses.
         """
         pkt = frame.payload
-        if not (self.routing_enabled and svi.helper_addresses
-                and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+        if not (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(pkt, IPv4Packet) and pkt.dst == _LIMITED_BROADCAST):
-            return False
+            return
         msg = pkt.dhcp
         if msg is None or not msg.from_client or msg.giaddr != _ZERO_IP:
-            return False
+            return
+        own = svi.ip_config.address
+        if self.dhcp.enabled and self.dhcp.pool_for(own) is not None:
+            reply = self._dhcp_answer(msg, own, own)
+            if reply is not None:
+                self._dhcp_broadcast(svi, vlan, reply)
+            return
+        if self.routing_enabled and svi.helper_addresses and self.dhcp.enabled:
+            self._dhcp_relay(msg, svi)
+
+    def _dhcp_answer(self, msg: DHCPMessage, segment: IPv4Address,
+                     server_id: IPv4Address) -> Optional[DHCPMessage]:
+        """What the switch's DHCP server answers to *msg* (None: nothing)."""
+        from simulator_core.l3.dhcp import addresses_in_use
+        return self.dhcp.handle(msg, segment, server_id, self.own_ips(),
+                                addresses_in_use(self._sim, msg.client_mac),
+                                self._sim.lab_time)
+
+    def _dhcp_relay(self, msg: DHCPMessage, svi) -> None:
+        """Send a client's message on to each helper address of *svi*."""
         relayed = replace(msg, giaddr=svi.ip_config.address)
         for helper in svi.helper_addresses:
             self._mgmt_send(IPv4Packet(src=None, dst=IPv4Address(helper),
                                        protocol=IPv4Packet.PROTOCOL_UDP, ttl=255,
                                        payload=relayed))
-        return True
 
-    def l3_dhcp_reply(self, pkt: IPv4Packet) -> None:
+    def l3_dhcp_unicast(self, pkt: IPv4Packet) -> None:
         """
-        A server's answer to a request this switch relayed: broadcast it out
-        of the interface whose address is the message's giaddr.
+        DHCP sent to one of the switch's addresses: a request relayed to its
+        pools (answered to the relay's giaddr), a client's release, or a
+        server's answer to a request this switch relayed (broadcast out of
+        the interface whose address is giaddr).
         """
         msg: DHCPMessage = pkt.dhcp
-        if msg.from_client or msg.giaddr == _ZERO_IP or not self.routing_enabled:
+        if not self.dhcp.enabled:
+            return
+        if msg.from_client:
+            if msg.giaddr != _ZERO_IP:
+                segment = msg.giaddr
+            elif msg.msg_type == DHCPMessage.RELEASE and msg.ciaddr != _ZERO_IP:
+                segment = msg.ciaddr
+            else:
+                return
+            reply = self._dhcp_answer(msg, segment, pkt.dst)
+            if reply is not None and msg.giaddr != _ZERO_IP:
+                self._mgmt_send(IPv4Packet(src=pkt.dst, dst=msg.giaddr,
+                                           protocol=IPv4Packet.PROTOCOL_UDP, ttl=255,
+                                           payload=reply))
+            return
+        if msg.giaddr == _ZERO_IP or not self.routing_enabled:
             return
         for vlan, iface in self._mgmt_svis():
             if iface.ip_config.address == msg.giaddr:
-                out = IPv4Packet(src=iface.ip_config.address, dst=_LIMITED_BROADCAST,
-                                 protocol=IPv4Packet.PROTOCOL_UDP, ttl=255, payload=msg)
-                self._svi_send(self._sim.clock + 1, EthernetFrame(
-                    src_mac=iface.mac, dst_mac=BROADCAST_MAC,
-                    ethertype=EthernetFrame.ETHERTYPE_IPV4, payload=out,
-                    frame_id=self._frame_id(),
-                ), vlan)
+                self._dhcp_broadcast(iface, vlan, msg)
                 return
+
+    def _dhcp_broadcast(self, iface, vlan: int, msg: DHCPMessage) -> None:
+        """Send *msg* to 255.255.255.255 out of SVI or routed port *iface*."""
+        out = IPv4Packet(src=iface.ip_config.address, dst=_LIMITED_BROADCAST,
+                         protocol=IPv4Packet.PROTOCOL_UDP, ttl=255, payload=msg)
+        self._svi_send(self._sim.clock + 1, EthernetFrame(
+            src_mac=iface.mac, dst_mac=BROADCAST_MAC,
+            ethertype=EthernetFrame.ETHERTYPE_IPV4, payload=out,
+            frame_id=self._frame_id(),
+        ), vlan)

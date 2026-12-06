@@ -540,9 +540,10 @@ class SystemCommands:
             lines += snooping_global_lines(switch)
             lines.append("!")
         router = self._get_router()
-        if router is not None:
+        dhcp_owner = self._dhcp_owner()
+        if dhcp_owner is not None:
             from simulator_core.cli.dhcp import dhcp_running_config
-            lines += dhcp_running_config(router)
+            lines += dhcp_running_config(dhcp_owner)
         if switch is not None:
             from simulator_core.cli.vtp import vtp_running_config
             lines += vtp_running_config(switch)

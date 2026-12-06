@@ -102,3 +102,21 @@ class MultilayerSwitchTests(TestCase):
         self.assertTrue(port.is_routed_port)
         self.assertEqual(str(port.ip_config.address), "10.0.99.1")
         self.assertEqual(device.interfaces["Vlan10"].helper_addresses, ["10.0.99.2"])
+
+    def test_dhcp_pool_serves_and_survives_stop_and_start(self):
+        for command in ["configure terminal", "ip dhcp excluded-address 10.0.10.1 10.0.10.99",
+                        "ip dhcp pool PCS", "network 10.0.10.0 255.255.255.0",
+                        "default-router 10.0.10.1", "end", "write memory"]:
+            self.assertNotIn("%", self.cli("mls", command), command)
+        self.assertIn("10.0.10.100", self.cli("pc1", "ipconfig /renew"))
+        self.assertIn("10.0.10.100", self.cli("mls", "show ip dhcp binding"))
+        saved = self.client.get(f"{self.base}/configs/").json()["devices"]["mls"]
+        self.assertIn("ip dhcp pool PCS\n network 10.0.10.0 255.255.255.0", saved["startup_config"])
+        doc = {**TOPOLOGY, "nodes": [{**n, "config": saved} if n["id"] == "mls" else n
+                                     for n in TOPOLOGY["nodes"]]}
+        res = self.client.post("/api/v1/labs/simulations/", doc, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        sid = res.json()["id"]
+        self.addCleanup(adapter.delete_session, sid)
+        switch = adapter._sessions[sid].simulation.get_switch("mls")
+        self.assertIn("PCS", switch.dhcp.pools)

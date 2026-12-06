@@ -144,14 +144,21 @@ class DhcpCommands:
                 handler=lambda s, t: s._cmd_end(t)),
         ]
 
-    def _current_pool(self) -> Optional[DHCPPool]:
+    def _dhcp_owner(self):
+        """The router, or the multilayer switch, whose DHCP server this CLI configures."""
         router = self._get_router()
+        if router is not None:
+            return router
+        return self._get_switch() if self._is_l3_switch() else None
+
+    def _current_pool(self) -> Optional[DHCPPool]:
+        router = self._dhcp_owner()
         if router is None or self.current_pool is None:
             return None
         return router.dhcp.pools.get(self.current_pool)
 
     def _cmd_dhcp_pool(self, tokens: list[str]) -> str:
-        router = self._get_router()
+        router = self._dhcp_owner()
         if router is None:
             return _NOT_ROUTER
         if len(tokens) < 4:
@@ -162,7 +169,7 @@ class DhcpCommands:
         return ""
 
     def _cmd_no_dhcp_pool(self, tokens: list[str]) -> str:
-        router = self._get_router()
+        router = self._dhcp_owner()
         if router is None:
             return _NOT_ROUTER
         if len(tokens) < 5:
@@ -172,7 +179,7 @@ class DhcpCommands:
         return ""
 
     def _cmd_dhcp_excluded(self, tokens: list[str], negate: bool) -> str:
-        router = self._get_router()
+        router = self._dhcp_owner()
         if router is None:
             return _NOT_ROUTER
         base = 4 if negate else 3
@@ -196,7 +203,7 @@ class DhcpCommands:
         return ""
 
     def _cmd_service_dhcp(self, enabled: bool) -> str:
-        router = self._get_router()
+        router = self._dhcp_owner()
         if router is None:
             return "" if enabled else _NOT_ROUTER
         router.dhcp.enabled = enabled
@@ -225,7 +232,7 @@ class DhcpCommands:
             first = int(net_str.split(".")[0])
             prefix = 8 if first < 128 else 16 if first < 192 else 24
         network = IPv4Network(f"{net_str}/{prefix}", strict=False)
-        router = self._get_router()
+        router = self._dhcp_owner()
         for other in router.dhcp.pools.values():
             if other is not pool and other.network == network:
                 return f"% {network.network_address} / {network.netmask} is already in use by pool {other.name}"
@@ -340,7 +347,7 @@ class DhcpCommands:
     # ------------------------------------------------------------------
 
     def _dhcp_server(self):
-        router = self._get_router()
+        router = self._dhcp_owner()
         if router is None:
             return None
         router.dhcp.expire(self.simulation.lab_time)
@@ -512,7 +519,7 @@ class DhcpCommands:
 
 
 def dhcp_running_config(router) -> list[str]:
-    """The router's DHCP lines of the running-config, in IOS order."""
+    """The DHCP lines of the running-config (router or multilayer switch), in IOS order."""
     server = router.dhcp
     lines: list[str] = []
     if not server.enabled:

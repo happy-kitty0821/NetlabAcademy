@@ -120,6 +120,9 @@ class Switch(L3Switching):
         # switchport port-security, per port (created on first use).
         self._psec: dict[str, PortSecurity] = {}
 
+        # DHCP server ("ip dhcp pool"): a multilayer switch only.
+        from simulator_core.l3.dhcp import DHCPServer
+        self.dhcp = DHCPServer()
         # DHCP snooping and dynamic ARP inspection.
         self.snooping = DHCPSnooping()
         self.dai = ArpInspection()
@@ -1497,15 +1500,18 @@ class Switch(L3Switching):
                 self._mgmt_unblock(arp.sender_ip, arp.sender_mac)
             return frame.dst_mac == svi.mac
 
-        if frame.dst_mac.is_broadcast and svi.helper_addresses:
-            # DHCP relay ("ip helper-address"); the broadcast is still flooded.
-            self.l3_dhcp_relay(frame, svi)
+        if frame.dst_mac.is_broadcast and self.supports_dhcp_server:
+            # DHCP server or relay ("ip dhcp pool", "ip helper-address");
+            # the broadcast is still flooded.
+            self.l3_dhcp_broadcast(frame, svi, vlan)
         if frame.dst_mac != svi.mac:
             return False
-        if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+        if (self.supports_dhcp_server and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet) and frame.payload.dhcp is not None
                 and frame.payload.dst == own_ip):
-            self.l3_dhcp_reply(frame.payload)   # a server answering our relay
+            # A relayed request for our pools, a release, or a server
+            # answering our relay.
+            self.l3_dhcp_unicast(frame.payload)
             return True
         if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet) and frame.payload.dst != own_ip):
