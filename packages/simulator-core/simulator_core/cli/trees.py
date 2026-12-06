@@ -540,7 +540,9 @@ class CommandTrees:
                     Cmd("nonegotiate", "Device will not engage in negotiation protocol on this interface",
                         handler=lambda s, t: s._cmd_switchport_nonegotiate(t, True)),
                     _port_security_tree(negate=False),
-                ]),
+                ],
+                # Bare "switchport": a routed port becomes a switch port again.
+                handler=lambda s, t: s._cmd_switchport(t)),
             Cmd("spanning-tree", "Spanning tree configuration",
                 children=[
                     Cmd("portfast",    "Enable PortFast on this interface",
@@ -746,6 +748,11 @@ class CommandTrees:
                 children=[
                     Cmd("brief", "VTP management domain status",
                         handler=lambda s, t: s._cmd_show_vlan_brief(t)),
+                    Cmd("internal", "VLAN internal usage",
+                        children=[
+                            Cmd("usage", "VLAN internal usage",
+                                handler=lambda s, t: s._cmd_show_vlan_internal(t)),
+                        ]),
                 ],
                 handler=lambda s, t: s._cmd_show_vlan(t)),
             Cmd("cdp",         "CDP information",

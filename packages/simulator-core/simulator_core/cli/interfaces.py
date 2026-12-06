@@ -213,6 +213,9 @@ class InterfaceCommands:
             net = IPv4Network(cidr, strict=False).network_address
             return f"% {net} overlaps with {_long_name(overlap)}"
         iface = self._get_current_iface()
+        if iface is not None and iface.is_physical_switchport and self._is_l3_switch():
+            from simulator_core.cli.dhcp import L2_LINK
+            return L2_LINK      # "no switchport" first makes it a routed port
         if iface is not None and iface.is_subinterface and iface.dot1q_vlan is None:
             return ("% Configuring IP routing on a LAN subinterface is only allowed if that\n"
                     "subinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,\n"
@@ -389,7 +392,7 @@ class InterfaceCommands:
         ]
         for name in _display_order(device):
             iface = device.interfaces[name]
-            if not iface.is_physical_switchport:
+            if not (iface.is_physical_switchport or iface.is_routed_port):
                 continue
             status = _switch_port_status(iface, switch.vlans if switch else None)
             mode = iface.oper_switchport_mode
@@ -528,7 +531,8 @@ class InterfaceCommands:
         speed_kbps = (iface.oper_speed * 1000 if iface.oper_speed
                       else iface.speed_kbps or port_type.speed_kbps or 0)
         header = f"{_long_name(iface_name)} is {status}, line protocol is {proto}"
-        if device.model == DeviceModel.SWITCH and iface.is_physical_switchport:
+        if device.model == DeviceModel.SWITCH and (iface.is_physical_switchport
+                                                   or iface.is_routed_port):
             switch = self._get_switch()
             header += f" ({_switch_port_status(iface, switch.vlans if switch else None)})"
         lines = [header]

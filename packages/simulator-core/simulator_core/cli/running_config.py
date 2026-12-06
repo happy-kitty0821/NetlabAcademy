@@ -127,6 +127,8 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=No
         native = " native" if iface.dot1q_native else ""
         lines.append(f" encapsulation dot1Q {iface.dot1q_vlan}{native}")
     is_switchport = device.model == DeviceModel.SWITCH and iface.is_physical_switchport
+    if iface.is_routed_port:
+        lines.append(" no switchport")
     if iface.ip_config:
         mask = IPv4Network(f"0.0.0.0/{iface.ip_config.prefix_length}").netmask
         lines.append(f" ip address {iface.ip_config.address} {mask}")

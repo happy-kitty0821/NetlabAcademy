@@ -81,3 +81,24 @@ class MultilayerSwitchTests(TestCase):
             self.cli("mls", command)
         configs = self.client.get(f"{self.base}/configs/").json()["devices"]
         self.assertIn("\nip routing\n", configs["mls"]["startup_config"])
+
+    def test_routed_port_and_relay_survive_stop_and_start(self):
+        for command in ["configure terminal", "ip routing", "interface te1/0/16", "no switchport",
+                        "ip address 10.0.99.1 255.255.255.252", "interface vlan 10",
+                        "ip helper-address 10.0.99.2", "end", "write memory"]:
+            self.assertNotIn("%", self.cli("mls", command), command)
+        saved = self.client.get(f"{self.base}/configs/").json()["devices"]["mls"]
+        self.assertIn("interface TenGigabitEthernet1/0/16\n no switchport\n ip address 10.0.99.1",
+                      saved["startup_config"])
+        # Start the lab again from what was saved.
+        doc = {**TOPOLOGY, "nodes": [{**n, "config": saved} if n["id"] == "mls" else n
+                                     for n in TOPOLOGY["nodes"]]}
+        res = self.client.post("/api/v1/labs/simulations/", doc, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        sid = res.json()["id"]
+        self.addCleanup(adapter.delete_session, sid)
+        device = adapter._sessions[sid].simulation.topology.devices["mls"]
+        port = device.interfaces["Te1/0/16"]
+        self.assertTrue(port.is_routed_port)
+        self.assertEqual(str(port.ip_config.address), "10.0.99.1")
+        self.assertEqual(device.interfaces["Vlan10"].helper_addresses, ["10.0.99.2"])

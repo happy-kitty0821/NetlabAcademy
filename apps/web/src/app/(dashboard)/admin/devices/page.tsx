@@ -35,8 +35,10 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
       "Static and default routes (ip route), show ip route",
       "Ping and traceroute through the switch (ICMP time exceeded, unreachable)",
       "Shows as C9500-16X with R S I capabilities in CDP",
+      "Routed ports (no switchport, ip address on the port, show vlan internal usage)",
+      "DHCP relay on SVIs and routed ports (ip helper-address)",
     ],
-    planned: ["Routed ports (no switchport)", "DHCP relay on SVIs (ip helper-address)", "OSPF"],
+    planned: ["Routed port-channels", "OSPF"],
   },
   "cisco-2911": {
     supported: [

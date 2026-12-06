@@ -9,7 +9,7 @@ from typing import Optional
 
 from simulator_core.types import InterfaceState
 from simulator_core.cli.engine import CLIMode, _invalid_at
-from simulator_core.cli.helpers import _display_order, _dtp_mode_word
+from simulator_core.cli.helpers import _display_order, _dtp_mode_word, _long_name
 
 
 def _voice_text(voice, vname) -> str:
@@ -36,6 +36,9 @@ class VlanCommands:
         switch = self._get_switch()
         if switch is None:
             return "% VLAN configuration is only available on switch devices."
+        if vlan_id not in switch.vlans and any(v == vlan_id for v, _ in switch.internal_vlans()):
+            # A routed port's internal VLAN (show vlan internal usage).
+            return f"% Failed to create VLANs {vlan_id}\nVLAN(s) not available in Port Manager."
         switch.create_vlan(vlan_id)
         self.mode = CLIMode.VLAN_CONFIG
         self.current_vlan = vlan_id
@@ -303,9 +306,9 @@ class VlanCommands:
         words = [t.lower() for t in tokens[2:]]
         device = self.simulation.topology.devices.get(self.device_id)
         if not words and device is not None and device.supports_l3_routing:
-            # A multilayer switch would make this a routed port.
-            return ("% Routed ports are not supported in the simulator yet.\n"
-                    "  Route through an SVI instead: interface vlan <id>, ip address, no shutdown.")
+            return self._make_routed_port(iface)
+        if iface.is_routed_port:
+            return ""
         if words and "access".startswith(words[0]):
             iface.vlan = 1
         elif words and "trunk".startswith(words[0]) and len(words) > 1:
@@ -318,6 +321,55 @@ class VlanCommands:
             iface.switchport_mode = "access"
             iface.dtp_nonegotiate = False
         return ""
+
+    def _cmd_show_vlan_internal(self, tokens: list[str]) -> str:
+        """show vlan internal usage: the internal VLAN of each routed port."""
+        switch = self._get_switch()
+        if switch is None or not self._is_l3_switch():
+            return _invalid_at(" ".join(tokens[:3]), tokens[2])
+        lines = ["", "VLAN Usage", "---- --------------------"]
+        lines += [f"{vid:<4} {_long_name(port)}" for vid, port in switch.internal_vlans()]
+        return "\n".join(lines)
+
+    def _make_routed_port(self, iface) -> str:
+        """``no switchport`` on a multilayer switch: *iface* becomes a routed port."""
+        if iface.is_routed_port or not iface.is_physical_switchport:
+            return ""
+        if iface.is_port_channel or iface.channel_group is not None:
+            return (f"% {iface.name} is in an EtherChannel: routed port-channels are not "
+                    "supported in the simulator.")
+        iface.switchport_mode = "routed"
+        iface.vlan = 1
+        iface.voice_vlan = None
+        iface.dtp_nonegotiate = False
+        self._port_mode_changed(iface)
+        return ""
+
+    def _cmd_switchport(self, tokens: list[str]) -> str:
+        """Bare ``switchport``: a routed port becomes a Layer 2 access port again."""
+        err = self._require_physical_switchport(allow_routed=True)
+        if err:
+            return err
+        iface = self._get_current_iface()
+        if iface is None or not iface.is_routed_port:
+            return ""
+        iface.switchport_mode = "access"
+        iface.ip_config = None
+        iface.helper_addresses = []
+        self._port_mode_changed(iface)
+        return ""
+
+    def _port_mode_changed(self, iface) -> None:
+        """A port moved between Layer 2 and Layer 3: STP, MACs and line state follow."""
+        switch = self._get_switch()
+        if switch is not None:
+            switch.flush_port_macs(iface.name)
+            if iface.is_routed_port:
+                switch.routed_vlan(iface.name)
+            else:
+                switch.release_routed_vlan(iface.name)
+            switch._notify_stp_change()
+        self._refresh_l3()
 
     def _cmd_show_interfaces_trunk(self, tokens: list[str]) -> str:
         """show interfaces trunk — Cisco-style trunk info table.

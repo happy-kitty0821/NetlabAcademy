@@ -923,6 +923,12 @@ class Switch(L3Switching):
             )
             return  # never forward CDP
 
+        # A routed port (multilayer switch, "no switchport") is not switched:
+        # its frames go to the port's own address (l3/ml_switch.py).
+        if iface.is_routed_port:
+            self.routed_receive(arrive_time, frame, ingress_iface)
+            return
+
         # Detect and process BPDUs before normal forwarding.
         # BPDUs bypass STP port state checks and MAC learning.
         if frame.bpdu_payload is not None:
@@ -1448,8 +1454,11 @@ class Switch(L3Switching):
     _MGMT_RTT_SPACING = 6
 
     def _active_svi(self, vlan: int):
-        """The SVI for *vlan* if it has an address and is up/up, else None."""
-        svi = self._device.interfaces.get(f"Vlan{vlan}")
+        """
+        The SVI for *vlan* (or the routed port owning internal VLAN *vlan*)
+        if it has an address and is up/up, else None.
+        """
+        svi = self.l3_iface(vlan)
         if (svi is None or svi.ip_config is None
                 or svi.admin_state != InterfaceState.UP
                 or svi.oper_state != InterfaceState.UP):
@@ -1488,8 +1497,16 @@ class Switch(L3Switching):
                 self._mgmt_unblock(arp.sender_ip, arp.sender_mac)
             return frame.dst_mac == svi.mac
 
+        if frame.dst_mac.is_broadcast and svi.helper_addresses:
+            # DHCP relay ("ip helper-address"); the broadcast is still flooded.
+            self.l3_dhcp_relay(frame, svi)
         if frame.dst_mac != svi.mac:
             return False
+        if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet) and frame.payload.dhcp is not None
+                and frame.payload.dst == own_ip):
+            self.l3_dhcp_reply(frame.payload)   # a server answering our relay
+            return True
         if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet) and frame.payload.dst != own_ip):
             # Multilayer switch with "ip routing": route it (l3/ml_switch.py).
@@ -1536,6 +1553,11 @@ class Switch(L3Switching):
 
     def _svi_send(self, t: int, frame: EthernetFrame, vlan: int) -> None:
         """Inject a frame originated by the SVI into the VLAN at tick *t*."""
+        port = self._routed_port_of(vlan)
+        if port is not None:
+            # A routed port: straight out of the port, untagged.
+            self._send_on_port(t - 1, replace(frame, vlan_tag=None), port.name)
+            return
         svi_name = f"Vlan{vlan}"
         known = None if frame.dst_mac.is_broadcast else self.mac_lookup(
             frame.dst_mac.value, vlan)
@@ -1637,6 +1659,10 @@ class Switch(L3Switching):
                     continue
                 if self._active_svi(vlan) is not None:
                     svis.append((vlan, iface))
+            elif iface.is_routed_port:
+                vlan = self.routed_vlan(name)
+                if self._active_svi(vlan) is not None:
+                    svis.append((vlan, iface))
         return svis
 
     def _mgmt_next_hop(self, dst, svis):
@@ -1724,7 +1750,7 @@ class Switch(L3Switching):
         return None
 
     def _mgmt_send_udp(self, pkt, dst_mac, vlan, t) -> None:
-        svi = self._device.interfaces[f"Vlan{vlan}"]
+        svi = self.l3_iface(vlan)
         self._svi_send(t, EthernetFrame(
             src_mac=svi.mac, dst_mac=dst_mac,
             ethertype=EthernetFrame.ETHERTYPE_IPV4, payload=pkt,
@@ -1741,7 +1767,7 @@ class Switch(L3Switching):
 
     def _mgmt_send_echo(self, dst, src, dst_mac, vlan, seq, result, t) -> None:
         from simulator_core.frames import ICMPMessage, IPv4Packet
-        svi = self._device.interfaces[f"Vlan{vlan}"]
+        svi = self.l3_iface(vlan)
         pkt = IPv4Packet(
             src=src, dst=dst, protocol=IPv4Packet.PROTOCOL_ICMP, ttl=255,
             payload=ICMPMessage(
