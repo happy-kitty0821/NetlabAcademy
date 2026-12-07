@@ -1,0 +1,5 @@
+{% autoescape off %}{{ body }}
+
+--
+Sent by {{ sender }} through {{ site_name }}. Reply to this email to answer them.
+{% endautoescape %}

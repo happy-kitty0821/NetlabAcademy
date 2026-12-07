@@ -8,6 +8,8 @@
  * - Select many users (across pages) to enrol them in a course, move them
  *   from one course to another, or activate / deactivate their accounts.
  * - Create accounts with any role (e.g. instructors).
+ * - Change someone's sign-in email or password, or email them a reset link.
+ * - Email the selected people.
  *
  * The API enforces everything (admin-only, no self-demotion, last-admin
  * protection, only active students are enrolled); this component mirrors
@@ -16,7 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BookOpen, FileUp, Plus, Search, Send, ShieldAlert, Shuffle, UserCheck, UserX, Users, X,
+  BookOpen, FileUp, KeyRound, Mail, Plus, Search, Send, ShieldAlert, Shuffle, UserCheck, UserX, Users, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
@@ -38,6 +40,8 @@ import {
 } from "@/lib/users-api";
 import type { AccountStatus, AdminUser, Role } from "@/types/api";
 import { BulkEnrolDialog, type BulkEnrolMode } from "./BulkEnrolDialog";
+import { ComposeEmail } from "./ComposeEmail";
+import { CredentialsDialog } from "./CredentialsDialog";
 import { ImportUsers } from "./ImportUsers";
 
 const PAGE_SIZE = 20;
@@ -203,6 +207,26 @@ export function UsersAdmin() {
     } finally {
       setSavingId(null);
     }
+  }
+
+  const [credentialsFor, setCredentialsFor] = useState<AdminUser | null>(null);
+  const [composing, setComposing] = useState(false);
+
+  function credentialsSaved(updated: AdminUser, notified: string[], passwordChanged: boolean) {
+    setCredentialsFor(null);
+    setUsers((list) => list.map((u) => (u.id === updated.id ? updated : u)));
+    setSelected((sel) => (sel.has(updated.id) ? new Map(sel).set(updated.id, updated) : sel));
+    const parts = [`Saved the sign-in details of ${updated.email}`];
+    if (passwordChanged) parts.push("they're signed out everywhere");
+    if (notified.length) parts.push(`emailed ${notified.join(" and ")}`);
+    setNotice({ kind: "ok", text: parts.join(" · ") + "." });
+  }
+
+  function resetLinkSent(target: AdminUser, status: "queued" | "sent" | "failed") {
+    setCredentialsFor(null);
+    setNotice(status === "failed"
+      ? { kind: "error", text: `The reset link to ${target.email} could not be sent. Check the Email page.` }
+      : { kind: "ok", text: `Emailed ${target.email} a link to choose a new password (valid for an hour).` });
   }
 
   async function resend(target: AdminUser) {
@@ -462,13 +486,14 @@ export function UsersAdmin() {
                     <th className="py-2 pr-3 font-medium">Status</th>
                     <th className="py-2 pr-3 font-medium">Courses</th>
                     <th className="py-2 pr-3 font-medium whitespace-nowrap">Joined</th>
-                    <th className="py-2 font-medium whitespace-nowrap">Last sign-in</th>
+                    <th className="py-2 pr-3 font-medium whitespace-nowrap">Last sign-in</th>
+                    <th className="py-2 font-medium"><span className="sr-only">Sign-in details</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   {!loading && users.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-fg-muted">
+                      <td colSpan={8} className="py-8 text-center text-fg-muted">
                         No users match these filters.
                       </td>
                     </tr>
@@ -527,7 +552,14 @@ export function UsersAdmin() {
                           <CourseChips user={u} />
                         </td>
                         <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatDate(u.date_joined)}</td>
-                        <td className="py-2.5 whitespace-nowrap text-fg-muted">{formatDate(u.last_login)}</td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatDate(u.last_login)}</td>
+                        <td className="py-2.5 text-right">
+                          <button type="button" disabled={busy} onClick={() => setCredentialsFor(u)}
+                            title="Sign-in details" aria-label={`Sign-in details for ${u.email}`}
+                            className="rounded p-1.5 text-fg-muted hover:bg-overlay hover:text-fg disabled:opacity-50">
+                            <KeyRound size={14} aria-hidden="true" />
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
@@ -567,6 +599,9 @@ export function UsersAdmin() {
             Clear
           </button>
           <div className="ml-auto flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => setComposing(true)}>
+              <Mail size={13} aria-hidden="true" /> Email
+            </Button>
             <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => setEnrolMode("enrol")}>
               <BookOpen size={13} aria-hidden="true" /> Enrol in course
             </Button>
@@ -586,6 +621,21 @@ export function UsersAdmin() {
       {enrolMode && (
         <BulkEnrolDialog mode={enrolMode} students={picked} courses={courses}
           defaultFrom={courseFilter} onClose={() => setEnrolMode(null)} onDone={enrolled} />
+      )}
+      {credentialsFor && (
+        <CredentialsDialog user={credentialsFor} self={credentialsFor.id === me?.id}
+          onClose={() => setCredentialsFor(null)} onSaved={credentialsSaved}
+          onLinkSent={(status) => resetLinkSent(credentialsFor, status)} />
+      )}
+      {composing && (
+        <ComposeEmail users={picked} courses={courses} onClose={() => setComposing(false)}
+          onSent={(res) => {
+            setComposing(false);
+            setNotice(res.failed
+              ? { kind: "error", text: `Emailed ${plural(res.recipients, "person", "people")}; ${res.failed} could not be sent (see the Email page).` }
+              : { kind: "ok", text: `Emailed ${plural(res.recipients, "person", "people")}.` +
+                  (res.left_out ? ` ${res.left_out} left out (not active).` : "") });
+          }} />
       )}
     </div>
   );

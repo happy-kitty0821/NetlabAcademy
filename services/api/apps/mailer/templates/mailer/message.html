@@ -1,0 +1,5 @@
+{% extends "mailer/base.html" %}
+{% block content %}
+<div style="white-space:normal;">{{ body|linebreaks }}</div>
+{% endblock %}
+{% block footer %}Sent by {{ sender }} through {{ site_name }}. Reply to this email to answer them.{% endblock %}

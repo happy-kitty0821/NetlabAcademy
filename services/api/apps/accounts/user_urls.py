@@ -7,7 +7,8 @@ Administrator user management, mounted at /api/v1/users/.
 from django.urls import path
 
 from .views import (
-    UserBulkStatusView, UserDetailView, UserImportView, UserInviteView, UserListCreateView,
+    UserBulkStatusView, UserCredentialsView, UserDetailView, UserImportView, UserInviteView,
+    UserListCreateView, UserResetLinkView,
 )
 
 urlpatterns = [
@@ -16,4 +17,6 @@ urlpatterns = [
     path("import/", UserImportView.as_view(), name="user-import"),
     path("<uuid:user_id>/", UserDetailView.as_view(), name="user-detail"),
     path("<uuid:user_id>/invite/", UserInviteView.as_view(), name="user-invite"),
+    path("<uuid:user_id>/credentials/", UserCredentialsView.as_view(), name="user-credentials"),
+    path("<uuid:user_id>/reset-link/", UserResetLinkView.as_view(), name="user-reset-link"),
 ]
