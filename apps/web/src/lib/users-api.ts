@@ -88,6 +88,23 @@ export function resendInvite(id: string): Promise<{ email_status: "queued" | "se
   return apiFetch(`/users/${id}/invite/`, { method: "POST" });
 }
 
+/**
+ * Change another person's sign-in email and/or set them a new password.  A
+ * new password signs them out everywhere (and activates an invited
+ * account); ``notify`` emails them about it, never with the password.
+ */
+export function changeCredentials(
+  id: string,
+  changes: { email?: string; password?: string; notify: boolean },
+): Promise<AdminUser & { notified: string[] }> {
+  return apiFetch(`/users/${id}/credentials/`, { method: "POST", body: JSON.stringify(changes) });
+}
+
+/** Email an active account a link to choose a new password (valid for an hour). */
+export function sendResetLink(id: string): Promise<{ email_status: "queued" | "sent" | "failed" }> {
+  return apiFetch(`/users/${id}/reset-link/`, { method: "POST" });
+}
+
 /** Human-readable message from an API error (field errors included). */
 export function errorText(err: unknown): string {
   const body = err as Partial<APIError> | undefined;

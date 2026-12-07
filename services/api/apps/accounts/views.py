@@ -12,13 +12,17 @@ import uuid
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
-from rest_framework import generics, permissions, status
+from django.contrib.auth.password_validation import validate_password
+from rest_framework import generics, permissions, serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
+from apps.mailer.models import EmailKind
+from apps.mailer.service import frontend_link, send_email
 
 from . import importer, tokens
 from .models import AccountStatus, Role, User, UserProfile
@@ -367,3 +371,96 @@ class UserDetailView(generics.RetrieveUpdateAPIView):
     queryset = User.objects.prefetch_related("enrollments__course")
     lookup_url_kwarg = "user_id"
     http_method_names = ["get", "patch", "head", "options"]
+
+
+class _CredentialsSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=False)
+    password = serializers.CharField(required=False, trim_whitespace=False, max_length=128)
+    # Email the person about the change (the old address too, for a new email).
+    notify = serializers.BooleanField(default=True)
+
+
+class UserCredentialsView(APIView):
+    """
+    POST /api/v1/users/<id>/credentials/  {email?, password?, notify?}
+
+    An administrator changes another person's sign-in email or sets them a
+    new password (admin only).  A new password signs them out everywhere
+    and activates an invited account; either change voids the emailed
+    links they have not used.  The email never contains the password.
+    """
+
+    permission_classes = [IsPlatformAdmin]
+
+    def post(self, request, user_id):
+        user = User.objects.filter(pk=user_id).first()
+        if user is None:
+            return Response({"detail": "No such account."}, status=status.HTTP_404_NOT_FOUND)
+        body = _CredentialsSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        old_email = user.email
+        new_email = User.objects.normalize_email(data["email"].strip()) if "email" in data else None
+        if new_email == old_email:
+            new_email = None
+        password = data.get("password")
+        if new_email is None and password is None:
+            raise ValidationError({"detail": ["Enter a new email or a new password."]})
+        if password is not None and user.pk == request.user.pk:
+            raise ValidationError({"password": ["Change your own password on your profile page."]})
+
+        with transaction.atomic():
+            user = User.objects.select_for_update().get(pk=user.pk)
+            fields = []
+            if new_email is not None:
+                if User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
+                    raise ValidationError({"email": ["Another account already uses this email."]})
+                user.email = new_email
+                fields.append("email")
+            if password is not None:
+                try:
+                    validate_password(password, user)
+                except DjangoValidationError as exc:
+                    raise ValidationError({"password": list(exc.messages)})
+                user.set_password(password)
+                fields.append("password")
+                if user.status == AccountStatus.INVITED:
+                    user.status = AccountStatus.ACTIVE
+                    fields.append("status")
+            try:
+                user.save(update_fields=fields)
+            except IntegrityError:
+                raise ValidationError({"email": ["Another account already uses this email."]})
+            tokens.void(user)
+
+        notified = []
+        if data["notify"]:
+            changed_by = request.user.full_name or request.user.email
+            context = {"first_name": user.first_name, "new_email": new_email or "",
+                       "password_changed": password is not None, "changed_by": changed_by,
+                       "forgot_link": frontend_link("/forgot-password")}
+            subject = "Your NetLab Academy sign-in details changed"
+            send_email(EmailKind.CREDENTIALS, user.email, subject, "credentials", context, user=user)
+            notified.append(user.email)
+            if new_email is not None:
+                send_email(EmailKind.CREDENTIALS, old_email, subject, "credentials",
+                           {**context, "to_old_address": True}, user=user)
+                notified.append(old_email)
+        user = User.objects.prefetch_related("enrollments__course").get(pk=user.pk)
+        return Response({**AdminUserSerializer(user, context={"request": request}).data,
+                         "notified": notified})
+
+
+class UserResetLinkView(APIView):
+    """POST /api/v1/users/<id>/reset-link/  — email an active account a password reset link (admin only)."""
+
+    permission_classes = [IsPlatformAdmin]
+
+    def post(self, request, user_id):
+        user = User.objects.filter(pk=user_id).first()
+        if user is None:
+            return Response({"detail": "No such account."}, status=status.HTTP_404_NOT_FOUND)
+        if user.status != AccountStatus.ACTIVE:
+            raise ValidationError({"status": ["Only active accounts can be sent a reset link."]})
+        row = tokens.send_reset(user)
+        return Response({"email_status": row.status, "email_id": str(row.pk)})

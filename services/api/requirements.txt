@@ -33,6 +33,11 @@ pillow==11.1.0
 # ── System usage (admin Live labs: CPU and memory, any OS) ─────────────────────
 psutil==7.2.2
 
+# ── Secrets at rest (the SMTP password saved on the admin Email page) ─────────
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12
+
 # ── Simulator core ────────────────────────────────────────────────────────────
 # The simulator-core package is installed separately by run_project.py
 # as an editable install from packages/simulator-core/.  It is NOT listed

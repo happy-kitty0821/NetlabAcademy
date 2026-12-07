@@ -8,7 +8,10 @@ One-time email links: invitations and password resets.
   the account.
 * ``request_reset(email)``: email an active account a link to choose a new
   password.  Says nothing about whether the account exists.
+* ``send_reset(user)``: the same, sent by an administrator for *user*.
 * ``check(token)`` / ``use(token, password)``: the link pages.
+* ``void(user)``: every unused link of *user* stops working (its email or
+  password was changed by an administrator).
 
 A token is 32 random bytes; only its SHA-256 hash is stored.  It works
 once, expires (invites after 7 days, resets after 1 hour), and a new link
@@ -80,10 +83,14 @@ def invite(user: User, invited_by: Optional[User] = None):
 def request_reset(email: str) -> None:
     """Email a reset link if *email* belongs to an active account (silently nothing otherwise)."""
     user = User.objects.filter(email__iexact=email.strip(), status=AccountStatus.ACTIVE).first()
-    if user is None:
-        return
+    if user is not None:
+        send_reset(user)
+
+
+def send_reset(user: User):
+    """Email active *user* a password reset link; returns the email log row."""
     token = _issue(user, TokenPurpose.PASSWORD_RESET, timedelta(minutes=RESET_MINUTES))
-    send_email(
+    return send_email(
         EmailKind.PASSWORD_RESET, user.email, "Reset your NetLab Academy password",
         "password_reset",
         {"first_name": user.first_name, "email": user.email,
@@ -123,3 +130,8 @@ def use(token: str, password: str) -> User:
         user.save(update_fields=fields)
         AccountToken.objects.filter(user=user, used_at__isnull=True).update(used_at=timezone.now())
     return user
+
+
+def void(user: User) -> None:
+    """Every unused link of *user* stops working."""
+    AccountToken.objects.filter(user=user, used_at__isnull=True).update(used_at=timezone.now())
