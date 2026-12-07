@@ -8,6 +8,7 @@ from django.urls import path
 
 from .announcement_views import AnnouncementDetailView, AnnouncementListCreateView
 from .assignment_views import (
+    AssignmentCheckSuggestView,
     AssignmentCheckView,
     AssignmentDetailView,
     AssignmentDuplicateView,
@@ -56,6 +57,8 @@ urlpatterns = [
     path("assignments/<uuid:assignment_id>/submit/", AssignmentSubmitView.as_view(), name="assignment-submit"),
     path("assignments/<uuid:assignment_id>/unsubmit/", AssignmentUnsubmitView.as_view(), name="assignment-unsubmit"),
     path("assignments/<uuid:assignment_id>/check/", AssignmentCheckView.as_view(), name="assignment-check"),
+    path("assignments/<uuid:assignment_id>/checks/suggest/", AssignmentCheckSuggestView.as_view(),
+         name="assignment-check-suggest"),
     path("assignments/<uuid:assignment_id>/submissions/", SubmissionListView.as_view(), name="submission-list"),
     path(
         "assignments/<uuid:assignment_id>/submissions/<uuid:student_id>/return/",

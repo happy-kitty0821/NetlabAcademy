@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import copy
 
+from django.core import exceptions as django_exceptions
 from django.db import transaction
 from django.db.models import F
 from django.shortcuts import get_object_or_404
@@ -37,6 +38,7 @@ from rest_framework.views import APIView
 
 from apps.labs.models import Lab
 
+from . import check_suggest
 from . import checks as lab_checks
 from . import notices
 from .assignment_serializers import (
@@ -341,6 +343,35 @@ class SubmissionCheckView(APIView):
             raise ValidationError({"detail": ["This student hasn't started the assignment."]})
         run_submission_checks(sub, assignment)
         return Response(_submission_data(request, sub))
+
+
+class AssignmentCheckSuggestView(APIView):
+    """
+    POST /courses/assignments/<id>/checks/suggest/  {lab_id}
+
+    The instructor's finished solution lab, compared with the starting lab:
+    checks it passes and the starting lab doesn't, to pick from (nothing is
+    saved here).  The lab is one of theirs or a shared one.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, assignment_id):
+        assignment = managed_assignment(request.user, assignment_id)
+        lab_id = request.data.get("lab_id")
+        lab = None
+        if lab_id:
+            try:
+                lab = Lab.objects.visible_to(request.user).filter(pk=lab_id).first()
+            except (ValueError, TypeError, django_exceptions.ValidationError):
+                lab = None
+        if lab is None or (lab.owner_id != request.user.pk and not lab.is_shared):
+            raise ValidationError({"lab_id": ["Choose one of your labs or a shared lab."]})
+        try:
+            result = check_suggest.suggest(assignment.starter_topology, lab.topology, assignment.checks)
+        except lab_checks.LabError as exc:
+            raise ValidationError({"lab_id": [str(exc)]})
+        return Response(result)
 
 
 class SubmissionReturnView(APIView):

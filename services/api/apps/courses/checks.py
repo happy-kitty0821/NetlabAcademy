@@ -5,18 +5,33 @@ Automatic checks on a lab assignment.
 
 An instructor lists checks on the assignment, each worth some points:
 
-  ping     — a device can (or can't) reach an address or name
-  show     — a "show ..." command's output on a device contains (or lacks) text
-  config   — a router's or switch's running-config has (or lacks) a line
-  address  — a PC or server has an address (and default gateway)
+  ping       — a device can (or can't) reach an address or name
+  show       — a "show ..." command's output contains (or lacks) text:
+               one or more lines, each plain text or a pattern
+  config     — a router's or switch's running-config has (or lacks) lines,
+               anywhere or in one section ("interface Gi0/1", "router ospf 1")
+  address    — a PC or server has an address (and default gateway)
+  interface  — a port's state, switchport mode, access VLAN or address
+  vlan       — a switch has (or doesn't have) a VLAN, its name, its ports
+  route      — a prefix is (or isn't) in the routing table, from a source
+               (connected, static) or through a next hop
+  neighbor   — CDP sees another device (on a given local port)
+  stp_root   — a switch is (or isn't) the root bridge of a VLAN
+  dhcp       — a PC got its address from DHCP (in a subnet, with a gateway)
+
+Every check can carry a hint, shown to the student when it fails, and a
+group: checks in a group are listed together, and an "all or nothing"
+group earns its points only when every check in it passes.
 
 A check names a device by its id in the starting lab; students' labs are
 copies of it, so the id stays the same even if they rename the device.
 
 Checks run on the student's *saved* lab: the server starts it the way
 Start does (routers and switches with what ``write memory`` saved, PCs
-with their address), runs every check, and throws the lab away.  So the
-result is the same every time, and the instructor can run it again.
+with their address), lets a minute of lab time pass so protocols that
+take time (CDP, DTP, EtherChannel) settle, runs every check, and throws
+the lab away.  So the result is the same every time, and the instructor
+can run it again.
 """
 
 from __future__ import annotations
@@ -24,15 +39,21 @@ from __future__ import annotations
 import ipaddress
 import re
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 from rest_framework import serializers
 
 from apps.labs.services import simulation_adapter as adapter
 
-KINDS = ("ping", "show", "config", "address")
+KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
+         "stp_root", "dhcp")
 MAX_CHECKS = 50
 MAX_TEXT = 200
+MAX_LINES = 10
+MAX_HINT = 300
+MAX_GROUP = 60
+# Lab time let pass after the saved lab starts and before the checks run.
+SETTLE_SECONDS = 60
 
 # What each kind expects; the first value is the default.
 EXPECT = {
@@ -40,7 +61,37 @@ EXPECT = {
     "show": ("contains", "absent"),
     "config": ("present", "absent"),
     "address": ("set",),
+    "interface": ("match",),
+    "vlan": ("exists", "absent"),
+    "route": ("present", "absent"),
+    "neighbor": ("present", "absent"),
+    "stp_root": ("root", "not_root"),
+    "dhcp": ("leased",),
 }
+
+# Which devices a kind can use: None = any.
+_DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
+    "ping": None,
+    "show": ("router", "switch"),
+    "config": ("router", "switch"),
+    "address": ("host",),
+    "interface": ("router", "switch"),
+    "vlan": ("switch",),
+    "route": ("router", "switch"),
+    "neighbor": ("router", "switch"),
+    "stp_root": ("switch",),
+    "dhcp": ("host",),
+}
+
+_DEVICE_ERRORS = {
+    ("router", "switch"): "This kind of check needs a router or switch.",
+    ("host",): "This kind of check needs a PC or server.",
+    ("switch",): "This kind of check needs a switch.",
+}
+
+INTERFACE_STATUS = ("", "up", "down", "admin-down")
+INTERFACE_MODES = ("", "access", "trunk", "routed")
+ROUTE_SOURCES = ("any", "connected", "static")
 
 
 # ── Starting-lab devices ─────────────────────────────────────────────────────
@@ -62,14 +113,106 @@ def canvas_devices(canvas: dict | None) -> list[dict[str, str]]:
 
 # ── Validation ───────────────────────────────────────────────────────────────
 
-def _text(raw: dict, key: str, label: str, required: bool = True) -> str:
+def _text(raw: dict, key: str, label: str, required: bool = True, limit: int = MAX_TEXT) -> str:
     value = raw.get(key)
     value = "" if value is None else str(value).strip()
     if required and not value:
         raise serializers.ValidationError(f"{label} is required.")
-    if len(value) > MAX_TEXT:
-        raise serializers.ValidationError(f"{label} can be at most {MAX_TEXT} characters.")
+    if len(value) > limit:
+        raise serializers.ValidationError(f"{label} can be at most {limit} characters.")
     return value
+
+
+def _lines(raw: dict, key: str, label: str, regex: bool) -> str:
+    """One or more lines (each looked for); patterns must compile."""
+    value = raw.get(key)
+    value = "" if value is None else str(value)
+    lines = [" ".join(l.split()) if not regex else l.strip() for l in value.splitlines()]
+    lines = [l for l in lines if l]
+    if not lines:
+        raise serializers.ValidationError(f"{label} is required.")
+    if len(lines) > MAX_LINES:
+        raise serializers.ValidationError(f"{label}: at most {MAX_LINES} lines.")
+    for line in lines:
+        if len(line) > MAX_TEXT:
+            raise serializers.ValidationError(f"{label}: each line can be at most {MAX_TEXT} characters.")
+        if regex:
+            try:
+                re.compile(line)
+            except re.error as exc:
+                raise serializers.ValidationError(f"Not a valid pattern: {line} ({exc}).") from None
+    return "\n".join(lines)
+
+
+def _match(raw: dict) -> str:
+    match = raw.get("match") or "text"
+    if match not in ("text", "regex"):
+        raise serializers.ValidationError('Match must be "text" or "regex".')
+    return match
+
+
+def iface_name(name: str) -> str:
+    """IOS short interface name, however it was typed: "gigabitethernet 0/1" → "Gi0/1"."""
+    from simulator_core.naming import long_name, short_name
+    compact = re.sub(r"\s+", "", name)
+    m = re.match(r"^([A-Za-z\-]+)(.*)$", compact)
+    if not m:
+        return compact
+    kind = m.group(1).lower()
+    for long_kind in ("FastEthernet", "GigabitEthernet", "TenGigabitEthernet", "Serial", "Port-channel",
+                      "Vlan", "Loopback", "Tunnel"):
+        if long_kind.lower().startswith(kind) and len(kind) >= 2:
+            return short_name(long_kind + m.group(2))
+    return short_name(long_name(kind.capitalize() + m.group(2)))
+
+
+def iface_key(name: str) -> str:
+    """Interface name for comparing: "GigabitEthernet0/1", "gi 0/1" → "gi0/1"."""
+    return iface_name(name).lower()
+
+
+def _interface(raw: dict, key: str, label: str, required: bool = True) -> str:
+    value = _text(raw, key, label, required=required, limit=40)
+    if value and not re.fullmatch(r"[A-Za-z][A-Za-z\-]*\s*\d[\d/.:]*", value):
+        raise serializers.ValidationError(f"{label}: give a port name such as Gi0/1, Fa0/24 or Vlan10.")
+    return iface_name(value) if value else ""
+
+
+def _vlan(raw: dict, key: str = "vlan") -> int:
+    try:
+        vid = int(raw.get(key))
+    except (TypeError, ValueError):
+        raise serializers.ValidationError("The VLAN must be a number from 1 to 4094.") from None
+    if not 1 <= vid <= 4094:
+        raise serializers.ValidationError("The VLAN must be a number from 1 to 4094.")
+    return vid
+
+
+def _network(value: str, label: str) -> str:
+    try:
+        return str(ipaddress.IPv4Network(value, strict=False))
+    except ValueError:
+        raise serializers.ValidationError(f"{label}: give a network such as 10.0.2.0/24.") from None
+
+
+def _ipv4(value: str, label: str) -> str:
+    try:
+        return str(ipaddress.IPv4Address(value))
+    except ValueError:
+        raise serializers.ValidationError(f"{label} must be an IPv4 address.") from None
+
+
+def _host_address(raw: dict, required: bool) -> str:
+    address = _text(raw, "address", "The address", required=required)
+    if not address:
+        return ""
+    try:
+        iface = ipaddress.IPv4Interface(address)
+    except ValueError:
+        iface = None
+    if iface is None or "/" not in address:
+        raise serializers.ValidationError("Give the address with its prefix, e.g. 192.168.1.10/24.")
+    return str(iface)
 
 
 def clean_check(raw: Any, devices: dict[str, dict[str, str]]) -> dict[str, Any]:
@@ -83,6 +226,9 @@ def clean_check(raw: Any, devices: dict[str, dict[str, str]]) -> dict[str, Any]:
     device = devices.get(device_id)
     if device is None:
         raise serializers.ValidationError("Choose a device from the starting lab.")
+    allowed = _DEVICE_MODELS[kind]
+    if allowed and device["model"] not in allowed:
+        raise serializers.ValidationError(_DEVICE_ERRORS[allowed])
     try:
         points = int(raw.get("points", 1))
     except (TypeError, ValueError):
@@ -100,45 +246,129 @@ def clean_check(raw: Any, devices: dict[str, dict[str, str]]) -> dict[str, Any]:
         "id": check_id, "kind": kind, "device": device_id, "points": points,
         "expect": expect, "label": _text(raw, "label", "The label", required=False),
     }
-    is_host = device["model"] == "host"
-    if kind == "ping":
-        target = _text(raw, "target", "The address or name to ping")
-        if not re.fullmatch(r"[A-Za-z0-9.\-]+", target):
-            raise serializers.ValidationError("Ping an IPv4 address or a host name.")
-        check["target"] = target
-    elif kind == "show":
-        if is_host:
-            raise serializers.ValidationError("A show check needs a router or switch.")
-        command = " ".join(_text(raw, "command", "The command").split())
-        if not command.lower().startswith(("show ", "sh ")):
-            raise serializers.ValidationError('The command must be a "show" command.')
-        check["command"] = command
-        check["text"] = _text(raw, "text", "The text to look for")
-    elif kind == "config":
-        if is_host:
-            raise serializers.ValidationError("A configuration check needs a router or switch.")
-        check["line"] = " ".join(_text(raw, "line", "The configuration line").split())
-    elif kind == "address":
-        if not is_host:
-            raise serializers.ValidationError("An address check needs a PC or server.")
-        address = _text(raw, "address", "The address")
-        try:
-            iface = ipaddress.IPv4Interface(address)
-        except ValueError:
-            raise serializers.ValidationError(
-                "Give the address with its prefix, e.g. 192.168.1.10/24.") from None
-        if "/" not in address:
-            raise serializers.ValidationError(
-                "Give the address with its prefix, e.g. 192.168.1.10/24.")
-        check["address"] = str(iface)
-        gateway = _text(raw, "gateway", "The gateway", required=False)
-        if gateway:
-            try:
-                gateway = str(ipaddress.IPv4Address(gateway))
-            except ValueError:
-                raise serializers.ValidationError("The gateway must be an IPv4 address.") from None
-        check["gateway"] = gateway
+    hint = _text(raw, "hint", "The hint", required=False, limit=MAX_HINT)
+    if hint:
+        check["hint"] = hint
+    group = " ".join(_text(raw, "group", "The group", required=False, limit=MAX_GROUP).split())
+    if group:
+        check["group"] = group
+        if raw.get("group_all"):
+            check["group_all"] = True
+    _CLEAN[kind](raw, check, devices)
     return check
+
+
+def _clean_ping(raw, check, devices):
+    target = _text(raw, "target", "The address or name to ping")
+    if not re.fullmatch(r"[A-Za-z0-9.\-]+", target):
+        raise serializers.ValidationError("Ping an IPv4 address or a host name.")
+    check["target"] = target
+
+
+def _clean_show(raw, check, devices):
+    command = " ".join(_text(raw, "command", "The command").split())
+    if not command.lower().startswith(("show ", "sh ")):
+        raise serializers.ValidationError('The command must be a "show" command.')
+    check["command"] = command
+    match = _match(raw)
+    check["text"] = _lines(raw, "text", "The text to look for", regex=match == "regex")
+    if match != "text":
+        check["match"] = match
+
+
+def _clean_config(raw, check, devices):
+    match = _match(raw)
+    check["line"] = _lines(raw, "line", "The configuration line", regex=match == "regex")
+    if match != "text":
+        check["match"] = match
+    section = " ".join(_text(raw, "section", "The section", required=False).split())
+    if section:
+        check["section"] = section
+
+
+def _clean_address(raw, check, devices):
+    check["address"] = _host_address(raw, required=True)
+    gateway = _text(raw, "gateway", "The gateway", required=False)
+    check["gateway"] = _ipv4(gateway, "The gateway") if gateway else ""
+
+
+def _clean_interface(raw, check, devices):
+    check["interface"] = _interface(raw, "interface", "The port")
+    status = raw.get("status") or ""
+    mode = raw.get("mode") or ""
+    if status not in INTERFACE_STATUS:
+        raise serializers.ValidationError("Status must be up, down or admin-down.")
+    if mode not in INTERFACE_MODES:
+        raise serializers.ValidationError("Mode must be access, trunk or routed.")
+    if mode and devices[check["device"]]["model"] == "router":
+        raise serializers.ValidationError("A switchport mode needs a switch.")
+    check["status"], check["mode"] = status, mode
+    vlan = raw.get("access_vlan")
+    check["access_vlan"] = _vlan(raw, "access_vlan") if vlan not in (None, "") else None
+    if check["access_vlan"] is not None and mode not in ("", "access"):
+        raise serializers.ValidationError("An access VLAN goes with access mode.")
+    ip = _text(raw, "ip", "The address", required=False)
+    if ip:
+        try:
+            check["ip"] = str(ipaddress.IPv4Interface(ip)) if "/" in ip else ""
+        except ValueError:
+            check["ip"] = ""
+        if not check["ip"]:
+            raise serializers.ValidationError("Give the address with its prefix, e.g. 10.0.0.1/24.")
+    else:
+        check["ip"] = ""
+    if not (status or mode or check["access_vlan"] or check["ip"]):
+        raise serializers.ValidationError("Say what to check: a status, a mode, an access VLAN or an address.")
+
+
+def _clean_vlan(raw, check, devices):
+    check["vlan"] = _vlan(raw)
+    check["name"] = _text(raw, "name", "The VLAN name", required=False, limit=32)
+    ports = raw.get("ports") or ""
+    if isinstance(ports, (list, tuple)):
+        ports = ",".join(str(p) for p in ports)
+    ports = [p for p in re.split(r"[,\s]+", str(ports).strip()) if p]
+    if len(ports) > 48:
+        raise serializers.ValidationError("At most 48 ports.")
+    check["ports"] = [_interface({"p": port}, "p", "Each port") for port in ports]
+    if check["expect"] == "absent" and (check["name"] or ports):
+        raise serializers.ValidationError("A VLAN that must not exist has no name or ports to check.")
+
+
+def _clean_route(raw, check, devices):
+    check["prefix"] = _network(_text(raw, "prefix", "The network"), "The network")
+    source = raw.get("source") or "any"
+    if source not in ROUTE_SOURCES:
+        raise serializers.ValidationError("The route source must be any, connected or static.")
+    check["source"] = source
+    next_hop = _text(raw, "next_hop", "The next hop", required=False)
+    check["next_hop"] = _ipv4(next_hop, "The next hop") if next_hop else ""
+
+
+def _clean_neighbor(raw, check, devices):
+    neighbor = str(raw.get("neighbor") or "")
+    if neighbor not in devices or neighbor == check["device"]:
+        raise serializers.ValidationError("Choose the neighbor from the other devices in the starting lab.")
+    check["neighbor"] = neighbor
+    check["interface"] = _interface(raw, "interface", "The local port", required=False)
+
+
+def _clean_stp_root(raw, check, devices):
+    check["vlan"] = _vlan(raw)
+
+
+def _clean_dhcp(raw, check, devices):
+    subnet = _text(raw, "subnet", "The subnet", required=False)
+    check["subnet"] = _network(subnet, "The subnet") if subnet else ""
+    gateway = _text(raw, "gateway", "The gateway", required=False)
+    check["gateway"] = _ipv4(gateway, "The gateway") if gateway else ""
+
+
+_CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
+    "ping": _clean_ping, "show": _clean_show, "config": _clean_config, "address": _clean_address,
+    "interface": _clean_interface, "vlan": _clean_vlan, "route": _clean_route,
+    "neighbor": _clean_neighbor, "stp_root": _clean_stp_root, "dhcp": _clean_dhcp,
+}
 
 
 def clean_checks(raw: Any, canvas: dict | None) -> list[dict[str, Any]]:
@@ -158,10 +388,19 @@ def clean_checks(raw: Any, canvas: dict | None) -> list[dict[str, Any]]:
             check["id"] = uuid.uuid4().hex[:12]
         seen.add(check["id"])
         cleaned.append(check)
+    # A group is all-or-nothing when any of its checks says so.
+    all_groups = {c["group"] for c in cleaned if c.get("group_all")}
+    for check in cleaned:
+        if check.get("group") in all_groups:
+            check["group_all"] = True
     return cleaned
 
 
 # ── Descriptions ─────────────────────────────────────────────────────────────
+
+def _quote_lines(text: str) -> str:
+    return " and ".join(f"“{l}”" for l in text.splitlines())
+
 
 def describe(check: dict, hostnames: dict[str, str]) -> str:
     """What the check looks for, in words (used when it has no label)."""
@@ -172,21 +411,72 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
         return f"{name} {verb} {check['target']}"
     if kind == "show":
         verb = "shows" if expect == "contains" else "doesn't show"
-        return f"“{check['command']}” on {name} {verb} “{check['text']}”"
+        what = "the pattern " if check.get("match") == "regex" else ""
+        return f"“{check['command']}” on {name} {verb} {what}{_quote_lines(check['text'])}"
     if kind == "config":
         verb = "has" if expect == "present" else "doesn't have"
-        return f"{name}'s configuration {verb} “{check['line']}”"
-    text = f"{name} has address {check['address']}"
+        where = f" under “{check['section']}”" if check.get("section") else ""
+        return f"{name}'s configuration {verb} {_quote_lines(check['line'])}{where}"
+    if kind == "address":
+        text = f"{name} has address {check['address']}"
+        if check.get("gateway"):
+            text += f" and gateway {check['gateway']}"
+        return text
+    if kind == "interface":
+        parts = []
+        if check.get("status"):
+            parts.append({"up": "is up", "down": "is down", "admin-down": "is shut down"}[check["status"]])
+        if check.get("mode"):
+            parts.append(f"is {'an' if check['mode'] == 'access' else 'a'} {check['mode']} port")
+        if check.get("access_vlan"):
+            parts.append(f"is in VLAN {check['access_vlan']}")
+        if check.get("ip"):
+            parts.append(f"has address {check['ip']}")
+        return f"{check['interface']} on {name} " + ", ".join(parts)
+    if kind == "vlan":
+        if expect == "absent":
+            return f"{name} has no VLAN {check['vlan']}"
+        text = f"{name} has VLAN {check['vlan']}"
+        if check.get("name"):
+            text += f" named {check['name']}"
+        if check.get("ports"):
+            text += f" on {', '.join(check['ports'])}"
+        return text
+    if kind == "route":
+        text = f"{name} {'has' if expect == 'present' else 'has no'} "
+        text += {"connected": "connected ", "static": "static "}.get(check.get("source"), "")
+        text += f"route to {check['prefix']}"
+        if check.get("next_hop"):
+            text += f" via {check['next_hop']}"
+        return text
+    if kind == "neighbor":
+        other = hostnames.get(check["neighbor"], check["neighbor"])
+        verb = "sees" if expect == "present" else "doesn't see"
+        where = f" on {check['interface']}" if check.get("interface") else ""
+        return f"{name} {verb} {other} by CDP{where}"
+    if kind == "stp_root":
+        verb = "is" if expect == "root" else "isn't"
+        return f"{name} {verb} the spanning-tree root for VLAN {check['vlan']}"
+    # dhcp
+    text = f"{name} gets an address by DHCP"
+    if check.get("subnet"):
+        text += f" in {check['subnet']}"
     if check.get("gateway"):
-        text += f" and gateway {check['gateway']}"
+        text += f" with gateway {check['gateway']}"
     return text
 
 
 def public_checks(checks: list[dict], canvas: dict | None) -> list[dict[str, Any]]:
-    """What a student sees of the checks: the label (or description) and points."""
+    """What a student sees of the checks: label (or description), points, hint and group."""
     hostnames = {d["id"]: d["hostname"] for d in canvas_devices(canvas)}
-    return [{"id": c["id"], "label": c.get("label") or describe(c, hostnames),
-             "points": c["points"]} for c in checks]
+    shown = []
+    for c in checks:
+        item = {"id": c["id"], "label": c.get("label") or describe(c, hostnames), "points": c["points"]}
+        for key in ("hint", "group", "group_all"):
+            if c.get(key):
+                item[key] = c[key]
+        shown.append(item)
+    return shown
 
 
 # ── Saved canvas → lab document ──────────────────────────────────────────────
@@ -249,6 +539,9 @@ def lab_document(canvas: dict | None) -> dict[str, Any]:
 # ── Running ──────────────────────────────────────────────────────────────────
 
 _SUCCESS = re.compile(r"Success rate is (\d+) percent \((\d+)/(\d+)\)")
+_ROUTE = re.compile(r"^([A-Za-z]{1,2})\*?\s+(\d+\.\d+\.\d+\.\d+/\d+)(.*)$")
+_VIA = re.compile(r"via (\d+\.\d+\.\d+\.\d+)")
+_ROUTE_CODES = {"C": "connected", "L": "local", "S": "static"}
 
 
 def _first_error(output: str) -> str:
@@ -256,34 +549,124 @@ def _first_error(output: str) -> str:
     return line.lstrip("% ").strip()
 
 
-def _run_one(session, check: dict, models: dict[str, str], hostnames: dict[str, str]) -> tuple[bool, str]:
-    device = check["device"]
-    if device not in models:
-        return False, f"{hostnames.get(device, 'The device')} is not in the lab."
-    kind, expect = check["kind"], check.get("expect")
-    if kind == "ping":
-        out = adapter.run_device_command(session, device, f"ping {check['target']}")
-        m = _SUCCESS.search(out)
-        received, sent = (int(m.group(2)), int(m.group(3))) if m else (0, 0)
-        if m:
-            detail = f"{received} of {sent} replies"
+def _norm(line: str) -> str:
+    return " ".join(line.split()).lower()
+
+
+def _found(pattern: str, haystack: list[str] | str, regex: bool, whole_line: bool) -> bool:
+    """Is *pattern* in the output (text) or among the lines (config)?"""
+    if regex:
+        flags = re.IGNORECASE | re.MULTILINE
+        if isinstance(haystack, str):
+            return re.search(pattern, haystack, flags) is not None
+        return any(re.search(pattern, l, flags) for l in haystack)
+    if isinstance(haystack, str):
+        return _norm(pattern) in _norm(haystack)
+    if whole_line:
+        return _norm(pattern) in {_norm(l) for l in haystack}
+    return any(_norm(pattern) in _norm(l) for l in haystack)
+
+
+def _all_or_none(patterns: list[str], found: Callable[[str], bool], expect_found: bool) -> tuple[bool, str]:
+    hits = [p for p in patterns if found(p)]
+    if expect_found:
+        missing = [p for p in patterns if p not in hits]
+        if not missing:
+            return True, "Found" if len(patterns) == 1 else f"All {len(patterns)} found"
+        return False, "Not found" if len(patterns) == 1 else f"Not found: {missing[0]}"
+    if not hits:
+        return True, "Not found"
+    return False, "Found" if len(patterns) == 1 else f"Found: {hits[0]}"
+
+
+def config_sections(running: str) -> list[tuple[str, list[str]]]:
+    """
+    The running-config as (top-level line, its indented lines), in order.
+    "!" separators and the banner lines around it are left out.
+    """
+    sections: list[tuple[str, list[str]]] = []
+    for raw in running.splitlines():
+        if not raw.strip() or raw.strip() == "!":
+            continue
+        if raw[:1].isspace():
+            if sections:
+                sections[-1][1].append(raw.strip())
         else:
-            detail = _first_error(out) or "No reply"
-        return (received > 0) == (expect == "reach"), detail
-    if kind == "show":
-        out = adapter.run_device_command(session, device, check["command"])
-        if out.lstrip().startswith("% Invalid") or out.lstrip().startswith("% Incomplete"):
-            return False, "The command isn't valid on this device."
-        found = check["text"].lower() in out.lower()
-        return found == (expect == "contains"), "Found" if found else "Not found"
-    if kind == "config":
-        out = adapter.run_device_command(session, device, "show running-config")
-        wanted = " ".join(check["line"].split()).lower()
-        lines = {" ".join(l.split()).lower() for l in out.splitlines()}
-        found = wanted in lines
-        return found == (expect == "present"), "Line found" if found else "Line not found"
-    # address
-    state = adapter.get_device_state(session, device)
+            sections.append((raw.strip(), []))
+    return sections
+
+
+def _section_key(header: str) -> str:
+    """Compare section headers with interface names in any spelling."""
+    words = header.split()
+    if len(words) >= 2 and words[0].lower().startswith("int"):
+        return "interface " + iface_key("".join(words[1:]))
+    return _norm(header)
+
+
+def _device_iface(device, name: str):
+    """The device's interface called *name* (any spelling), or None."""
+    wanted = iface_key(name)
+    return next((iface for key, iface in device.interfaces.items() if iface_key(key) == wanted), None)
+
+
+def _iface_status(iface) -> str:
+    from simulator_core.types import InterfaceState
+    if iface.admin_state != InterfaceState.UP:
+        return "admin-down"
+    if getattr(iface, "err_disabled", None):
+        return "err-disabled"
+    return "up" if iface.oper_state == InterfaceState.UP else "down"
+
+
+def _iface_mode(device, iface) -> str:
+    if device.model.value == "router" or getattr(iface, "is_routed_port", False):
+        return "routed"
+    if re.match(r"(?i)^vlan\d", iface.name):
+        return "svi"
+    if iface.switchport_mode == "trunk" or getattr(iface, "dtp_trunking", False):
+        return "trunk"
+    return "access"
+
+
+def _run_ping(ctx, check):
+    out = adapter.run_device_command(ctx.session, check["device"], f"ping {check['target']}")
+    m = _SUCCESS.search(out)
+    received, sent = (int(m.group(2)), int(m.group(3))) if m else (0, 0)
+    detail = f"{received} of {sent} replies" if m else (_first_error(out) or "No reply")
+    return (received > 0) == (check["expect"] == "reach"), detail
+
+
+def _run_show(ctx, check):
+    out = adapter.run_device_command(ctx.session, check["device"], check["command"])
+    if out.lstrip().startswith(("% Invalid", "% Incomplete", "% Ambiguous")):
+        return False, "The command isn't valid on this device."
+    regex = check.get("match") == "regex"
+    return _all_or_none(check["text"].splitlines(), lambda p: _found(p, out, regex, False),
+                        check["expect"] == "contains")
+
+
+def _run_config(ctx, check):
+    out = adapter.run_device_command(ctx.session, check["device"], "show running-config")
+    sections = config_sections(out)
+    if check.get("section"):
+        wanted = _section_key(check["section"])
+        blocks = [lines for header, lines in sections if _section_key(header) == wanted]
+        if not blocks:
+            present = check["expect"] == "present"
+            return not present, f"No “{check['section']}” section"
+        lines = [l for block in blocks for l in block]
+    else:
+        lines = [l for header, block in sections for l in [header, *block]]
+    regex = check.get("match") == "regex"
+    passed, detail = _all_or_none(check["line"].splitlines(), lambda p: _found(p, lines, regex, True),
+                                  check["expect"] == "present")
+    return passed, detail.replace("Found", "Line found").replace("Not found", "Line not found") \
+        if len(check["line"].splitlines()) == 1 else detail
+
+
+def _run_address(ctx, check):
+    state = adapter.get_device_state(ctx.session, check["device"])
     iface = next(iter(state.get("interfaces", {}).values()), {})
     have_ip, have_gw = iface.get("ip"), iface.get("gateway")
     ok = have_ip == check["address"] and (not check.get("gateway") or have_gw == check["gateway"])
@@ -291,6 +674,197 @@ def _run_one(session, check: dict, models: dict[str, str], hostnames: dict[str, 
     if check.get("gateway"):
         detail += f", gateway {have_gw or 'not set'}"
     return ok, detail
+
+
+def _run_interface(ctx, check):
+    device = ctx.devices[check["device"]]
+    iface = _device_iface(device, check["interface"])
+    if iface is None:
+        return False, f"{ctx.name(check['device'])} has no port {check['interface']}."
+    status, mode = _iface_status(iface), _iface_mode(device, iface)
+    ip = str(iface.ip_config) if iface.ip_config else ""
+    problems, facts = [], [status]
+    if check.get("status"):
+        if check["status"] == "down" and status != "up":
+            pass
+        elif status != check["status"]:
+            problems.append(f"it is {status}")
+    if check.get("mode"):
+        facts.append(mode)
+        if mode != check["mode"]:
+            problems.append(f"it is {'an' if mode == 'access' else 'a'} {mode} port")
+    if check.get("access_vlan") is not None:
+        facts.append(f"VLAN {iface.vlan}")
+        if mode != "access" or iface.vlan != check["access_vlan"]:
+            problems.append(f"its access VLAN is {iface.vlan}" if mode == "access" else f"it is a {mode} port")
+    if check.get("ip"):
+        facts.append(ip or "no address")
+        if ip != check["ip"]:
+            problems.append(f"its address is {ip or 'not set'}")
+    if problems:
+        return False, "No: " + "; ".join(dict.fromkeys(problems)) + "."
+    text = ", ".join(facts)
+    return True, text[:1].upper() + text[1:]
+
+
+def _run_vlan(ctx, check):
+    switch = ctx.session.simulation.get_switch(check["device"])
+    vlans = switch.vlans
+    vid = check["vlan"]
+    if check["expect"] == "absent":
+        return vid not in vlans, "Not there" if vid not in vlans else f"VLAN {vid} exists"
+    if vid not in vlans:
+        return False, f"VLAN {vid} doesn't exist"
+    problems = []
+    if check.get("name") and vlans[vid].lower() != check["name"].lower():
+        problems.append(f"it is named {vlans[vid]}")
+    device = ctx.devices[check["device"]]
+    for port in check.get("ports") or []:
+        iface = _device_iface(device, port)
+        if iface is None:
+            problems.append(f"there is no port {port}")
+        elif _iface_mode(device, iface) != "access" or iface.vlan != vid:
+            problems.append(f"{port} isn't an access port in it")
+    if problems:
+        return False, "No: " + "; ".join(problems[:3]) + "."
+    return True, f"VLAN {vid} {vlans[vid]}"
+
+
+def _routes(output: str) -> list[dict[str, str]]:
+    routes = []
+    for line in output.splitlines():
+        m = _ROUTE.match(line)
+        if not m:
+            continue
+        via = _VIA.search(m.group(3))
+        routes.append({
+            "source": _ROUTE_CODES.get(m.group(1).upper(), m.group(1)),
+            "prefix": str(ipaddress.IPv4Network(m.group(2), strict=False)),
+            "next_hop": via.group(1) if via else "",
+        })
+    return routes
+
+
+def _run_route(ctx, check):
+    out = adapter.run_device_command(ctx.session, check["device"], "show ip route")
+    if out.lstrip().startswith("%"):
+        return False, _first_error(out) or "This device has no routing table."
+    routes = [r for r in _routes(out) if r["prefix"] == check["prefix"] and r["source"] != "local"]
+    matching = [r for r in routes
+                if check.get("source", "any") in ("any", r["source"])
+                and (not check.get("next_hop") or r["next_hop"] == check["next_hop"])]
+    if check["expect"] == "absent":
+        if matching:
+            return False, f"The {matching[0]['source']} route is there"
+        return True, "No such route"
+    if matching:
+        r = matching[0]
+        return True, f"{r['source'].capitalize()}" + (f" via {r['next_hop']}" if r["next_hop"] else "")
+    if routes:
+        r = routes[0]
+        return False, f"Only a {r['source']} route" + (f" via {r['next_hop']}" if r["next_hop"] else "")
+    return False, "No route to it"
+
+
+def _run_neighbor(ctx, check):
+    from simulator_core.naming import short_name
+    sim = ctx.session.simulation
+    model = ctx.devices[check["device"]].model.value
+    owner = sim.get_switch(check["device"]) if model == "switch" else sim.get_router(check["device"])
+    other = ctx.devices.get(check["neighbor"])
+    if other is None:
+        return check["expect"] == "absent", f"{ctx.name(check['neighbor'])} is not in the lab."
+    mgr = getattr(owner, "cdp_manager", None)
+    if mgr is None or not mgr.is_enabled:
+        return check["expect"] == "absent", "CDP is off on this device."
+    seen = [(local, entry) for local, entry in mgr.get_neighbors()
+            if entry.device_id.split(".")[0].lower() == other.hostname.lower()]
+    if check.get("interface"):
+        seen = [(l, e) for l, e in seen if iface_key(l) == iface_key(check["interface"])]
+    if check["expect"] == "absent":
+        return not seen, "Not seen" if not seen else f"Seen on {short_name(seen[0][0])}"
+    if seen:
+        return True, f"Seen on {short_name(seen[0][0])}"
+    return False, f"{other.hostname} not seen" + (f" on {check['interface']}" if check.get("interface") else "")
+
+
+def _run_stp_root(ctx, check):
+    out = adapter.run_device_command(ctx.session, check["device"], f"show spanning-tree vlan {check['vlan']}")
+    if out.lstrip().startswith("%") or "does not exist" in out:
+        return check["expect"] == "not_root", f"No spanning tree for VLAN {check['vlan']}"
+    root = "This bridge is the root" in out
+    return root == (check["expect"] == "root"), "It is the root" if root else "Another switch is the root"
+
+
+def _run_dhcp(ctx, check):
+    host = ctx.session.simulation.get_host(check["device"])
+    lease = getattr(host, "dhcp_lease", None)
+    iface = next(iter(ctx.devices[check["device"]].interfaces.values()), None)
+    ip = iface.ip_config if iface is not None else None
+    if not getattr(host, "dhcp_enabled", False):
+        return False, "Uses a static address, not DHCP"
+    if lease is None or ip is None:
+        return False, "Got no address from DHCP"
+    problems = []
+    address = ipaddress.IPv4Interface(str(ip))
+    if check.get("subnet") and address.ip not in ipaddress.IPv4Network(check["subnet"]):
+        problems.append(f"{address} isn't in {check['subnet']}")
+    gateway = iface.default_gateway or ""
+    if check.get("gateway") and gateway != check["gateway"]:
+        problems.append(f"the gateway is {gateway or 'not set'}")
+    if problems:
+        return False, "No: " + "; ".join(problems) + "."
+    return True, f"Got {address}" + (f", gateway {gateway}" if gateway else "")
+
+
+_RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
+    "ping": _run_ping, "show": _run_show, "config": _run_config, "address": _run_address,
+    "interface": _run_interface, "vlan": _run_vlan, "route": _run_route,
+    "neighbor": _run_neighbor, "stp_root": _run_stp_root, "dhcp": _run_dhcp,
+}
+
+
+class _Context:
+    def __init__(self, session, hostnames: dict[str, str]):
+        self.session = session
+        self.devices = session.simulation.topology.devices
+        self.hostnames = hostnames
+
+    def name(self, device_id: str) -> str:
+        device = self.devices.get(device_id)
+        return device.hostname if device is not None else self.hostnames.get(device_id, "The device")
+
+
+def _run_one(ctx: _Context, check: dict) -> tuple[bool, str]:
+    if check["device"] not in ctx.devices:
+        return False, f"{ctx.hostnames.get(check['device'], 'The device')} is not in the lab."
+    return _RUN[check["kind"]](ctx, check)
+
+
+def apply_groups(checks: list[dict], results: list[dict]) -> int:
+    """
+    All-or-nothing groups: when one of a group's checks fails, none of
+    them earns points.  Updates *results* in place; returns the score.
+    """
+    passed = {r["id"]: r["passed"] for r in results}
+    failed_groups = {c["group"] for c in checks
+                     if c.get("group_all") and c.get("group") and not passed.get(c["id"])}
+    by_id = {c["id"]: c for c in checks}
+    score = 0
+    for result in results:
+        check = by_id.get(result["id"], {})
+        if result["passed"] and check.get("group") in failed_groups and check.get("group_all"):
+            result["earned"] = 0
+            result["group_failed"] = True
+        score += result["earned"]
+    return score
+
+
+def boot_for_checks(canvas: dict | None):
+    """Start a saved lab and let it settle, as the checks see it."""
+    session = adapter.boot_lab(lab_document(canvas))
+    session.simulation.advance_time(SETTLE_SECONDS)
+    return session
 
 
 def run_checks(checks: list[dict], canvas: dict | None,
@@ -305,20 +879,20 @@ def run_checks(checks: list[dict], canvas: dict | None,
     hostnames = {d["id"]: d["hostname"] for d in canvas_devices(starter)}
     hostnames.update({d["id"]: d["hostname"] for d in canvas_devices(canvas)})
     try:
-        session = adapter.boot_lab(lab_document(canvas))
+        session = boot_for_checks(canvas)
     except Exception as exc:  # LabError, or the simulator refusing the topology
         message = str(exc) or "The lab couldn't be started."
         return {"results": [{"id": c["id"], "passed": False, "earned": 0, "detail": message}
                             for c in checks],
                 "score": 0, "total": total, "error": message}
-    models = adapter.device_models(session)
-    results, score = [], 0
+    ctx = _Context(session, hostnames)
+    results = []
     for check in checks:
         try:
-            passed, detail = _run_one(session, check, models, hostnames)
+            passed, detail = _run_one(ctx, check)
         except Exception:  # one broken check must not hide the others
             passed, detail = False, "This check couldn't run."
-        earned = check["points"] if passed else 0
-        score += earned
-        results.append({"id": check["id"], "passed": passed, "earned": earned, "detail": detail})
+        results.append({"id": check["id"], "passed": passed,
+                        "earned": check["points"] if passed else 0, "detail": detail})
+    score = apply_groups(checks, results)
     return {"results": results, "score": score, "total": total, "error": ""}

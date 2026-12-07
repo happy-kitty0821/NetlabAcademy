@@ -69,6 +69,7 @@ routers and PCs from an IOS-style console, all in the browser.
 - Forgot password: a one-time reset link by email, valid for an hour
 - CSV import of up to 500 people at a time (`email`, `first_name`, `last_name`, `role`): a preview of every line first, then the accounts are created as invited, emailed their invitations and, optionally, enrolled in a course
 - Administrators' **Email** page (`/admin/email`): delivery set-up, a test email and the log of recent emails
+- **Automatic checks** on lab assignments, run on each student's saved lab after a minute of lab time: ping, PC address, DHCP lease, interface (status, access / trunk / routed, access VLAN, address), VLAN (name, access ports), route (connected / static, next hop), CDP neighbour, spanning-tree root, running-config lines (anywhere or under a section such as `interface Gi0/1`) and show output (several lines, or regular expressions). Each check has points, an optional label, a hint shown when it fails and a group; an all-or-nothing group only scores when every check in it passes. Instructors can have checks suggested from a finished solution lab (passwords become patterns, so any password passes) and pick which to add
 - Labs dashboard and sample labs
 
 ---
