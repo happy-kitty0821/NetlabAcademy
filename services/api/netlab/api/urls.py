@@ -25,4 +25,5 @@ urlpatterns = [
     path("labs/", include("apps.labs.urls")),
     path("notifications/", include("apps.notifications.urls")),
     path("mail/", include("apps.mailer.urls")),
+    path("settings/", include("apps.accounts.settings_urls")),
 ]

@@ -10,6 +10,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { IfRegistrationOpen } from "@/components/auth/RegistrationLinks";
 
 export const metadata: Metadata = {
   title: "NetLab Academy — Network simulation and CCNA/CCNP training",
@@ -36,9 +37,11 @@ export default function HomePage() {
             >
               Sign in
             </Link>
-            <Button as="a" href="/register" size="sm">
-              Get started
-            </Button>
+            <IfRegistrationOpen>
+              <Button as="a" href="/register" size="sm">
+                Get started
+              </Button>
+            </IfRegistrationOpen>
           </nav>
         </div>
       </header>
@@ -81,13 +84,22 @@ export default function HomePage() {
             </p>
 
             <div className="flex flex-wrap gap-3 mt-8">
-              <Button as="a" href="/register" size="lg">
-                Start learning
-                <ArrowRight size={14} aria-hidden="true" />
-              </Button>
-              <Button as="a" href="/login" variant="secondary" size="lg">
-                Sign in
-              </Button>
+              <IfRegistrationOpen
+                closed={
+                  <Button as="a" href="/login" size="lg">
+                    Sign in
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </Button>
+                }
+              >
+                <Button as="a" href="/register" size="lg">
+                  Start learning
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Button>
+                <Button as="a" href="/login" variant="secondary" size="lg">
+                  Sign in
+                </Button>
+              </IfRegistrationOpen>
             </div>
           </div>
         </section>

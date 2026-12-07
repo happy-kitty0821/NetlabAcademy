@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthShell } from "@/components/auth/AuthShell";
-import { RegisterForm } from "@/components/auth/RegisterForm";
+import { RegistrationGate } from "@/components/auth/RegistrationLinks";
 
 export const metadata: Metadata = {
   title: "Create account",
@@ -21,7 +21,7 @@ export default function RegisterPage() {
         </>
       }
     >
-      <RegisterForm />
+      <RegistrationGate />
     </AuthShell>
   );
 }

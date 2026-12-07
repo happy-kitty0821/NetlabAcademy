@@ -67,6 +67,7 @@ routers and PCs from an IOS-style console, all in the browser.
 - JWT authentication with persistent users and **Admin / Instructor / Student** roles, enforced by the API
 - Admin user management, with email invitations (the user sets their own password from a one-time link) and a resend button
 - Forgot password: a one-time reset link by email, valid for an hour
+- Administrators' **Platform settings** page (`/admin/settings`): turn **self-registration** on or off. Off, the API refuses sign-up, the sign-up page says to ask an administrator for an invitation and the sign-up links are hidden; administrators still add people (Add user, CSV import, invitations). On by default
 - CSV import of up to 500 people at a time (`email`, `first_name`, `last_name`, `role`): a preview of every line first, then the accounts are created as invited, emailed their invitations and, optionally, enrolled in a course
 - Administrators' **Email** page (`/admin/email`): delivery set-up, a test email and the log of recent emails. The SMTP server can be saved there (host, port, STARTTLS / SSL, username, password, from address); it is stored in the database with the password encrypted (Fernet, keyed from `SECRET_KEY`), used straight away instead of the `EMAIL_*` values in `.env`, and turning it off or forgetting it falls back to `.env`
 - **Email users**: administrators write a plain-text message to chosen people (from the Users page), everyone, everyone with a role, or a course's students; only active accounts get it, the recipients are counted first, and replies go to the sender
