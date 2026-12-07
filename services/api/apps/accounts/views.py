@@ -14,7 +14,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import generics, permissions, serializers, status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.throttling import ScopedRateThrottle
@@ -25,7 +25,7 @@ from apps.mailer.models import EmailKind
 from apps.mailer.service import frontend_link, send_email
 
 from . import importer, tokens
-from .models import AccountStatus, Role, User, UserProfile
+from .models import AccountStatus, PlatformSettings, Role, User, UserProfile
 from .permissions import IsPlatformAdmin
 from .serializers import (
     AccountLinkPasswordSerializer,
@@ -67,12 +67,16 @@ class RegisterView(generics.CreateAPIView):
 
     Public endpoint.  Creates a student account and returns the user object.
     Does not auto-login — client must call the token endpoint separately.
+    Refused (403) while an administrator has turned self-registration off.
     """
 
     serializer_class = UserRegistrationSerializer
     permission_classes = [permissions.AllowAny]
 
     def create(self, request, *args, **kwargs):
+        if not PlatformSettings.current().allow_self_registration:
+            raise PermissionDenied("Creating your own account is turned off. "
+                                   "Ask an administrator to invite you.")
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()

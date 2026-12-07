@@ -168,3 +168,28 @@ class AccountToken(models.Model):
 
     def __str__(self) -> str:
         return f"{self.purpose} for {self.user}"
+
+
+class PlatformSettings(models.Model):
+    """
+    Platform-wide settings changed on the admin Settings page (a single
+    row, pk 1; the defaults apply until it is saved).
+    """
+
+    # Anyone may create a student account on the sign-up page.  Off: only
+    # administrators add people (Add user, CSV import, invitations).
+    allow_self_registration = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+
+    class Meta:
+        verbose_name_plural = "platform settings"
+
+    def __str__(self) -> str:
+        return "Platform settings"
+
+    @classmethod
+    def current(cls) -> "PlatformSettings":
+        """The saved settings, or the defaults (unsaved) before anything is saved."""
+        return cls.objects.filter(pk=1).first() or cls(pk=1)
