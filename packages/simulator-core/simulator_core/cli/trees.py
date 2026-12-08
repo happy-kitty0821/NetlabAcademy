@@ -88,6 +88,13 @@ class CommandTrees:
         ]
 
     def _priv_tree(self) -> list[Cmd]:
+        tree = self._priv_tree_base()
+        if self._ospf_capable():
+            from simulator_core.cli.ospf import ospf_clear_cmd
+            self._graft(tree, ("clear", "ip"), [ospf_clear_cmd()])
+        return tree
+
+    def _priv_tree_base(self) -> list[Cmd]:
         return [
             Cmd("configure", "Enter configuration mode",
                 children=[
@@ -178,8 +185,27 @@ class CommandTrees:
                 handler=lambda s, t: s._logout()),
         ]
 
+    def _ospf_capable(self) -> bool:
+        """A router, or a switch that can route (Catalyst 3650 / 9300 / 9500)."""
+        device = self.simulation.topology.devices.get(self.device_id)
+        return device is not None and (self._is_router_device() or bool(device.supports_l3_routing))
+
+    @staticmethod
+    def _graft(tree: list[Cmd], path: tuple, extra: list[Cmd]) -> None:
+        """Add *extra* under the node at keyword *path* (e.g. ("no", "ip"))."""
+        nodes = tree
+        node = None
+        for word in path:
+            node = next(c for c in nodes if c.keyword == word)
+            nodes = node.children
+        node.children = node.children + extra
+
     def _global_tree(self) -> list[Cmd]:
         tree = self._global_tree_common()
+        if self._ospf_capable():
+            from simulator_core.cli.ospf import ospf_global_cmds
+            tree += ospf_global_cmds(negate=False)
+            self._graft(tree, ("no",), ospf_global_cmds(negate=True))
         if self._is_router_device():
             from simulator_core.cli.telephony import voice_global_cmds
             tree.append(Cmd("config-register", "Define the configuration register",
@@ -410,6 +436,10 @@ class CommandTrees:
 
     def _iface_tree(self) -> list[Cmd]:
         tree = self._iface_tree_common()
+        if self._ospf_capable():
+            from simulator_core.cli.ospf import ospf_iface_cmd
+            self._graft(tree, ("ip",), [ospf_iface_cmd(negate=False)])
+            self._graft(tree, ("no", "ip"), [ospf_iface_cmd(negate=True)])
         if self._is_router_device():
             # A router's ports are routed: no switchport, spanning-tree,
             # EtherChannel or storm control (IOS: "% Invalid input").
@@ -707,6 +737,9 @@ class CommandTrees:
 
     def _show_subcmds(self) -> list[Cmd]:
         cmds = self._show_subcmds_all()
+        if self._ospf_capable():
+            from simulator_core.cli.ospf import ospf_show_cmds
+            self._graft(cmds, ("ip",), ospf_show_cmds())
         if self._is_router_device():
             from simulator_core.cli.telephony import voice_show_cmds
             cmds += self._voice_cmds(voice_show_cmds())

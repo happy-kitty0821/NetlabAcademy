@@ -1324,8 +1324,8 @@ _UNREACHABLE = {0: "network unreachable", 1: "host unreachable", 2: "protocol un
 def _frame_summary(frame) -> tuple[str, str]:
     """(protocol, one-line description) of a frame, as a packet capture shows it."""
     from simulator_core.frames import (
-        ARPMessage, DHCPMessage, DNSMessage, ICMPMessage, IPv4Packet, SyslogMessage, UDPProbe,
-        SipMessage, VoiceMessage,
+        ARPMessage, DHCPMessage, DNSMessage, ICMPMessage, IPv4Packet, OSPFHello, SyslogMessage,
+        UDPProbe, SipMessage, VoiceMessage,
     )
     tag = f" [VLAN {frame.vlan_tag}]" if getattr(frame, "vlan_tag", None) is not None else ""
     if getattr(frame, "span_copy", False):
@@ -1354,6 +1354,8 @@ def _frame_summary(frame) -> tuple[str, str]:
             if inner.identifier == TRACERT_IDENTIFIER and inner.type == ICMPMessage.ECHO_REQUEST:
                 return "ICMP", f"tracert probe {route} seq={inner.sequence} ttl={payload.ttl}{tag}"
             return "ICMP", f"{kind} {route} seq={inner.sequence}{tag}"
+        if isinstance(inner, OSPFHello):
+            return "OSPF", f"{inner.summary} {route}{tag}"
         if isinstance(inner, UDPProbe):
             return "UDP", (f"traceroute probe {route} port {inner.dst_port} "
                            f"ttl={payload.ttl}{tag}")

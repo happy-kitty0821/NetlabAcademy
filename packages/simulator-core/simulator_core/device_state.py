@@ -81,6 +81,14 @@ def _reset_learned(proto) -> None:
     telephony = getattr(proto, "telephony", None)
     if telephony is not None:
         telephony.clear_runtime()
+    ospf = proto.__dict__.get("ospf")
+    if ospf is not None:
+        # Neighbours, the database and OSPF routes are learned, not saved.
+        ospf.clear_runtime()
+        from simulator_core.l3.routing import RouteSource
+        table = getattr(proto, "_routing_table", None) or proto.__dict__.get("_l3_table")
+        if table is not None:
+            table._routes = [r for r in table._routes if r.source != RouteSource.OSPF]
     snooping = getattr(proto, "snooping", None)
     if snooping is not None:
         snooping.bindings.clear()

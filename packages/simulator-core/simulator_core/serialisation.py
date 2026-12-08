@@ -40,7 +40,7 @@ from simulator_core.events import (
 )
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
-    SipMessage, UDPProbe, VoiceMessage,
+    OSPFHello, SipMessage, UDPProbe, VoiceMessage,
 )
 
 
@@ -213,6 +213,23 @@ def _sip_from_dict(d: dict[str, Any]) -> SipMessage:
                       media=_opt_ip_from(d.get("media")))
 
 
+def _ospf_to_dict(m: OSPFHello) -> dict[str, Any]:
+    return {"router_id": str(m.router_id), "area": m.area, "mask": str(m.mask),
+            "hello": m.hello, "dead": m.dead, "priority": m.priority,
+            "dr": str(m.dr), "bdr": str(m.bdr), "neighbors": [str(n) for n in m.neighbors],
+            "stub": m.stub, "auth_type": m.auth_type, "auth_key": m.auth_key,
+            "key_id": m.key_id, "summary": m.summary}
+
+
+def _ospf_from_dict(d: dict[str, Any]) -> OSPFHello:
+    return OSPFHello(router_id=IPv4Address(d["router_id"]), area=d["area"],
+                     mask=IPv4Address(d["mask"]), hello=d["hello"], dead=d["dead"],
+                     priority=d["priority"], dr=IPv4Address(d["dr"]), bdr=IPv4Address(d["bdr"]),
+                     neighbors=tuple(IPv4Address(n) for n in d.get("neighbors", [])),
+                     stub=d.get("stub", False), auth_type=d.get("auth_type", 0),
+                     auth_key=d.get("auth_key", ""), key_id=d.get("key_id", 0))
+
+
 # payload_type → (payload class, to_dict, from_dict); ICMP is the default.
 _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "dhcp": (DHCPMessage, _dhcp_to_dict, _dhcp_from_dict),
@@ -221,6 +238,7 @@ _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "udp": (UDPProbe, _udp_probe_to_dict, _udp_probe_from_dict),
     "voice": (VoiceMessage, _voice_to_dict, _voice_from_dict),
     "sip": (SipMessage, _sip_to_dict, _sip_from_dict),
+    "ospf": (OSPFHello, _ospf_to_dict, _ospf_from_dict),
 }
 
 

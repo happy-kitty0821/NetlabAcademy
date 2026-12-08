@@ -178,6 +178,13 @@ class RoutingCommands:
         if not device.supports_l3_routing:
             return "% IP routing is not supported on this switch."
         device.config.ip_routing = on
+        if not on:
+            # IOS removes the routing processes with "no ip routing".
+            from simulator_core.l3 import ospf
+            switch = self._route_owner()
+            if switch is not None and ospf.has_ospf(switch):
+                for pid in sorted(ospf.state_of(switch).processes):
+                    ospf.remove_process(self.simulation, switch, pid)
         return ""
 
     def _cmd_ip_default_gateway(self, tokens: list[str]) -> str:
@@ -361,6 +368,7 @@ class RoutingCommands:
                 else:
                     desc = f"[1/0] via {r.next_hop}"
                 entries.append((r.network, code, desc))
+        entries += self._ospf_route_entries(rt)
 
         if args:
             word = args[0].lower()
@@ -368,6 +376,8 @@ class RoutingCommands:
                 entries = [e for e in entries if e[1].startswith("S")]
             elif "connected".startswith(word):
                 entries = [e for e in entries if e[1] in ("C", "L")]
+            elif "ospf".startswith(word) and self._ospf_capable():
+                entries = [e for e in entries if e[1].startswith("O")]
             else:
                 return _invalid_at(" ".join(tokens[:4]), args[0])
 
@@ -378,8 +388,21 @@ class RoutingCommands:
             gw_line = "Gateway of last resort is 0.0.0.0 to network 0.0.0.0"
         else:
             gw_line = "Gateway of last resort is not set"
-        lines = [
-            "Codes: L - local, C - connected, S - static, * - candidate default",
+        from simulator_core.l3 import ospf as _ospf
+        if _ospf.has_ospf(router):
+            codes = [
+                "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP",
+                "       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area ",
+                "       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2",
+                "       E1 - OSPF external type 1, E2 - OSPF external type 2",
+                "       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2",
+                "       ia - IS-IS inter area, * - candidate default, U - per-user static route",
+                "       o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP",
+                "       + - replicated route, % - next hop override",
+            ]
+        else:
+            codes = ["Codes: L - local, C - connected, S - static, * - candidate default"]
+        lines = codes + [
             "",
             gw_line,
             "",
@@ -407,11 +430,32 @@ class RoutingCommands:
                 else:
                     lines.append(f"      {key} is variably subnetted, {len(items)} subnets, {len(masks)} masks")
                 for net, code, desc in items:
-                    lines.append(f"{code:<9}{net} {desc}")
+                    head = f"{code:<9}{net} "
+                    lines.append(head + desc.replace("\x00", " " * len(head)))
             else:
                 for net, code, desc in items:
-                    lines.append(f"{code:<6}{net} {desc}")
+                    head = f"{code:<6}{net} "
+                    lines.append(head + desc.replace("\x00", " " * len(head)))
         return "\n".join(lines)
+
+    def _ospf_route_entries(self, rt) -> list[tuple]:
+        """(network, code, description) of OSPF routes; equal-cost paths share one entry."""
+        from simulator_core.cli.ospf import hms
+        from simulator_core.l3.routing import RouteSource
+        now = self.simulation.lab_time
+        by_net: dict = {}
+        for r in rt.routes:
+            if r.source == RouteSource.OSPF:
+                by_net.setdefault(r.network, []).append(r)
+        out = []
+        for net, routes in by_net.items():
+            code = routes[0].ospf_type
+            if net.prefixlen == 0:
+                code = "O*" + code[2:]
+            paths = [f"[110/{r.ospf_cost}] via {r.next_hop}, {hms(now - r.installed_at)}, "
+                     f"{_long_name(r.outgoing_interface)}" for r in routes]
+            out.append((net, code, "\n\x00".join(paths)))
+        return out
 
     def _show_ip_route_entry(self, rt, address) -> str:
         """show ip route <address>: the best matching route in detail."""
@@ -427,6 +471,26 @@ class RoutingCommands:
                 f"  * directly connected, via {_long_name(route.outgoing_interface)}",
                 "      Route metric is 0, traffic share count is 1",
             ]
+        elif route.source == RouteSource.OSPF:
+            from simulator_core.cli.ospf import hms
+            now = self.simulation.lab_time
+            kind = {"O": "intra area", "O IA": "inter area", "O E1": "extern 1",
+                    "O E2": "extern 2"}.get(route.ospf_type, "intra area")
+            paths = [r for r in rt.routes
+                     if r.network == route.network and r.source == RouteSource.OSPF]
+            lines += [
+                f'  Known via "ospf {route.ospf_process}", distance 110, '
+                f"metric {route.ospf_cost}, type {kind}",
+                f"  Last update from {route.next_hop} on {_long_name(route.outgoing_interface)}, "
+                f"{hms(now - route.installed_at)} ago",
+                "  Routing Descriptor Blocks:",
+            ]
+            for i, r in enumerate(paths):
+                lines += [
+                    f"  {'*' if i == 0 else ' '} {r.next_hop}, from {r.origin}, "
+                    f"{hms(now - r.installed_at)} ago, via {_long_name(r.outgoing_interface)}",
+                    f"      Route metric is {r.ospf_cost}, traffic share count is 1",
+                ]
         else:
             via = (f"  * {route.next_hop}" if route.next_hop is not None
                    else f"  * directly connected, via {_long_name(route.outgoing_interface)}")

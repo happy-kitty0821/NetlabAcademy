@@ -227,6 +227,13 @@ class Router:
             # Unicast frames a switch flooded towards it (unknown destination)
             # belong to another station and must not be routed a second time.
             iface = self._device.interfaces.get(event.interface_name)
+            if frame.payload.ospf is not None:
+                # OSPF hellos to 224.0.0.5 are for the OSPF process only.
+                from simulator_core.l3 import ospf
+                if frame.dst_mac == ospf.OSPF_MAC or (iface is not None and frame.dst_mac == iface.mac):
+                    ospf.receive(self._sim, self, event.interface_name,
+                                 frame.payload.src, frame.payload.ospf)
+                return
             if (iface is not None and not frame.dst_mac.is_broadcast
                     and frame.dst_mac != iface.mac):
                 return
