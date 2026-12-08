@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-62.6k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-63.0k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -233,10 +233,10 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 258 | 43,848 | 9,406 | 8,474 | `██████████████░░░░░░` 70.0% |
-| TSX | 90 | 14,857 | 872 | 1,325 | `█████░░░░░░░░░░░░░░░` 23.7% |
-| TypeScript | 24 | 2,480 | 546 | 363 | `█░░░░░░░░░░░░░░░░░░░` 4.0% |
-| Markdown | 5 | 975 | 0 | 287 | `░░░░░░░░░░░░░░░░░░░░` 1.6% |
+| Python | 259 | 43,895 | 9,418 | 8,486 | `██████████████░░░░░░` 69.6% |
+| TSX | 90 | 15,208 | 883 | 1,350 | `█████░░░░░░░░░░░░░░░` 24.1% |
+| TypeScript | 24 | 2,489 | 548 | 365 | `█░░░░░░░░░░░░░░░░░░░` 3.9% |
+| Markdown | 5 | 975 | 0 | 287 | `░░░░░░░░░░░░░░░░░░░░` 1.5% |
 | CSS | 1 | 278 | 45 | 46 | `░░░░░░░░░░░░░░░░░░░░` 0.4% |
 | HTML | 7 | 64 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | JSON | 2 | 59 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
@@ -244,7 +244,7 @@ locally.
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **392** | **62,643** | **10,872** | **10,514** | |
+| **Total** | **393** | **63,050** | **10,897** | **10,553** | |
 <sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-08.</sub>
 <!-- LOC:END -->
 
