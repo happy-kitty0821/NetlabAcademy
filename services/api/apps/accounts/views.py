@@ -11,7 +11,7 @@ import uuid
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import generics, permissions, serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -182,6 +182,29 @@ class UserListCreateView(generics.ListCreateAPIView):
         if serializer.validated_data.get("invite"):
             data["invite_email_status"] = tokens.invite(user, invited_by=request.user).status
         return Response(data, status=status.HTTP_201_CREATED)
+
+
+class UserSummaryView(APIView):
+    """
+    GET /api/v1/users/summary/  — account counts for the admin Users page
+
+    ``{total, roles: {admin, instructor, student}, statuses: {invited, active,
+    suspended, archived}, no_course}``.  ``no_course`` counts students in no
+    course, the same people as ``?course=none``.
+    """
+
+    permission_classes = [IsPlatformAdmin]
+
+    def get(self, request):
+        users = User.objects.all()
+        roles = dict(users.order_by().values_list("role").annotate(n=Count("pk")))
+        statuses = dict(users.order_by().values_list("status").annotate(n=Count("pk")))
+        return Response({
+            "total": users.count(),
+            "roles": {r.value: roles.get(r.value, 0) for r in Role},
+            "statuses": {s.value: statuses.get(s.value, 0) for s in AccountStatus},
+            "no_course": users.filter(role=Role.STUDENT, enrollments__isnull=True).count(),
+        })
 
 
 class UserBulkStatusView(APIView):

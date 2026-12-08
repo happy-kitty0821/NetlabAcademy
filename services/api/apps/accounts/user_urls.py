@@ -8,11 +8,12 @@ from django.urls import path
 
 from .views import (
     UserBulkStatusView, UserCredentialsView, UserDetailView, UserImportView, UserInviteView,
-    UserListCreateView, UserResetLinkView,
+    UserListCreateView, UserResetLinkView, UserSummaryView,
 )
 
 urlpatterns = [
     path("", UserListCreateView.as_view(), name="user-list"),
+    path("summary/", UserSummaryView.as_view(), name="user-summary"),
     path("bulk-status/", UserBulkStatusView.as_view(), name="user-bulk-status"),
     path("import/", UserImportView.as_view(), name="user-import"),
     path("<uuid:user_id>/", UserDetailView.as_view(), name="user-detail"),

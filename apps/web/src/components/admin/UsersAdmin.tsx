@@ -18,7 +18,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BookOpen, FileUp, KeyRound, Mail, Plus, Search, Send, ShieldAlert, Shuffle, UserCheck, UserX, Users, X,
+  AlertTriangle, BookOpen, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileUp, KeyRound, Mail,
+  Plus, Search, Send, ShieldAlert, Shuffle, UserCheck, UserX, Users, X, type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
@@ -26,17 +27,20 @@ import { Input } from "@/components/ui/Input";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useAuth } from "@/lib/auth-context";
 import { courseLabel, listEveryCourse, type BulkEnrolResult, type Course } from "@/lib/courses-api";
+import { timeAgo } from "@/lib/notifications-api";
 import {
   bulkSetStatus,
   createUser,
   errorText,
   fieldErrors,
+  getUserSummary,
   listUsers,
   resendInvite,
   updateUser,
   type BulkSkip,
   type ImportResult,
   type UserFilters,
+  type UserSummary,
 } from "@/lib/users-api";
 import type { AccountStatus, AdminUser, Role } from "@/types/api";
 import { BulkEnrolDialog, type BulkEnrolMode } from "./BulkEnrolDialog";
@@ -58,6 +62,21 @@ const STATUSES: { value: AccountStatus; label: string }[] = [
   { value: "suspended", label: "Suspended" },
   { value: "archived", label: "Archived" },
 ];
+
+// Pills and avatars take their colour from the role or status; the label is
+// always written out too, so nothing relies on colour alone.
+const ROLE_TONE: Record<Role, string> = {
+  admin: "bg-accent-subtle text-accent",
+  instructor: "bg-ok/10 text-ok",
+  student: "bg-overlay text-fg-muted",
+};
+
+const STATUS_TONE: Record<AccountStatus, string> = {
+  active: "bg-ok/10 text-ok",
+  invited: "bg-warn/10 text-warn",
+  suspended: "bg-danger/10 text-danger",
+  archived: "bg-overlay text-fg-subtle",
+};
 
 const selectClass =
   "px-2 py-1.5 text-sm rounded-md bg-panel text-fg " +
@@ -139,6 +158,16 @@ export function UsersAdmin() {
 
   const isAdmin = me?.role === "admin";
 
+  // Counts for the tiles and role tabs; refreshed after every change.
+  const [summary, setSummary] = useState<UserSummary | null>(null);
+  const loadSummary = useCallback(async () => {
+    try {
+      setSummary(await getUserSummary());
+    } catch {
+      // The tiles and tabs just show no numbers.
+    }
+  }, []);
+
   // Only the newest request may update the list: a slow earlier one
   // (e.g. before a filter changed) must not overwrite it.
   const latestLoad = useRef(0);
@@ -174,6 +203,10 @@ export function UsersAdmin() {
     if (isAdmin) void loadCourses();
   }, [isAdmin, loadCourses]);
 
+  useEffect(() => {
+    if (isAdmin) void loadSummary();
+  }, [isAdmin, loadSummary]);
+
   // Links such as /admin/users?course=none (from the dashboard) preset the filters.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -202,6 +235,7 @@ export function UsersAdmin() {
       setUsers((list) => list.map((u) => (u.id === updated.id ? updated : u)));
       setSelected((sel) => (sel.has(updated.id) ? new Map(sel).set(updated.id, updated) : sel));
       setNotice({ kind: "ok", text: `Updated ${updated.email}.` });
+      void loadSummary();
     } catch (err) {
       setNotice({ kind: "error", text: `Could not update ${target.email}: ${errorText(err)}` });
     } finally {
@@ -272,7 +306,7 @@ export function UsersAdmin() {
   async function afterBulk(next: Notice) {
     setNotice(next);
     setSelected(new Map());
-    await Promise.all([load(), loadCourses()]);
+    await Promise.all([load(), loadCourses(), loadSummary()]);
   }
 
   async function setStatusFor(status: "active" | "suspended") {
@@ -343,28 +377,141 @@ export function UsersAdmin() {
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   const page = filters.page ?? 1;
+  const first = count === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const last = Math.min(page * PAGE_SIZE, count);
   const picked = [...selected.values()];
   const nonStudents = picked.filter((u) => u.role !== "student").length;
   const courseFilter = filters.course && filters.course !== "none" ? filters.course : undefined;
+  const skeleton = loading && users.length === 0;
+
+  const setFilter = (changes: Partial<UserFilters>) => setFilters((f) => ({ ...f, ...changes, page: 1 }));
+
+  // The filters other than role (the tabs show that one), as removable chips.
+  const chips: { key: string; label: string; clear: () => void }[] = [];
+  if (filters.search) {
+    chips.push({ key: "search", label: `Matching “${filters.search}”`,
+      clear: () => { setSearchInput(""); setFilter({ search: "" }); } });
+  }
+  if (filters.status) {
+    chips.push({ key: "status", label: STATUSES.find((s) => s.value === filters.status)?.label ?? filters.status,
+      clear: () => setFilter({ status: "" }) });
+  }
+  if (filters.course) {
+    const course = courses.find((c) => c.id === filters.course);
+    chips.push({ key: "course",
+      label: filters.course === "none" ? "Not in any course" : course ? courseLabel(course) : "One course",
+      clear: () => setFilter({ course: "" }) });
+  }
+  const filtered = chips.length > 0 || Boolean(filters.role);
+  function clearFilters() {
+    setSearchInput("");
+    setFilters({ search: "", role: "", status: "", course: "", page: 1 });
+  }
+
+  const tiles: { label: string; value?: number; icon: LucideIcon; tone: string; on: boolean; toggle: () => void }[] = [
+    { label: "Active accounts", value: summary?.statuses.active, icon: UserCheck, tone: STATUS_TONE.active,
+      on: filters.status === "active", toggle: () => setFilter({ status: filters.status === "active" ? "" : "active" }) },
+    { label: "Invited, not signed up", value: summary?.statuses.invited, icon: Send, tone: STATUS_TONE.invited,
+      on: filters.status === "invited", toggle: () => setFilter({ status: filters.status === "invited" ? "" : "invited" }) },
+    { label: "Suspended", value: summary?.statuses.suspended, icon: UserX, tone: STATUS_TONE.suspended,
+      on: filters.status === "suspended", toggle: () => setFilter({ status: filters.status === "suspended" ? "" : "suspended" }) },
+    { label: "Students in no course", value: summary?.no_course, icon: BookOpen, tone: "bg-accent-subtle text-accent",
+      on: filters.course === "none", toggle: () => setFilter({ course: filters.course === "none" ? "" : "none" }) },
+  ];
+
+  const roleTabs: { value: Role | ""; label: string; n?: number }[] = [
+    { value: "", label: "Everyone", n: summary?.total },
+    { value: "student", label: "Students", n: summary?.roles.student },
+    { value: "instructor", label: "Instructors", n: summary?.roles.instructor },
+    { value: "admin", label: "Administrators", n: summary?.roles.admin },
+  ];
+
+  // The controls of one person, shared by the table (wide screens) and the list (phones).
+  function rowParts(u: AdminUser) {
+    const self = u.id === me?.id;
+    const busy = savingId === u.id || bulkBusy;
+    const lockHint = self ? "You cannot change your own role or status" : undefined;
+    return {
+      self,
+      checked: selected.has(u.id),
+      box: (
+        <input type="checkbox" className={checkboxClass} checked={selected.has(u.id)} disabled={self}
+          title={lockHint} aria-label={`Select ${u.email}`} onChange={() => toggle(u)} />
+      ),
+      role: (
+        <PillSelect label={`Role for ${u.email}`} value={u.role} tone={ROLE_TONE[u.role]}
+          disabled={self || busy} locked={self} title={lockHint}
+          onChange={(role) => void changeUser(u, { role: role as Role })}>
+          {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+        </PillSelect>
+      ),
+      status: (
+        <PillSelect label={`Status for ${u.email}`} value={u.status} tone={STATUS_TONE[u.status]}
+          disabled={self || busy} locked={self} title={lockHint}
+          onChange={(status) => void changeUser(u, { status: status as AccountStatus })}>
+          {STATUSES.map((st) => <option key={st.value} value={st.value}>{st.label}</option>)}
+        </PillSelect>
+      ),
+      resend: u.status === "invited" && (
+        <button type="button" disabled={busy} onClick={() => void resend(u)}
+          className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline disabled:opacity-60">
+          <Send size={11} aria-hidden="true" /> Resend invite
+        </button>
+      ),
+      seen: (
+        <span title={u.last_login ? `Last signed in ${formatDate(u.last_login)}` : "Has never signed in"}
+          className={u.last_login ? "text-fg" : "text-fg-subtle"}>
+          {u.last_login ? timeAgo(u.last_login) : "Never"}
+        </span>
+      ),
+      key: (
+        <button type="button" disabled={busy} onClick={() => setCredentialsFor(u)} data-ripple
+          title="Sign-in details" aria-label={`Sign-in details for ${u.email}`}
+          className="rounded-md p-1.5 text-fg-muted hover:bg-overlay hover:text-fg disabled:opacity-50">
+          <KeyRound size={14} aria-hidden="true" />
+        </button>
+      ),
+    };
+  }
 
   return (
-    <div className="space-y-4 pb-16">
-      <div className="flex items-start justify-between gap-4">
+    <div className="space-y-5 pb-16">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-xl font-semibold text-fg">User Management</h1>
           <p className="mt-1 text-sm text-fg-muted">
-            {loading ? "Loading users…" : `${count} ${count === 1 ? "user" : "users"}`}
+            Accounts, roles and course enrolment for everyone on the platform.
           </p>
         </div>
-        <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" onClick={() => { setShowImport((v) => !v); setShowCreate(false); }}>
-          <FileUp size={14} aria-hidden="true" /> Import CSV
-        </Button>
-        <Button onClick={() => { setShowCreate((v) => !v); setShowImport(false); }} variant={showCreate ? "secondary" : "primary"}>
-          {showCreate ? <X size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-          {showCreate ? "Cancel" : "Add user"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" data-ripple onClick={() => { setShowImport((v) => !v); setShowCreate(false); }}>
+            <FileUp size={14} aria-hidden="true" /> Import CSV
+          </Button>
+          <Button data-ripple onClick={() => { setShowCreate((v) => !v); setShowImport(false); }}
+            variant={showCreate ? "secondary" : "primary"}>
+            {showCreate ? <X size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+            {showCreate ? "Cancel" : "Add user"}
+          </Button>
         </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="group" aria-label="Quick filters">
+        {tiles.map(({ label, value, icon: Icon, tone, on, toggle: flip }) => (
+          <button key={label} type="button" aria-pressed={on} onClick={flip} data-ripple
+            className={"flex items-center gap-3 rounded-lg border bg-panel px-3 py-3 text-left transition-colors sm:px-4 sm:py-3.5 " +
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent " +
+              (on ? "border-accent ring-1 ring-accent" : "border-line hover:border-accent/60")}>
+            <span className={"hidden size-9 shrink-0 items-center justify-center rounded-lg sm:flex " + tone} aria-hidden="true">
+              <Icon size={16} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-xl font-semibold leading-none tabular-nums text-fg">
+                {value ?? <span className="inline-block h-5 w-8 animate-pulse rounded bg-overlay align-middle" />}
+              </span>
+              <span className="mt-1 block truncate text-xs text-fg-muted">{label}</span>
+            </span>
+          </button>
+        ))}
       </div>
 
       {showImport && (
@@ -374,7 +521,7 @@ export function UsersAdmin() {
           onImported={(result) => {
             setShowImport(false);
             setNotice(importedNotice(result));
-            void Promise.all([load(), loadCourses()]);
+            void Promise.all([load(), loadCourses(), loadSummary()]);
           }}
         />
       )}
@@ -384,7 +531,7 @@ export function UsersAdmin() {
           onCreated={(created) => {
             setShowCreate(false);
             setNotice(createdNotice(created));
-            void load();
+            void Promise.all([load(), loadSummary()]);
           }}
         />
       )}
@@ -393,12 +540,13 @@ export function UsersAdmin() {
         <div
           role={notice.kind === "error" ? "alert" : "status"}
           className={
-            "flex items-start gap-2 text-sm rounded-md px-3 py-2 border " +
-            (notice.kind === "error"
-              ? "text-danger border-danger bg-danger/5"
-              : "text-ok border-ok bg-ok/5")
+            "flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm " +
+            (notice.kind === "error" ? "border-danger/30 bg-danger/5 text-danger" : "border-ok/30 bg-ok/5 text-ok")
           }
         >
+          {notice.kind === "error"
+            ? <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+            : <CheckCircle2 size={15} className="mt-0.5 shrink-0" aria-hidden="true" />}
           <div className="flex-1">
             {notice.text}
             {notice.details && notice.details.length > 0 && (
@@ -413,47 +561,57 @@ export function UsersAdmin() {
         </div>
       )}
 
-      <Card>
-        <CardBody className="space-y-3">
+      <Card className="overflow-hidden">
+        <div role="group" aria-label="Filter by role" className="flex gap-1 overflow-x-auto border-b border-line px-2">
+          {roleTabs.map((t) => {
+            const on = (filters.role ?? "") === t.value;
+            return (
+              <button key={t.label} type="button" aria-pressed={on} data-ripple
+                onClick={() => setFilter({ role: t.value })}
+                className={"relative flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-3 text-sm transition-colors " +
+                  (on ? "font-semibold text-fg" : "text-fg-muted hover:text-fg")}>
+                {t.label}
+                {t.n !== undefined && (
+                  <span className={"rounded-full px-1.5 py-px text-[11px] font-medium tabular-nums " +
+                    (on ? "bg-accent-subtle text-accent" : "bg-overlay text-fg-muted")}>
+                    {t.n}
+                  </span>
+                )}
+                {on && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-accent" aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-3 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            <label className="relative flex-1 min-w-[200px]">
+            <label className="relative min-w-[200px] flex-1">
               <span className="sr-only">Search users</span>
               <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
               <input
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search name or email"
-                className={selectClass + " w-full pl-8"}
+                className={selectClass + " w-full py-2 pl-8"}
               />
-            </label>
-            <label>
-              <span className="sr-only">Filter by role</span>
-              <select
-                value={filters.role}
-                onChange={(e) => setFilters((f) => ({ ...f, role: e.target.value as Role | "", page: 1 }))}
-                className={selectClass}
-              >
-                <option value="">All roles</option>
-                {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-              </select>
             </label>
             <label>
               <span className="sr-only">Filter by status</span>
               <select
                 value={filters.status}
-                onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value as AccountStatus | "", page: 1 }))}
-                className={selectClass}
+                onChange={(e) => setFilter({ status: e.target.value as AccountStatus | "" })}
+                className={selectClass + " py-2"}
               >
                 <option value="">All statuses</option>
-                {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                {STATUSES.map((st) => <option key={st.value} value={st.value}>{st.label}</option>)}
               </select>
             </label>
             <label>
               <span className="sr-only">Filter by course</span>
               <select
                 value={filters.course}
-                onChange={(e) => setFilters((f) => ({ ...f, course: e.target.value, page: 1 }))}
-                className={selectClass + " max-w-[220px]"}
+                onChange={(e) => setFilter({ course: e.target.value })}
+                className={selectClass + " max-w-[240px] py-2"}
               >
                 <option value="">All courses</option>
                 <option value="none">Not in any course</option>
@@ -466,130 +624,156 @@ export function UsersAdmin() {
             </label>
           </div>
 
-          {loadError ? (
-            <div role="alert" className="text-sm text-danger py-6 text-center">
-              {loadError}{" "}
-              <button className="underline" onClick={() => void load()}>Retry</button>
+          {chips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-fg-muted">Showing</span>
+              {chips.map((c) => (
+                <span key={c.key} className="inline-flex items-center gap-1 rounded-full border border-line bg-overlay py-0.5 pl-2.5 pr-1 font-medium text-fg">
+                  {c.label}
+                  <button type="button" onClick={c.clear} aria-label={`Remove filter: ${c.label}`}
+                    className="rounded-full p-0.5 text-fg-muted hover:bg-panel hover:text-fg">
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+              <button type="button" onClick={clearFilters} className="ml-1 text-fg-muted underline hover:text-fg">
+                Clear all
+              </button>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
+          )}
+        </div>
+
+        {loadError ? (
+          <div role="alert" className="border-t border-line py-10 text-center text-sm text-danger">
+            {loadError}{" "}
+            <button className="underline" onClick={() => void load()}>Retry</button>
+          </div>
+        ) : !loading && users.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 border-t border-line px-4 py-14 text-center">
+            <span className="flex size-10 items-center justify-center rounded-full bg-overlay text-fg-subtle" aria-hidden="true">
+              <Users size={18} />
+            </span>
+            <p className="text-sm font-medium text-fg">No users match these filters</p>
+            {filtered && (
+              <Button size="sm" variant="secondary" data-ripple onClick={clearFilters}>Clear filters</Button>
+            )}
+          </div>
+        ) : (
+          <div className={"transition-opacity " + (loading && !skeleton ? "opacity-60" : "")} aria-busy={loading}>
+            {/* Wide screens: a table. */}
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-xs uppercase tracking-wide text-fg-muted border-b border-line">
-                    <th className="w-8 py-2 pr-2">
+                <thead className="border-y border-line bg-overlay/60">
+                  <tr className="text-left text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
+                    <th className="w-10 py-2.5 pl-4 pr-2">
                       <input ref={pageBox} type="checkbox" className={checkboxClass}
                         aria-label="Select everyone on this page"
                         checked={allOnPage} disabled={selectable.length === 0} onChange={togglePage} />
                     </th>
-                    <th className="py-2 pr-3 font-medium">User</th>
-                    <th className="py-2 pr-3 font-medium">Role</th>
-                    <th className="py-2 pr-3 font-medium">Status</th>
-                    <th className="py-2 pr-3 font-medium">Courses</th>
-                    <th className="py-2 pr-3 font-medium whitespace-nowrap">Joined</th>
-                    <th className="py-2 pr-3 font-medium whitespace-nowrap">Last sign-in</th>
-                    <th className="py-2 font-medium"><span className="sr-only">Sign-in details</span></th>
+                    <th className="py-2.5 pr-3">User</th>
+                    <th className="py-2.5 pr-3">Role</th>
+                    <th className="py-2.5 pr-3">Status</th>
+                    <th className="py-2.5 pr-3">Courses</th>
+                    <th className="whitespace-nowrap py-2.5 pr-3">Last sign-in</th>
+                    <th className="py-2.5 pr-4"><span className="sr-only">Sign-in details</span></th>
                   </tr>
                 </thead>
-                <tbody>
-                  {!loading && users.length === 0 && (
-                    <tr>
-                      <td colSpan={8} className="py-8 text-center text-fg-muted">
-                        No users match these filters.
+                <tbody className="divide-y divide-line">
+                  {skeleton && Array.from({ length: 6 }, (_, i) => (
+                    <tr key={i}>
+                      <td colSpan={7} className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <span className="size-8 animate-pulse rounded-full bg-overlay" />
+                          <span className="h-3 w-1/3 animate-pulse rounded bg-overlay" />
+                          <span className="ml-auto h-3 w-1/4 animate-pulse rounded bg-overlay" />
+                        </div>
                       </td>
                     </tr>
-                  )}
+                  ))}
                   {users.map((u) => {
-                    const self = u.id === me?.id;
-                    const busy = savingId === u.id || bulkBusy;
-                    const lockHint = self ? "You cannot change your own role or status" : undefined;
-                    const checked = selected.has(u.id);
+                    const r = rowParts(u);
                     return (
-                      <tr key={u.id} className={"border-b border-line last:border-0 " + (checked ? "bg-accent-subtle/60" : "")}>
-                        <td className="py-2.5 pr-2">
-                          <input type="checkbox" className={checkboxClass} checked={checked} disabled={self}
-                            title={lockHint} aria-label={`Select ${u.email}`} onChange={() => toggle(u)} />
+                      <tr key={u.id} className={"transition-colors " + (r.checked ? "bg-accent-subtle/50" : "hover:bg-overlay/50")}>
+                        <td className="py-3 pl-4 pr-2">{r.box}</td>
+                        <td className="max-w-[280px] py-3 pr-3"><UserCell user={u} self={r.self} /></td>
+                        <td className="py-3 pr-3">{r.role}</td>
+                        <td className="py-3 pr-3">
+                          <div className="flex flex-col items-start gap-1">{r.status}{r.resend}</div>
                         </td>
-                        <td className="py-2.5 pr-3">
-                          <div className="font-medium text-fg">
-                            {u.full_name || "—"}
-                            {self && <span className="ml-1.5 text-xs text-fg-subtle">(you)</span>}
-                          </div>
-                          <div className="text-xs text-fg-muted">{u.email}</div>
+                        <td className="py-3 pr-3"><CourseChips user={u} /></td>
+                        <td className="whitespace-nowrap py-3 pr-3 text-xs">
+                          {r.seen}
+                          <div className="mt-0.5 text-[11px] text-fg-subtle">Joined {formatDate(u.date_joined)}</div>
                         </td>
-                        <td className="py-2.5 pr-3">
-                          <select
-                            aria-label={`Role for ${u.email}`}
-                            value={u.role}
-                            disabled={self || busy}
-                            title={lockHint}
-                            onChange={(e) => void changeUser(u, { role: e.target.value as Role })}
-                            className={selectClass}
-                          >
-                            {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                          </select>
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <select
-                            aria-label={`Status for ${u.email}`}
-                            value={u.status}
-                            disabled={self || busy}
-                            title={lockHint}
-                            onChange={(e) => void changeUser(u, { status: e.target.value as AccountStatus })}
-                            className={selectClass}
-                          >
-                            {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-                          </select>
-                          {u.status === "invited" && (
-                            <button
-                              type="button" disabled={busy} onClick={() => void resend(u)}
-                              className="mt-1 flex items-center gap-1 text-xs font-medium text-accent hover:underline disabled:opacity-60"
-                            >
-                              <Send size={11} aria-hidden="true" /> Resend invite
-                            </button>
-                          )}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <CourseChips user={u} />
-                        </td>
-                        <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatDate(u.date_joined)}</td>
-                        <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatDate(u.last_login)}</td>
-                        <td className="py-2.5 text-right">
-                          <button type="button" disabled={busy} onClick={() => setCredentialsFor(u)}
-                            title="Sign-in details" aria-label={`Sign-in details for ${u.email}`}
-                            className="rounded p-1.5 text-fg-muted hover:bg-overlay hover:text-fg disabled:opacity-50">
-                            <KeyRound size={14} aria-hidden="true" />
-                          </button>
-                        </td>
+                        <td className="py-3 pr-4 text-right">{r.key}</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
-          )}
 
-          {pages > 1 && (
-            <div className="flex items-center justify-between pt-1 text-xs text-fg-muted">
-              <span>Page {page} of {pages}</span>
-              <div className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={page <= 1 || loading}
+            {/* Phones: one card per person. */}
+            <ul className="divide-y divide-line border-t border-line md:hidden">
+              {skeleton && Array.from({ length: 4 }, (_, i) => (
+                <li key={i} className="flex items-center gap-3 px-4 py-4">
+                  <span className="size-8 animate-pulse rounded-full bg-overlay" />
+                  <span className="h-3 w-1/2 animate-pulse rounded bg-overlay" />
+                </li>
+              ))}
+              {users.map((u) => {
+                const r = rowParts(u);
+                return (
+                  <li key={u.id} className={"flex gap-3 px-4 py-3 " + (r.checked ? "bg-accent-subtle/50" : "")}>
+                    <div className="pt-2.5">{r.box}</div>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-start gap-2">
+                        <div className="min-w-0 flex-1"><UserCell user={u} self={r.self} /></div>
+                        {r.key}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">{r.role}{r.status}{r.resend}</div>
+                      <CourseChips user={u} />
+                      <p className="text-[11px] text-fg-muted">
+                        Last sign-in {r.seen} · Joined {formatDate(u.date_joined)}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {!loadError && count > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-xs text-fg-muted">
+            <span>
+              Showing <span className="font-medium tabular-nums text-fg">{first}–{last}</span> of{" "}
+              <span className="font-medium tabular-nums text-fg">{count}</span>
+            </span>
+            {pages > 1 && (
+              <div className="flex items-center gap-2">
+                <span className="tabular-nums">Page {page} of {pages}</span>
+                <Button size="sm" variant="secondary" data-ripple disabled={page <= 1 || loading} aria-label="Previous page"
                   onClick={() => setFilters((f) => ({ ...f, page: page - 1 }))}>
-                  Previous
+                  <ChevronLeft size={14} aria-hidden="true" />
                 </Button>
-                <Button size="sm" variant="secondary" disabled={page >= pages || loading}
+                <Button size="sm" variant="secondary" data-ripple disabled={page >= pages || loading} aria-label="Next page"
                   onClick={() => setFilters((f) => ({ ...f, page: page + 1 }))}>
-                  Next
+                  <ChevronRight size={14} aria-hidden="true" />
                 </Button>
               </div>
-            </div>
-          )}
-        </CardBody>
+            )}
+          </div>
+        )}
       </Card>
 
       {picked.length > 0 && (
         <div role="region" aria-label="Bulk actions"
           className="sticky bottom-4 z-30 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 shadow-lg">
-          <span className="text-sm font-semibold text-fg">{picked.length} selected</span>
+          <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold tabular-nums text-[var(--text-inverse)]">
+            {picked.length}
+          </span>
+          <span className="text-sm font-medium text-fg">selected</span>
           {nonStudents > 0 && (
             <span className="text-xs text-fg-muted" title="Enrolling only applies to student accounts">
               ({nonStudents} not {nonStudents === 1 ? "a student" : "students"})
@@ -599,19 +783,19 @@ export function UsersAdmin() {
             Clear
           </button>
           <div className="ml-auto flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => setComposing(true)}>
+            <Button size="sm" variant="secondary" data-ripple disabled={bulkBusy} onClick={() => setComposing(true)}>
               <Mail size={13} aria-hidden="true" /> Email
             </Button>
-            <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => setEnrolMode("enrol")}>
+            <Button size="sm" variant="secondary" data-ripple disabled={bulkBusy} onClick={() => setEnrolMode("enrol")}>
               <BookOpen size={13} aria-hidden="true" /> Enrol in course
             </Button>
-            <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => setEnrolMode("move")}>
+            <Button size="sm" variant="secondary" data-ripple disabled={bulkBusy} onClick={() => setEnrolMode("move")}>
               <Shuffle size={13} aria-hidden="true" /> Move to course
             </Button>
-            <Button size="sm" variant="secondary" disabled={bulkBusy} onClick={() => void setStatusFor("active")}>
+            <Button size="sm" variant="secondary" data-ripple disabled={bulkBusy} onClick={() => void setStatusFor("active")}>
               <UserCheck size={13} aria-hidden="true" /> Activate
             </Button>
-            <Button size="sm" variant="danger" disabled={bulkBusy} onClick={() => void setStatusFor("suspended")}>
+            <Button size="sm" variant="danger" data-ripple disabled={bulkBusy} onClick={() => void setStatusFor("suspended")}>
               <UserX size={13} aria-hidden="true" /> Deactivate
             </Button>
           </div>
@@ -641,21 +825,79 @@ export function UsersAdmin() {
   );
 }
 
+function initials(name: string, email: string): string {
+  const parts = (name || email).split(/[\s@.]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
+}
+
+function UserCell({ user, self }: { user: AdminUser; self: boolean }) {
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <span aria-hidden="true"
+        className={"flex size-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold " + ROLE_TONE[user.role]}>
+        {initials(user.full_name, user.email)}
+      </span>
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-medium text-fg">{user.full_name || user.email}</span>
+          {self && (
+            <span className="shrink-0 rounded bg-overlay px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-fg-muted">
+              You
+            </span>
+          )}
+        </div>
+        {user.full_name && <div className="truncate text-xs text-fg-muted">{user.email}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** A native select drawn as a coloured pill, for the role and status of one person. */
+function PillSelect({ label, value, tone, disabled, locked, title, onChange, children }: {
+  label: string;
+  value: string;
+  tone: string;
+  disabled: boolean;
+  /** Can't be changed at all (your own account): no arrow. */
+  locked: boolean;
+  title?: string;
+  onChange: (value: string) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <span className="relative inline-flex">
+      <select aria-label={label} value={value} disabled={disabled} title={title}
+        onChange={(e) => onChange(e.target.value)}
+        className={"cursor-pointer appearance-none rounded-full border border-transparent py-1 pl-2.5 text-xs font-medium " +
+          "transition-colors hover:border-line focus:outline-none focus-visible:ring-2 focus-visible:ring-accent " +
+          "disabled:cursor-not-allowed disabled:hover:border-transparent " +
+          (locked ? "pr-2.5 " : "pr-6 ") + tone}>
+        {children}
+      </select>
+      {!locked && (
+        <ChevronDown size={12} aria-hidden="true"
+          className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 opacity-70" />
+      )}
+    </span>
+  );
+}
+
 function CourseChips({ user }: { user: AdminUser }) {
   if (user.role !== "student") return <span className="text-xs text-fg-subtle">—</span>;
-  if (user.courses.length === 0) return <span className="text-xs text-fg-subtle">None</span>;
+  if (user.courses.length === 0) return <span className="text-xs italic text-fg-subtle">No course</span>;
   const shown = user.courses.slice(0, 3);
   const more = user.courses.length - shown.length;
   return (
-    <div className="flex max-w-[220px] flex-wrap gap-1">
+    <div className="flex max-w-[240px] flex-wrap gap-1">
       {shown.map((c) => (
         <span key={c.id} title={c.name}
-          className="rounded border border-line bg-overlay px-1.5 text-[11px] font-medium text-fg-muted">
+          className="rounded-md border border-line bg-panel px-1.5 py-px font-mono text-[11px] font-medium text-fg-muted">
           {c.code || c.name}
         </span>
       ))}
       {more > 0 && (
-        <span title={user.courses.slice(3).map((c) => c.name).join(", ")} className="text-[11px] text-fg-subtle">
+        <span title={user.courses.slice(3).map((c) => c.name).join(", ")}
+          className="rounded-md bg-overlay px-1.5 py-px text-[11px] font-medium text-fg-muted">
           +{more}
         </span>
       )}

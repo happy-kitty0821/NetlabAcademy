@@ -47,6 +47,19 @@ export async function listUsers(filters: UserFilters = {}): Promise<PaginatedRes
   return apiFetch<PaginatedResponse<AdminUser>>(`/users/${query ? `?${query}` : ""}`);
 }
 
+/** Account counts for the Users page (GET /users/summary/). */
+export interface UserSummary {
+  total: number;
+  roles: Record<Role, number>;
+  statuses: Record<AccountStatus, number>;
+  /** Students in no course. */
+  no_course: number;
+}
+
+export function getUserSummary(): Promise<UserSummary> {
+  return apiFetch<UserSummary>("/users/summary/");
+}
+
 export async function updateUser(
   id: string,
   changes: Partial<Pick<AdminUser, "first_name" | "last_name" | "role" | "status">>,
