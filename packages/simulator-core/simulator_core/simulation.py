@@ -1736,7 +1736,8 @@ class Simulation:
             if iface.is_access and iface.voice_vlan not in (None, "untagged"):
                 appliance_vlan = iface.voice_vlan
         elif device.model == DeviceModel.ROUTER:
-            capabilities, platform = "Router", "CISCO2911/K9"
+            from simulator_core.platforms import router_platform
+            capabilities, platform = "Router", router_platform(device).cdp_platform
         elif getattr(device, "is_phone", False):
             capabilities, platform = "Phone", _phone.CDP_PLATFORM
             hostname = cdp_manager.hostname
@@ -1927,8 +1928,8 @@ class Simulation:
                          if i.is_svi and i.ip_config is not None]
         else:
             chassis = next(iter(sorted(device.interfaces.items())))[1].mac.value
-            description = ("Cisco IOS Software, C2900 Software (C2900-UNIVERSALK9-M), "
-                           "NetLab Academy simulator")
+            from simulator_core.platforms import router_platform
+            description = router_platform(device).software
             addressed = [i for _, i in sorted(device.interfaces.items())
                          if i.ip_config is not None]
         digits = chassis.replace(":", "").lower()

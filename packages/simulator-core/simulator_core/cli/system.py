@@ -510,6 +510,16 @@ class SystemCommands:
             return "\n" + show_version_9500(device.hostname, device.id,
                                              self.simulation.lab_time, ports,
                                              switch._base_mac)
+        if device is not None and switch is not None and getattr(device, "platform", None) == "C9300":
+            from simulator_core.platforms import CATALYST_9300, port_counts, show_version_cat9k
+            return "\n" + show_version_cat9k(CATALYST_9300, device.hostname, device.id,
+                                              self.simulation.lab_time, port_counts(device),
+                                              switch._base_mac)
+        if device is not None and self._is_router_device() and self._router_platform().ios_xe:
+            from simulator_core.platforms import port_counts, show_version_router_xe
+            return "\n" + show_version_router_xe(self._router_platform(), device.hostname,
+                                                  device.id, self.simulation.lab_time,
+                                                  port_counts(device), self._config_register_line())
         return (
             "\nNetLab Academy Educational Simulator\n"
             "Version 0.1.0 (simulator-core)\n"

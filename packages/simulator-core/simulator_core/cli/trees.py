@@ -44,6 +44,9 @@ from simulator_core.cli.switching import _errdisable_tree, _mac_table_tree, _por
 
 
 # Interface commands only a switch port has.
+#: Cisco Unified CME commands: routers whose platform runs CME only.
+_CME_ONLY = ("telephony-service", "ephone-dn", "ephone")
+
 _SWITCH_ONLY_IFACE = frozenset({
     "switchport", "spanning-tree", "channel-group", "channel-protocol", "storm-control",
 })
@@ -182,10 +185,16 @@ class CommandTrees:
             tree.append(Cmd("config-register", "Define the configuration register",
                             args_hint="<0x0-0xFFFF>",
                             handler=lambda s, t: s._cmd_config_register(t)))
-            tree += voice_global_cmds(negate=False)
+            tree += self._voice_cmds(voice_global_cmds(negate=False))
             no = next(c for c in tree if c.keyword == "no")
-            no.children = no.children + voice_global_cmds(negate=True)
+            no.children = no.children + self._voice_cmds(voice_global_cmds(negate=True))
         return tree
+
+    def _voice_cmds(self, cmds: list[Cmd]) -> list[Cmd]:
+        """Voice commands this router runs: no CME on an ASR 1001-X (CUBE only)."""
+        if self._router_platform().cme:
+            return cmds
+        return [c for c in cmds if c.keyword not in _CME_ONLY]
 
     def _global_tree_common(self) -> list[Cmd]:
         return [
@@ -700,7 +709,7 @@ class CommandTrees:
         cmds = self._show_subcmds_all()
         if self._is_router_device():
             from simulator_core.cli.telephony import voice_show_cmds
-            cmds += voice_show_cmds()
+            cmds += self._voice_cmds(voice_show_cmds())
         return cmds
 
     def _show_subcmds_all(self) -> list[Cmd]:

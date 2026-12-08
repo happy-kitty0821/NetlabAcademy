@@ -38,8 +38,7 @@ from simulator_core.cli.engine import CLIMode, _invalid_at
 from simulator_core.device_config import CONFREG_IGNORE_CONFIG, SavedConfig
 
 
-# A switch's image is in simulator_core.platforms (2960 or 9500).
-_ROUTER_IMAGE = "c2900-universalk9-mz.SPA.151-4.M4.bin"
+# A device's image and flash are in simulator_core.platforms.
 
 # Lab seconds a booting device waits for Break / the Mode button before IOS
 # loads by itself.  The web console continues the boot after 8 s, so this
@@ -90,7 +89,7 @@ def _flash_file(arg: str) -> Optional[str]:
     """'flash:config.text', 'flash:/config.text' or 'config.text' → 'config.text'."""
     if ":" in arg:
         fs, _, name = arg.partition(":")
-        if fs.lower() not in ("flash", "flash0"):
+        if fs.lower() not in ("flash", "flash0", "bootflash"):
             return None
     else:
         name = arg
@@ -115,6 +114,11 @@ class BootCommands:
         """What this switch is (Catalyst 2960 or 9500): image, banner, CDP strings."""
         from simulator_core.platforms import switch_platform
         return switch_platform(self.simulation.topology.devices.get(self.device_id))
+
+    def _router_platform(self):
+        """What this router is (ISR 2911, ISR 4331, ASR 1001-X): image, banner, CDP strings."""
+        from simulator_core.platforms import router_platform
+        return router_platform(self.simulation.topology.devices.get(self.device_id))
 
     def _is_router_device(self) -> bool:
         from simulator_core.types import DeviceModel
@@ -193,7 +197,7 @@ class BootCommands:
 
     def _cmd_dir(self, tokens: list[str]) -> str:
         """dir [flash:] — the files in flash (and the saved configurations)."""
-        if len(tokens) > 1 and tokens[1].lower().rstrip("/") not in ("flash:", "flash0:"):
+        if len(tokens) > 1 and tokens[1].lower().rstrip("/") not in ("flash:", "flash0:", "bootflash:"):
             return _invalid_at(" ".join(tokens[:2]), tokens[1])
         return self._flash_listing()
 
@@ -206,8 +210,9 @@ class BootCommands:
                 files.append((name, len(saved.text.encode()), "-rwx"))
             header, total = "Directory of flash:/", plat.flash_total
         else:
-            files = [(_ROUTER_IMAGE, 97_794_040, "-rw-")]
-            header, total = "Directory of flash0:/", 256_487_424
+            plat = self._router_platform()
+            files = [(plat.image, plat.image_size, "-rw-")]
+            header, total = f"Directory of {plat.flash}:/", plat.flash_total
         used = sum(size for _, size, _ in files)
         lines = [header, ""]
         for n, (name, size, perm) in enumerate(sorted(files), start=2):
@@ -272,11 +277,12 @@ class BootCommands:
                 f'Loading "flash:{plat.image}"...\n'
                 "[Press the Mode button now to stop in the boot loader (switch:).]"
             )
+        plat = self._router_platform()
         return (
-            "\nNetLab Academy System Bootstrap (simulated ISR 2911 ROM monitor)\n"
-            "CISCO2911/K9 platform with 524288 Kbytes of main memory\n\n"
+            f"\nNetLab Academy System Bootstrap (simulated {plat.name} ROM monitor)\n"
+            f"{plat.rommon}\n\n"
             "Readonly ROMMON initialized\n"
-            f"Loading flash0:{_ROUTER_IMAGE} ...\n"
+            f"Loading {plat.flash}:{plat.image} ...\n"
             "[Send Break now to stop in ROM monitor (rommon).]"
         )
 
@@ -325,8 +331,8 @@ class BootCommands:
         self._syslog_cursor = self.simulation.syslog_last_seq
         self.simulation.set_device_offline(self.device_id, False)
         self.history.clear()
-        plat = self._switch_platform()
-        platform = "C2900 (ISR 2911)" if router else f"{plat.short} ({plat.name})"
+        plat = self._router_platform() if router else self._switch_platform()
+        platform = f"{plat.short} ({plat.name})"
         out = f"\nNetLab Academy IOS (simulated), {platform}\n"
         if saved is None:
             self.pending_input = "setup_dialog"
@@ -403,7 +409,7 @@ class BootCommands:
                 return (f"\nConfiguration Summary\n(Virtual Configuration Register: {reg:#06x})\n"
                         f"enabled are:\n {ignore}break/abort has effect\n console baud: 9600\n"
                         "boot: image specified by the boot system commands\n"
-                        "      or default to: the first image in flash0:")
+                        f"      or default to: the first image in {self._router_platform().flash}:")
             value = _parse_confreg(tokens[1])
             if value is None:
                 return f'confreg: invalid value "{tokens[1]}" (use 0x0-0xFFFF)'
@@ -416,7 +422,8 @@ class BootCommands:
         if cmd == "dir":
             return self._flash_listing()
         if cmd == "set":
-            return (f"PS1=rommon ! > \nRET_2_RTS=\nBOOT=flash0:{_ROUTER_IMAGE},1;\n"
+            plat = self._router_platform()
+            return (f"PS1=rommon ! > \nRET_2_RTS=\nBOOT={plat.flash}:{plat.image},1;\n"
                     f"CONFREG={config.next_config_register:#06x}")
         return f'monitor: command "{tokens[0]}" not found'
 

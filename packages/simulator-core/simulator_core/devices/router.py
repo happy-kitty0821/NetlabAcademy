@@ -27,6 +27,8 @@ from dataclasses import replace
 from ipaddress import IPv4Address, IPv4Network
 from typing import TYPE_CHECKING, Optional
 
+from simulator_core.platforms import router_platform
+
 from simulator_core.addresses import BROADCAST_MAC, MACAddress, ZERO_MAC
 from simulator_core.events import (
     ARPRequestSent,
@@ -123,7 +125,7 @@ class Router:
             device_id=device.id,
             hostname=hostname,
             capabilities="Router",
-            platform="Cisco ISR 2911",
+            platform=router_platform(device).cdp_long,
         )
 
     # ------------------------------------------------------------------

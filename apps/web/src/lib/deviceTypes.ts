@@ -41,7 +41,7 @@ export function templatePortNames(t: InterfaceTemplate): string[] {
 }
 
 export interface DeviceCatalogEntry {
-  /** Unique key, e.g. "cisco-pc", "cisco-2960", "cisco-2911" */
+  /** Unique key, e.g. "cisco-pc", "cisco-2960", "cisco-9300", "cisco-isr4331" */
   id: string;
   /** Display name shown in the palette */
   label: string;
@@ -213,6 +213,34 @@ export const DEFAULT_DEVICE_CATALOG: DeviceCatalogEntry[] = [
     },
   },
   {
+    id: "cisco-9300",
+    label: "9300-48P Switch",
+    modelName: "Cisco Catalyst 9300-48P",
+    model: "switch",
+    icon: "switch-l3",
+    simulated: true,
+    description: "Gigabit access switch with 10G uplinks: VLANs, trunks and port security, plus ip routing between SVIs and routed ports, static routes, DHCP server and relay.",
+    // Catalyst 9300-48P: Gi1/0/1-48 + a C9300-NM-8X module, Te1/1/1-8.
+    interfaceTemplate: {
+      count: 48,
+      portType: "GigabitEthernet",
+      prefix: "Gi1/0/",
+      startIndex: 1,
+      speedMbps: 1000,
+      stpCost: 4,
+      uplinks: [
+        {
+          count: 8,
+          portType: "TenGigabitEthernet",
+          prefix: "Te1/1/",
+          startIndex: 1,
+          speedMbps: 10000,
+          stpCost: 2,
+        },
+      ],
+    },
+  },
+  {
     id: "cisco-9500",
     label: "9500 Multilayer",
     modelName: "Cisco Catalyst 9500",
@@ -255,6 +283,52 @@ export const DEFAULT_DEVICE_CATALOG: DeviceCatalogEntry[] = [
       startIndex: 0,
       speedMbps: 1000,
       stpCost: 4,
+    },
+  },
+  {
+    id: "cisco-isr4331",
+    label: "ISR 4331 Router",
+    modelName: "Cisco ISR 4331",
+    model: "router",
+    icon: "router",
+    simulated: true,
+    description: "IOS-XE branch router: interfaces and subinterfaces, static routes, DHCP, call server (CME) and SIP trunks.",
+    // ISR 4331: three onboard ports, Gi0/0/0-2.
+    interfaceTemplate: {
+      count: 3,
+      portType: "GigabitEthernet",
+      prefix: "Gi0/0/",
+      startIndex: 0,
+      speedMbps: 1000,
+      stpCost: 4,
+    },
+  },
+  {
+    id: "cisco-asr1001x",
+    label: "ASR 1001-X Router",
+    modelName: "Cisco ASR 1001-X",
+    model: "router",
+    icon: "router",
+    simulated: true,
+    description: "IOS-XE WAN edge router with six 1G and two 10G ports: interfaces and subinterfaces, static routes, DHCP and SIP trunks (no CME).",
+    // ASR 1001-X: Gi0/0/0-5 and Te0/0/0-1.
+    interfaceTemplate: {
+      count: 6,
+      portType: "GigabitEthernet",
+      prefix: "Gi0/0/",
+      startIndex: 0,
+      speedMbps: 1000,
+      stpCost: 4,
+      uplinks: [
+        {
+          count: 2,
+          portType: "TenGigabitEthernet",
+          prefix: "Te0/0/",
+          startIndex: 0,
+          speedMbps: 10000,
+          stpCost: 2,
+        },
+      ],
     },
   },
 ];

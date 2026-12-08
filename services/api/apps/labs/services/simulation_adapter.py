@@ -61,10 +61,13 @@ from simulator_core.types import DeviceModel, InterfaceState
 #                 not numbered (an IP phone's "SW" and "PC" ports)
 #   supports_svi        — switch accepts "interface vlan N" (management SVI)
 #   supports_l3_routing — switch routes between SVIs (multilayer switch)
-#   platform            — hardware for CDP/LLDP/boot text ("C9500"); default 2960
+#   platform            — hardware for CDP/LLDP/boot/show version text
+#                         (simulator_core.platforms: "C9300", "C9500",
+#                         "ISR4331", "ASR1001X"); default 2960 / ISR 2911
 #
 # Port numbering follows the real hardware: a Catalyst 2960-24TT has
-# Fa0/1-Fa0/24 plus uplinks Gi0/1-Gi0/2; a 2911 has Gi0/0-Gi0/2.
+# Fa0/1-Fa0/24 plus uplinks Gi0/1-Gi0/2; a 2911 has Gi0/0-Gi0/2; IOS-XE
+# routers number slot/subslot/port (an ISR 4331 has Gi0/0/0-Gi0/0/2).
 # Keep in sync with apps/web/src/lib/deviceTypes.ts.
 # ---------------------------------------------------------------------------
 
@@ -121,6 +124,31 @@ INTERFACE_CATALOG: dict[str, _InterfaceTemplateSpec] = {
         "stp_mode": "rapid-pvst",
         "platform": "C9500",      # simulator_core.platforms: CDP, LLDP, boot, flash
     },
+    # Catalyst 9300-48P: a multilayer gigabit access switch.  48 x 1G PoE+
+    # ports plus a C9300-NM-8X network module (8 x 10G uplinks); routes
+    # like the 9500 with "ip routing".
+    "cisco-9300": {
+        "count": 48,
+        "port_type": "GigabitEthernet",
+        "prefix": "Gi1/0/",
+        "start_index": 1,
+        "speed_kbps": 1_000_000,
+        "stp_cost": 4,
+        "uplinks": [
+            {
+                "count": 8,
+                "port_type": "TenGigabitEthernet",
+                "prefix": "Te1/1/",
+                "start_index": 1,
+                "speed_kbps": 10_000_000,
+                "stp_cost": 2,
+            },
+        ],
+        "supports_svi": True,
+        "supports_l3_routing": True,
+        "stp_mode": "rapid-pvst",
+        "platform": "C9300",
+    },
     "cisco-2911": {
         "count": 3,
         "port_type": "GigabitEthernet",
@@ -128,6 +156,37 @@ INTERFACE_CATALOG: dict[str, _InterfaceTemplateSpec] = {
         "start_index": 0,
         "speed_kbps": 1_000_000,
         "stp_cost": 4,
+    },
+    # ISR 4331 (IOS-XE): branch router, three onboard gigabit ports.
+    "cisco-isr4331": {
+        "count": 3,
+        "port_type": "GigabitEthernet",
+        "prefix": "Gi0/0/",
+        "start_index": 0,
+        "speed_kbps": 1_000_000,
+        "stp_cost": 4,
+        "platform": "ISR4331",
+    },
+    # ASR 1001-X (IOS-XE): WAN edge / aggregation router, six 1G and two
+    # 10G built-in ports (Gi0/0/0-5, Te0/0/0-1).
+    "cisco-asr1001x": {
+        "count": 6,
+        "port_type": "GigabitEthernet",
+        "prefix": "Gi0/0/",
+        "start_index": 0,
+        "speed_kbps": 1_000_000,
+        "stp_cost": 4,
+        "uplinks": [
+            {
+                "count": 2,
+                "port_type": "TenGigabitEthernet",
+                "prefix": "Te0/0/",
+                "start_index": 0,
+                "speed_kbps": 10_000_000,
+                "stp_cost": 2,
+            },
+        ],
+        "platform": "ASR1001X",
     },
     "cisco-pc": {
         "count": 1,

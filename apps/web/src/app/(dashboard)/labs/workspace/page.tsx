@@ -614,16 +614,21 @@ export default function WorkspacePage() {
     });
 
     const id    = nextId();
-    const count = nodes.filter((n) => n.data.catalogId === entry.id).length;
-    const hostname =
-      entry.icon === "pc"       ? `PC-${String.fromCharCode(65 + count)}`
-      : entry.icon === "laptop" ? `Laptop-${count + 1}`
-      : entry.icon === "server" ? `Server-${count + 1}`
-      : entry.icon === "cucm"   ? `CUCM-${count + 1}`
-      : entry.icon === "phone"  ? `Phone-${count + 1}`
-      : entry.icon === "router" ? `R${count + 1}`
-      : entry.icon === "switch-l3" ? `MLS${count + 1}`
-      : `SW${count + 1}`;
+    // The first free name of the device's kind: every router model shares
+    // R1, R2, ... and every multilayer switch MLS1, MLS2, ...
+    const naming: (n: number) => string =
+      entry.icon === "pc"       ? (n) => `PC-${String.fromCharCode(65 + n)}`
+      : entry.icon === "laptop" ? (n) => `Laptop-${n + 1}`
+      : entry.icon === "server" ? (n) => `Server-${n + 1}`
+      : entry.icon === "cucm"   ? (n) => `CUCM-${n + 1}`
+      : entry.icon === "phone"  ? (n) => `Phone-${n + 1}`
+      : entry.icon === "router" ? (n) => `R${n + 1}`
+      : entry.icon === "switch-l3" ? (n) => `MLS${n + 1}`
+      : (n) => `SW${n + 1}`;
+    const taken = new Set(nodes.map((n) => n.data.hostname));
+    let free = 0;
+    while (taken.has(naming(free))) free++;
+    const hostname = naming(free);
 
     const newNode: DeviceNode = {
       id, type: entry.id, position,
