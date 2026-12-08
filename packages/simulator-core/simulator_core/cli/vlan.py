@@ -356,7 +356,7 @@ class VlanCommands:
                 iface.trunk_allowed_vlans = None
         else:
             iface.vlan = 1
-            iface.switchport_mode = "access"
+            iface.switchport_mode = "dynamic_auto"     # the IOS default
             iface.dtp_nonegotiate = False
         return ""
 
@@ -391,7 +391,7 @@ class VlanCommands:
         iface = self._get_current_iface()
         if iface is None or not iface.is_routed_port:
             return ""
-        iface.switchport_mode = "access"
+        iface.switchport_mode = "dynamic_auto"         # the IOS default
         iface.ip_config = None
         iface.helper_addresses = []
         self._port_mode_changed(iface)

@@ -142,6 +142,7 @@ def test_negotiated_trunk_carries_vlan_traffic(lab):
 
 def test_show_interfaces_trunk_lists_negotiated_ports(lab):
     _, s = lab
+    _set(s, "sw2", "access")
     _set(s, "sw1", "desirable")
     assert "Fa0/23" not in s["sw1"].execute("show interfaces trunk")
     _set(s, "sw2", "auto")
@@ -331,17 +332,18 @@ def test_null_or_same_domain_negotiates(lab):
 
 def test_show_dtp_counts_ports_that_send_dtp(lab):
     _, s = lab
-    assert "	0 interfaces using DTP" in s["sw1"].execute("show dtp")
-    _set(s, "sw1", "desirable")
+    assert "	24 interfaces using DTP" in s["sw1"].execute("show dtp")   # all dynamic auto
     _set(s, "sw1", "trunk", port="FastEthernet0/22")
     _set(s, "sw1", "nonegotiate", port="FastEthernet0/21")
+    _set(s, "sw1", "access", port="FastEthernet0/2")
     out = s["sw1"].execute("show dtp")
     assert out.splitlines()[0] == "Global DTP information"
-    assert "	2 interfaces using DTP" in out
+    assert "	22 interfaces using DTP" in out
 
 
 def test_show_dtp_interface(lab):
     sim, s = lab
+    _set(s, "sw2", "access")
     _set(s, "sw1", "desirable")
     out = s["sw1"].execute("show dtp interface fa0/23")
     assert out.splitlines()[0] == "DTP information for FastEthernet0/23:"
@@ -353,8 +355,43 @@ def test_show_dtp_interface(lab):
     assert "TRUNK/DESIRABLE/TRUNK" in out and "802.1Q/802.1Q/802.1Q" in out
     assert f"Neighbor address 1:                       {peer_mac}" in out
     assert "S6:TRUNK" in out and "Enabled:                                  yes" in out
+    _set(s, "sw1", "access", port="FastEthernet0/2")
     off = s["sw1"].execute("show dtp interface fa0/2")
     assert "ACCESS/OFF/ACCESS" in off and "S1:OFF" in off and "Enabled:                                  no" in off
     every = s["sw1"].execute("show dtp interface")
     assert every.count("DTP information for") == 24
     assert s["sw1"].execute("show dtp interface fa0/99").startswith("% Interface")
+
+
+# ── the IOS default: dynamic auto ────────────────────────────────────────────
+
+def test_new_ports_are_dynamic_auto_and_trunk_with_a_trunk(lab):
+    """A trunk on one side is enough: the other side's default port follows."""
+    sim, s = lab
+    out = s["sw2"].execute("show interfaces fa0/23 switchport")
+    assert "Administrative Mode: dynamic auto" in out
+    assert "Operational Mode: static access" in out
+    assert not _iface(sim, "sw2").is_trunk           # auto + auto: access
+    _set(s, "sw1", "trunk")
+    assert _iface(sim, "sw2").is_trunk
+    assert "Operational Mode: trunk" in s["sw2"].execute("show interfaces fa0/23 switchport")
+    assert _ping(s, "192.168.10.13") == "!!!!!"
+    assert "switchport mode" not in s["sw2"].execute("show running-config interface fa0/23")
+
+
+def test_access_mode_is_saved_and_stays_access(lab):
+    sim, s = lab
+    _set(s, "sw2", "access")
+    _set(s, "sw1", "trunk")
+    assert not _iface(sim, "sw2").is_trunk
+    run = s["sw2"].execute("show running-config interface fa0/23")
+    assert " switchport mode access" in run
+
+
+def test_no_switchport_mode_goes_back_to_dynamic_auto(lab):
+    sim, s = lab
+    _set(s, "sw1", "trunk")
+    _set(s, "sw2", "access")
+    _config(s["sw2"], "no switchport mode", iface="FastEthernet0/23")
+    assert _iface(sim, "sw2").switchport_mode == "dynamic_auto"
+    assert _iface(sim, "sw2").is_trunk

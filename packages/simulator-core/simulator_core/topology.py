@@ -110,8 +110,10 @@ class Interface:
     crc_errors: int = field(default=0, repr=False)
 
     # ── Switchport configuration ──────────────────────────────────────────────
-    # Port mode: "access" | "trunk" | "dynamic_auto" | "dynamic_desirable" | "routed"
-    switchport_mode: str = "access"
+    # Port mode: "access" | "trunk" | "dynamic_auto" | "dynamic_desirable" | "routed".
+    # Catalyst ports start as "dynamic auto": access until a neighbour asks
+    # to trunk (trunk or dynamic desirable).
+    switchport_mode: str = "dynamic_auto"
     # Access VLAN (used when mode == "access")
     vlan: int = 1
     # Trunk configuration (used when mode == "trunk")
