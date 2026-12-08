@@ -27,6 +27,7 @@ from simulator_core.cli.dhcp_snooping import (
     _source_binding_tree,
 )
 from simulator_core.cli.engine import Cmd, _PRIVILEGED_SHOW, _vlan_arg
+from simulator_core.cli.dtp import show_dtp_tree
 from simulator_core.cli.vtp import no_vtp_global_tree, show_vtp_tree, vtp_global_tree
 from simulator_core.cli.lldp import (
     clear_lldp_tree,
@@ -774,6 +775,7 @@ class CommandTrees:
             show_storm_control_tree(),
             show_monitor_tree(),
             show_vtp_tree(),
+            show_dtp_tree(),
             Cmd("clock",       "Display the system clock",
                 handler=lambda s, t: f"% Logical clock: tick {self.simulation.clock}"),
             Cmd("history",     "Display the session command history",

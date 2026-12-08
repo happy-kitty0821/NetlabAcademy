@@ -238,6 +238,23 @@ def bundle_cost(total_mbps: int) -> int:
 
 # ── negotiation (called from Simulation._compute_oper_states) ─────────────────
 
+def sync_member_config(sim: "Simulation") -> None:
+    """
+    Push changed port-channel configuration to its members.  Runs before
+    DTP, so that members negotiate with the port-channel's mode.
+    """
+    for dev_id, switch in sim._switches.items():
+        device = sim.topology.devices[dev_id]
+        for pc in switch._port_channels.values():
+            po = device.interfaces.get(pc.short)
+            if po is None or pc.synced == l2_config(po):
+                continue
+            for m in pc.members:
+                if m in device.interfaces:
+                    copy_l2_config(po, device.interfaces[m])
+            pc.synced = l2_config(po)
+
+
 def negotiate(sim: "Simulation") -> None:
     """
     Decide every member's bundling state and every port-channel's
@@ -245,6 +262,7 @@ def negotiate(sim: "Simulation") -> None:
     bundle changes.  Physical oper states must already be computed.
     """
     topo = sim.topology
+    sync_member_config(sim)
     previous: dict[tuple[str, int], dict[str, str]] = {}
     for dev_id, switch in sim._switches.items():
         device = topo.devices[dev_id]
@@ -252,13 +270,6 @@ def negotiate(sim: "Simulation") -> None:
             po = device.interfaces.get(pc.short)
             if po is None:
                 continue
-            # Port-channel configuration changed: members follow it.
-            if pc.synced != l2_config(po):
-                for m in pc.members:
-                    if m in device.interfaces:
-                        copy_l2_config(po, device.interfaces[m])
-                pc.synced = l2_config(po)
-
             previous[(dev_id, gid)] = dict(pc.member_state)
             state: dict[str, str] = {}
             partner: dict[str, tuple] = {}

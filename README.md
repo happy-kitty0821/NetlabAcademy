@@ -54,7 +54,7 @@ routers and PCs from an IOS-style console, all in the browser.
 | :-- | :-- |
 | **Devices** | Catalyst 2960 switch, Catalyst 9500 multilayer switch (24 x 10G), ISR 2911 router, PCs, laptops, servers, a CUCM call server and IP phones (voice VLAN from CDP, a PC port, DHCP; a phone screen and keypad to make calls) |
 | **Layer 2** | Ethernet, MAC learning, ARP, ICMP (`ping`), CDP neighbours |
-| **VLANs** | VLAN database, access ports, 802.1Q trunks, allowed lists, native VLAN, DTP (`dynamic auto` / `desirable`, `nonegotiate`), inactive ports for deleted VLANs |
+| **VLANs** | VLAN database, access ports, 802.1Q trunks, allowed lists, native VLAN, DTP (`dynamic auto` / `desirable`, `nonegotiate`, on port-channels too, no trunk across a VTP domain mismatch, `show dtp`), inactive ports for deleted VLANs |
 | **Spanning tree** | Per-VLAN PVST+ / Rapid-PVST+, `root primary` / `secondary`, priority, port cost and port priority, PortFast, BPDU guard, VLAN ranges (`spanning-tree vlan 1-100 ...`) |
 | **Layer 3** | Router interfaces and subinterfaces (router-on-a-stick), connected and static routes, switch SVIs, default gateways. The Catalyst 9500 routes between its SVIs with `ip routing` (inter-VLAN routing), has routed ports (`no switchport`), relays DHCP from SVIs and routed ports (`ip helper-address`) or serves it itself (`ip dhcp pool`), takes static and default routes and answers traceroute (`show ip route`) |
 | **EtherChannel** | LACP and PAgP mode negotiation |

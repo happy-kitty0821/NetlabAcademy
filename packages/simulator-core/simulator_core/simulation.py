@@ -809,10 +809,14 @@ class Simulation:
                     continue
                 iface.oper_state = self._physical_oper_state(device.id, iface)
         # Trunk negotiation depends on which ports are up, and SVIs depend on
-        # which ports trunk, so DTP runs between the two passes.
+        # which ports trunk, so DTP runs between the two passes.  Members
+        # take their port-channel's mode first, so they negotiate with it.
+        etherchannel.sync_member_config(self)
         self._negotiate_dtp()
         # Bundles depend on which members are up and how they trunk.
         etherchannel.negotiate(self)
+        # A dynamic port-channel trunks when its bundled members do.
+        dtp.settle_port_channels(self)
         for device in topo.devices.values():
             for iface in device.interfaces.values():
                 if iface.admin_state == InterfaceState.DOWN:

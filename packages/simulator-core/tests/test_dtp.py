@@ -5,7 +5,7 @@ neighbour, following the IOS mode matrix.
 Lab:
 
     PC1 (VLAN 10) ─ Fa0/1 SW1 Fa0/23 ──── Fa0/23 SW2 Fa0/1 ─ PC3 (VLAN 10)
-                          SW1 Fa0/22 ──── Fa0/22 SW2
+                          SW1 Fa0/22 ──── Fa0/22 SW2      (added by some tests)
                           SW1 Fa0/20 ──── Gi0/0 R1
 """
 
@@ -259,3 +259,102 @@ def test_no_switchport_settings_reset_only_that_setting(lab):
     iface = _iface(sim, "sw1")
     assert iface.switchport_mode == "dynamic_desirable"
     assert (iface.vlan, iface.trunk_native_vlan, iface.trunk_allowed_vlans) == (1, 1, None)
+
+
+# ── port-channels ────────────────────────────────────────────────────────────
+
+def _bundle(sim, s, mode1, mode2):
+    """Fa0/22 and Fa0/23 in an LACP port-channel, its mode set on Po1."""
+    sim.add_link(Link(id="l9", endpoint_a=("sw1", "Fa0/22"), endpoint_b=("sw2", "Fa0/22")))
+    sim.refresh_interface_states()
+    for dev, mode in (("sw1", mode1), ("sw2", mode2)):
+        for port in ("FastEthernet0/22", "FastEthernet0/23"):
+            _config(s[dev], "channel-group 1 mode active", iface=port)
+        _set(s, dev, mode, port="Port-channel1")
+
+
+@pytest.mark.parametrize("mode1, mode2, trunks", [
+    ("desirable", "desirable", True),
+    ("desirable", "auto", True),
+    ("trunk", "auto", True),
+    ("auto", "auto", False),
+])
+def test_port_channel_negotiates_through_its_members(lab, mode1, mode2, trunks):
+    sim, s = lab
+    _bundle(sim, s, mode1, mode2)
+    for dev in ("sw1", "sw2"):
+        assert _iface(sim, dev, "Po1").is_trunk is trunks
+        assert ("Po1" in s[dev].execute("show interfaces trunk")) is trunks
+    assert _ping(s, "192.168.10.13") == ("!!!!!" if trunks else ".....")
+    out = s["sw2"].execute("show interfaces Port-channel1 switchport")
+    assert f"Operational Mode: {'trunk' if trunks else 'static access'}" in out
+
+
+def test_port_channel_trunk_follows_mode_changes(lab):
+    sim, s = lab
+    _bundle(sim, s, "desirable", "auto")
+    assert _iface(sim, "sw2", "Po1").is_trunk
+    _set(s, "sw1", "access", port="Port-channel1")
+    assert not _iface(sim, "sw2", "Po1").is_trunk
+    _set(s, "sw1", "desirable", port="Port-channel1")
+    assert _iface(sim, "sw2", "Po1").is_trunk
+
+
+# ── VTP domain ───────────────────────────────────────────────────────────────
+
+def test_vtp_domain_mismatch_stops_negotiation(lab):
+    sim, s = lab
+    _config(s["sw1"], "vtp domain ALPHA")
+    _config(s["sw2"], "vtp domain BETA")
+    _set(s, "sw1", "desirable")
+    _set(s, "sw2", "trunk")
+    assert not _iface(sim, "sw1").is_trunk           # the dynamic side stays access
+    assert _iface(sim, "sw2").is_trunk               # a static trunk is a trunk anyway
+    log = s["sw1"].execute("show logging")
+    assert log.count("%DTP-5-DOMAINMISMATCH: Unable to perform trunk negotiation on port "
+                     "Fa0/23 because of VTP domain mismatch.") == 1
+    _config(s["sw2"], "vtp domain ALPHA")
+    assert _iface(sim, "sw1").is_trunk
+
+
+def test_null_or_same_domain_negotiates(lab):
+    sim, s = lab
+    _config(s["sw1"], "vtp domain ALPHA")            # SW2 has no domain
+    _set(s, "sw1", "desirable")
+    _set(s, "sw2", "auto")
+    assert _iface(sim, "sw1").is_trunk and _iface(sim, "sw2").is_trunk
+    _config(s["sw2"], "vtp domain ALPHA")
+    assert _iface(sim, "sw1").is_trunk and _iface(sim, "sw2").is_trunk
+
+
+# ── show dtp ─────────────────────────────────────────────────────────────────
+
+def test_show_dtp_counts_ports_that_send_dtp(lab):
+    _, s = lab
+    assert "	0 interfaces using DTP" in s["sw1"].execute("show dtp")
+    _set(s, "sw1", "desirable")
+    _set(s, "sw1", "trunk", port="FastEthernet0/22")
+    _set(s, "sw1", "nonegotiate", port="FastEthernet0/21")
+    out = s["sw1"].execute("show dtp")
+    assert out.splitlines()[0] == "Global DTP information"
+    assert "	2 interfaces using DTP" in out
+
+
+def test_show_dtp_interface(lab):
+    sim, s = lab
+    _set(s, "sw1", "desirable")
+    out = s["sw1"].execute("show dtp interface fa0/23")
+    assert out.splitlines()[0] == "DTP information for FastEthernet0/23:"
+    assert "ACCESS/DESIRABLE/ACCESS" in out and "S2:ACCESS" in out
+    assert "Neighbor address 1:                       000000000000" in out   # SW2 is access
+    _set(s, "sw2", "auto")
+    out = s["sw1"].execute("show dtp interface FastEthernet 0/23")
+    peer_mac = str(_iface(sim, "sw2").mac).replace(":", "").replace(".", "").upper()
+    assert "TRUNK/DESIRABLE/TRUNK" in out and "802.1Q/802.1Q/802.1Q" in out
+    assert f"Neighbor address 1:                       {peer_mac}" in out
+    assert "S6:TRUNK" in out and "Enabled:                                  yes" in out
+    off = s["sw1"].execute("show dtp interface fa0/2")
+    assert "ACCESS/OFF/ACCESS" in off and "S1:OFF" in off and "Enabled:                                  no" in off
+    every = s["sw1"].execute("show dtp interface")
+    assert every.count("DTP information for") == 24
+    assert s["sw1"].execute("show dtp interface fa0/99").startswith("% Interface")

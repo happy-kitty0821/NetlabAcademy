@@ -48,6 +48,7 @@ from simulator_core.cli.span import SpanCommands
 from simulator_core.cli.storm_control import StormControlCommands
 from simulator_core.cli.telephony import TelephonyCommands
 from simulator_core.cli.traceroute import TracerouteCommands, tracert_cmd
+from simulator_core.cli.dtp import DtpCommands
 from simulator_core.cli.vtp import VtpCommands
 from simulator_core.cli.routing import RoutingCommands
 from simulator_core.cli.stp import StpCommands
@@ -107,6 +108,7 @@ class CLISession(
     SpanCommands,
     TracerouteCommands,
     VtpCommands,
+    DtpCommands,
     RoutingCommands,
     DhcpCommands,
     DhcpSnoopingCommands,
