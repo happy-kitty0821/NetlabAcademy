@@ -25,7 +25,8 @@ export const LABEL = "text-[11px] font-semibold uppercase tracking-wide text-fg-
 export function DialogFrame({ title, icon: Icon, onClose, onSubmit, children, submit, wide }: {
   title: string; icon: React.ElementType; onClose: () => void;
   onSubmit: (e: React.FormEvent) => void; children: React.ReactNode;
-  submit: React.ReactNode; wide?: boolean;
+  /** true: a wider dialog; "xl": wider still (editors). */
+  submit: React.ReactNode; wide?: boolean | "xl";
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -39,7 +40,7 @@ export function DialogFrame({ title, icon: Icon, onClose, onSubmit, children, su
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <form role="dialog" aria-modal="true" aria-labelledby="course-dialog-title" onSubmit={onSubmit} noValidate
         className={"confirm-panel flex w-full flex-col gap-3 rounded-xl border border-line bg-panel p-4.5 shadow-xl " +
-          (wide ? "max-w-lg" : "max-w-sm")}>
+          (wide === "xl" ? "max-h-[92vh] max-w-2xl overflow-y-auto" : wide ? "max-w-lg" : "max-w-sm")}>
         <div className="flex items-center gap-2">
           <Icon size={15} className="text-accent" aria-hidden="true" />
           <h2 id="course-dialog-title" className="flex-1 text-sm font-bold text-fg">{title}</h2>
