@@ -18,11 +18,16 @@ def log_native_vlan_mismatches(sim: "Simulation") -> None:
     ``%CDP-4-NATIVE_VLAN_MISMATCH`` on each switch.  A trunk's native
     VLAN is its untagged VLAN; an access port's is its access VLAN.
 
-    Logged once when a mismatch appears (IOS repeats it every minute
-    while it lasts); fixing either end clears it.
+    Each switch logs it when the mismatch appears and again every time it
+    hears its neighbour's CDP advertisement while the mismatch lasts (every
+    ``cdp timer`` seconds of the neighbour, 60 by default); fixing either
+    end, or turning CDP off, stops it.  Called when ports change and as lab
+    time passes.
     """
     from simulator_core.naming import long_name
-    current: set[tuple] = set()
+    now = sim.lab_time
+    previous: dict[tuple, float] = sim._native_mismatches
+    current: dict[tuple, float] = {}
     for link in sim._topology.links:
         (da, ia), (db, ib) = link.endpoint_a, link.endpoint_b
         ends = []
@@ -39,12 +44,16 @@ def log_native_vlan_mismatches(sim: "Simulation") -> None:
             ends.append((dev_id, name, native))
         if len(ends) != 2 or ends[0][2] == ends[1][2]:
             continue
-        key = (link.id, ends[0][2], ends[1][2])
-        current.add(key)
-        if key in sim._native_mismatches:
-            continue
+        mismatch = (link.id, ends[0][2], ends[1][2])
         for (dev_id, name, native), (peer_id, peer_name, peer_native) in (
                 (ends[0], ends[1]), (ends[1], ends[0])):
+            key = (*mismatch, dev_id)
+            last = previous.get(key)
+            interval = sim._get_cdp_manager(peer_id).hello_interval
+            if last is not None and now - last < interval:
+                current[key] = last
+                continue
+            current[key] = now
             peer_host = sim._topology.devices[peer_id].hostname
             sim.log_event(
                 dev_id, "CDP", 4, "NATIVE_VLAN_MISMATCH",

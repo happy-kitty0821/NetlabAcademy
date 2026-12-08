@@ -151,10 +151,9 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=No
                 lines.append(f" switchport trunk allowed vlan {allowed}")
         if mode == "trunk":
             lines.append(" switchport mode trunk")
-        elif mode.startswith("dynamic_"):
-            lines.append(f" switchport mode dynamic {mode[len('dynamic_'):]}")
-        elif mode == "access" and (iface.vlan != 1 or iface.dtp_nonegotiate
-                                   or (psec is not None and psec.enabled)):
+        elif mode == "dynamic_desirable":
+            lines.append(" switchport mode dynamic desirable")
+        elif mode == "access":                        # dynamic auto is the default
             lines.append(" switchport mode access")
         if iface.dtp_nonegotiate:
             lines.append(" switchport nonegotiate")

@@ -45,7 +45,7 @@ routers and PCs from an IOS-style console, all in the browser.
 | **Links** | Drag from a device's connector to another device, then pick the exact port at each end (`Fa0/1`, `Gi0/0`, `eth0`). Parallel cables are drawn side by side. |
 | **Run the lab** | Start, stop and wipe the simulation. Links can be added or removed while the lab runs, and ports come up or go down live. |
 | **Consoles** | One terminal tab per device, with `?` help, tab completion and IOS-style errors. |
-| **Lab log & packet trace** | Syslog from every device (`%LINK-3-UPDOWN`, `%LINEPROTO-5-UPDOWN`, `%CDP-4-NATIVE_VLAN_MISMATCH`, ...) and a step-by-step packet trace. |
+| **Lab log & packet trace** | Syslog from every device (`%LINK-3-UPDOWN`, `%LINEPROTO-5-UPDOWN`, `%CDP-4-NATIVE_VLAN_MISMATCH`, repeated every CDP interval while it lasts, ...) and a step-by-step packet trace. |
 | **Saved labs** | Save, open and manage labs per user, as tiles or a list. |
 
 ### Network simulator
@@ -54,7 +54,7 @@ routers and PCs from an IOS-style console, all in the browser.
 | :-- | :-- |
 | **Devices** | Catalyst 2960 switch, Catalyst 9500 multilayer switch (24 x 10G), ISR 2911 router, PCs, laptops, servers, a CUCM call server and IP phones (voice VLAN from CDP, a PC port, DHCP; a phone screen and keypad to make calls) |
 | **Layer 2** | Ethernet, MAC learning, ARP, ICMP (`ping`), CDP neighbours |
-| **VLANs** | VLAN database, access ports, 802.1Q trunks, allowed lists, native VLAN, DTP (`dynamic auto` / `desirable`, `nonegotiate`, on port-channels too, no trunk across a VTP domain mismatch, `show dtp`), inactive ports for deleted VLANs |
+| **VLANs** | VLAN database, access ports, 802.1Q trunks, allowed lists, native VLAN, DTP (ports start as `dynamic auto` as on a real Catalyst, so a `trunk` on one side is enough; `desirable`, `nonegotiate`, on port-channels too, no trunk across a VTP domain mismatch, `show dtp`), inactive ports for deleted VLANs |
 | **Spanning tree** | Per-VLAN PVST+ / Rapid-PVST+, `root primary` / `secondary`, priority, port cost and port priority, PortFast, BPDU guard, VLAN ranges (`spanning-tree vlan 1-100 ...`) |
 | **Layer 3** | Router interfaces and subinterfaces (router-on-a-stick), connected and static routes, switch SVIs, default gateways. The Catalyst 9500 routes between its SVIs with `ip routing` (inter-VLAN routing), has routed ports (`no switchport`), relays DHCP from SVIs and routed ports (`ip helper-address`) or serves it itself (`ip dhcp pool`), takes static and default routes and answers traceroute (`show ip route`) |
 | **EtherChannel** | LACP and PAgP mode negotiation |

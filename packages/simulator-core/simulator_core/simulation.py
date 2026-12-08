@@ -201,7 +201,8 @@ class Simulation:
         # detecting transitions; empty until the first computation.
         self._iface_states: dict[tuple[str, str], tuple] = {}
         # Switch links currently reported with a native VLAN mismatch.
-        self._native_mismatches: set[tuple] = set()
+        # (link, native A, native B, logging switch) -> lab time last logged
+        self._native_mismatches: dict[tuple, float] = {}
         # Ports held by root guard / loop guard after the last election.
         self._stp_inconsistent: dict[tuple[str, int, str], str] = {}
         # Storm-control meters and broadcast storms (l2/storm_control.py).
@@ -242,6 +243,7 @@ class Simulation:
             self.run_stp()      # ports on their way to forwarding move on
         self.storm_control.tick()
         self.run_cdp()
+        self._log_native_vlan_mismatches()     # repeated with each CDP advertisement
         self.run_lldp()
         self.run_phones()
         self.deliver_syslog()

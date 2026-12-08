@@ -156,6 +156,34 @@ def test_native_vlan_mismatch_is_logged_on_both_switches(lab):
     assert len(_cdp_logs(sim, "sw1")) == 1
 
 
+def test_native_vlan_mismatch_repeats_with_each_cdp_advertisement(lab):
+    """IOS logs it again each time the neighbour's CDP arrives (every 60 s)."""
+    sim, s = lab
+    _cfg(s["sw1"], "interface FastEthernet0/23", "switchport trunk native vlan 20")
+    sim.advance_time(30)
+    assert (len(_cdp_logs(sim, "sw1")), len(_cdp_logs(sim, "sw2"))) == (1, 1)
+    sim.advance_time(30)
+    assert (len(_cdp_logs(sim, "sw1")), len(_cdp_logs(sim, "sw2"))) == (2, 2)
+    for _ in range(4):
+        sim.advance_time(30)
+    assert len(_cdp_logs(sim, "sw1")) == 4
+    # Fixed: no more messages.
+    _cfg(s["sw1"], "interface FastEthernet0/23", "no switchport trunk native vlan")
+    for _ in range(4):
+        sim.advance_time(30)
+    assert len(_cdp_logs(sim, "sw1")) == 4
+
+
+def test_native_vlan_mismatch_repeats_at_the_neighbours_cdp_timer(lab):
+    sim, s = lab
+    _cfg(s["sw2"], "cdp timer 20")                   # SW1 hears SW2 every 20 s
+    _cfg(s["sw1"], "interface FastEthernet0/23", "switchport trunk native vlan 20")
+    for _ in range(3):
+        sim.advance_time(20)
+    assert len(_cdp_logs(sim, "sw1")) == 4
+    assert len(_cdp_logs(sim, "sw2")) == 2           # SW2 hears SW1 every 60 s
+
+
 def test_fixing_the_native_vlan_clears_the_mismatch(lab):
     sim, s = lab
     _cfg(s["sw1"], "interface FastEthernet0/23", "switchport trunk native vlan 20")
