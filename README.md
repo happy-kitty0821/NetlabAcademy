@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-61.9k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-62.1k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -233,8 +233,8 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 255 | 43,192 | 9,320 | 8,355 | `██████████████░░░░░░` 69.8% |
-| TSX | 90 | 14,825 | 870 | 1,325 | `█████░░░░░░░░░░░░░░░` 24.0% |
+| Python | 256 | 43,398 | 9,354 | 8,396 | `██████████████░░░░░░` 69.9% |
+| TSX | 90 | 14,825 | 870 | 1,325 | `█████░░░░░░░░░░░░░░░` 23.9% |
 | TypeScript | 24 | 2,409 | 543 | 363 | `█░░░░░░░░░░░░░░░░░░░` 3.9% |
 | Markdown | 5 | 975 | 0 | 287 | `░░░░░░░░░░░░░░░░░░░░` 1.6% |
 | CSS | 1 | 278 | 45 | 46 | `░░░░░░░░░░░░░░░░░░░░` 0.4% |
@@ -244,8 +244,8 @@ locally.
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **389** | **61,884** | **10,781** | **10,395** | |
-<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-07.</sub>
+| **Total** | **390** | **62,090** | **10,815** | **10,436** | |
+<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-08.</sub>
 <!-- LOC:END -->
 
 ---
