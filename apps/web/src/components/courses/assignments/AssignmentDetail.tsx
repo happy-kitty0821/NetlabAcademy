@@ -3,23 +3,26 @@
 /**
  * /courses/<course>/assignments/<assignment>
  *
- * Students: the instructions and their own work — start (get a copy of the
- * starting lab), open it in the workspace, turn it in, unsubmit, and see the
- * grade and feedback once it's returned.
+ * Students: the instructions (Markdown) and their own work — start (get a
+ * copy of the starting lab), open it in the workspace, turn it in,
+ * unsubmit, and see the grade and feedback once it's returned.
  *
- * Instructors and admins: edit / publish / delete the assignment, and every
- * student's work, with a review dialog to grade it and hand it back.
+ * Instructors and admins: edit / publish / delete the assignment, how the
+ * class is getting on, and every student's work, with a grading dialog to
+ * grade it and hand it back (and go on to the next one to grade).
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  ArrowLeft, CalendarClock, CheckCircle2, ClipboardList, CopyPlus, ExternalLink, FlaskConical, Gauge,
-  MessageSquareText, Pencil, Play, RefreshCw, Send, Trash2, Undo2, UserRound,
+  CalendarClock, CheckCircle2, ChevronRight, ClipboardList, CopyPlus, ExternalLink, FileText,
+  FlaskConical, Gauge, Inbox, MessageSquareText, Pencil, Play, RefreshCw, Search, Send, SkipForward, Trash2,
+  Trophy, Undo2, UserRound, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { Markdown, MarkdownField } from "@/components/ui/Markdown";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import {
   assignmentHref, checkMyWork, deleteAssignment, dueFor, dueRelative, formatDue, formatWhen, getAssignment, listSubmissions,
@@ -35,6 +38,54 @@ import { CheckResults, ChecksEditor } from "./Checks";
 import { StateChip } from "./StateChip";
 
 type Notice = { kind: "ok" | "error"; text: string } | null;
+
+const CARD = "rounded-xl border border-line bg-panel";
+
+function initials(name: string): string {
+  const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "?") + (parts[1]?.[0] ?? "")).toUpperCase();
+}
+
+function Avatar({ name, size = "md" }: { name: string; size?: "md" | "lg" }) {
+  return (
+    <span aria-hidden="true"
+      className={"inline-flex shrink-0 items-center justify-center rounded-full bg-accent-subtle font-semibold text-accent " +
+        (size === "lg" ? "h-10 w-10 text-sm" : "h-8 w-8 text-[11px]")}>
+      {initials(name)}
+    </span>
+  );
+}
+
+function percentOf(value: number | null, total: number): number | null {
+  return value === null || !total ? null : Math.round((value / total) * 100);
+}
+
+/** The colour of a score: green from 80 %, amber from 50 %, red below. */
+function scoreTone(pct: number | null): string {
+  if (pct === null) return "text-fg-subtle";
+  return pct >= 80 ? "text-ok" : pct >= 50 ? "text-warn" : "text-danger";
+}
+
+function scoreBar(pct: number | null): string {
+  if (pct === null) return "bg-line";
+  return pct >= 80 ? "bg-ok" : pct >= 50 ? "bg-warn" : "bg-danger";
+}
+
+function SectionTitle({ icon: Icon, children, aside, id }: {
+  icon: React.ElementType; children: React.ReactNode; aside?: React.ReactNode; id?: string;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 id={id} className="flex flex-1 items-center gap-2 text-sm font-semibold text-fg">
+        <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-accent-subtle text-accent">
+          <Icon size={13} aria-hidden="true" />
+        </span>
+        {children}
+      </h2>
+      {aside}
+    </div>
+  );
+}
 
 export function AssignmentDetail() {
   const { courseId, assignmentId } = useParams<{ courseId: string; assignmentId: string }>();
@@ -66,10 +117,12 @@ export function AssignmentDetail() {
   if (missing) {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
-        <ClipboardList size={22} className="text-fg-subtle" aria-hidden="true" />
+        <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-overlay text-fg-subtle">
+          <ClipboardList size={20} aria-hidden="true" />
+        </span>
         <p className="text-sm font-medium text-fg">Assignment not found</p>
         <p className="text-xs text-fg-muted">It may have been deleted, or it isn&apos;t published yet.</p>
-        <Button as="a" size="sm" variant="secondary" href={`/courses/${courseId}`}>Back to the course</Button>
+        <Button as="a" size="sm" variant="secondary" href={`/courses/${courseId}`} data-ripple>Back to the course</Button>
       </div>
     );
   }
@@ -82,9 +135,13 @@ export function AssignmentDetail() {
   }
   if (!assignment || !course) {
     return (
-      <div className="mx-auto max-w-5xl space-y-4" aria-busy="true">
-        <div className="h-40 animate-pulse rounded-xl bg-overlay" />
-        <div className="h-64 animate-pulse rounded-xl bg-overlay" />
+      <div className="mx-auto max-w-6xl space-y-4" aria-busy="true">
+        <div className="h-4 w-48 animate-pulse rounded bg-overlay" />
+        <div className="h-52 animate-pulse rounded-xl bg-overlay" />
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="h-72 animate-pulse rounded-xl bg-overlay" />
+          <div className="h-56 animate-pulse rounded-xl bg-overlay" />
+        </div>
       </div>
     );
   }
@@ -95,6 +152,7 @@ export function AssignmentDetail() {
   const due = dueFor(assignment);
   const extended = Boolean(!manager && assignment.my_due_at && assignment.my_due_at !== assignment.due_at);
   const overdue = Boolean(due && new Date(due).getTime() < Date.now());
+  const checkPoints = assignment.checks.reduce((sum, c) => sum + c.points, 0);
 
   async function publish() {
     if (!assignment) return;
@@ -145,86 +203,146 @@ export function AssignmentDetail() {
     }
   }
 
-  return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      <Link href={`/courses/${courseId}`} className="inline-flex items-center gap-1 text-xs text-fg-muted hover:text-fg">
-        <ArrowLeft size={13} aria-hidden="true" /> {course.name}
-      </Link>
+  const refresh = () => void getAssignment(assignment.id).then(setAssignment);
 
-      <section className="rounded-xl border border-line bg-panel p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
-              <span className="inline-flex items-center gap-1 text-accent"><ClipboardList size={12} aria-hidden="true" /> Assignment</span>
-              {draft && (
-                <span className="rounded border border-warn/30 bg-warn/10 px-1.5 text-warn">Draft — students can&apos;t see it</span>
-              )}
-            </div>
-            <h1 className="text-xl font-semibold text-fg">{assignment.title}</h1>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted">
-              <span className={"inline-flex items-center gap-1.5 " + (overdue ? "text-danger" : "")}>
-                <CalendarClock size={12} aria-hidden="true" />
-                {due ? `Due ${formatDue(due)} (${dueRelative(due)})` : "No due date"}
-              </span>
-              {extended && (
-                <span className="rounded border border-warn/30 bg-warn/10 px-1.5 text-[11px] font-medium text-warn"
-                  title={`Everyone else: ${formatDue(assignment.due_at)}`}>
-                  Extended for you
+  return (
+    <div className="mx-auto max-w-6xl space-y-4">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-fg-muted">
+        <Link href="/courses" className="hover:text-fg">Courses</Link>
+        <ChevronRight size={12} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+        <Link href={`/courses/${courseId}`} className="truncate hover:text-fg">{course.name}</Link>
+        <ChevronRight size={12} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+        <span className="truncate text-fg">{assignment.title}</span>
+      </nav>
+
+      <header className={CARD + " overflow-hidden"}>
+        <div className={"h-1 " + (draft ? "bg-warn" : "bg-accent")} aria-hidden="true" />
+        <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start">
+          <span className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent sm:inline-flex">
+            <ClipboardList size={22} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide">
+              {course.code && <span className="font-mono text-accent">{course.code}</span>}
+              <span className="text-fg-muted">Lab assignment</span>
+              {draft ? (
+                <span className="rounded-full border border-warn/30 bg-warn/10 px-2 py-0.5 normal-case tracking-normal text-warn">
+                  Draft · students can&apos;t see it
+                </span>
+              ) : manager && (
+                <span className="rounded-full border border-ok/30 bg-ok/10 px-2 py-0.5 normal-case tracking-normal text-ok">
+                  Published{assignment.published_at ? ` ${formatWhen(assignment.published_at)}` : ""}
                 </span>
               )}
-              <span>{assignment.points} points</span>
-              <span className="inline-flex items-center gap-1.5">
-                <FlaskConical size={12} aria-hidden="true" />
-                {assignment.starter_device_count
-                  ? `Starts from ${assignment.starter_lab?.name ?? "a lab"} (${assignment.starter_device_count} devices)`
-                  : "Starts from an empty canvas"}
-              </span>
             </div>
+            <h1 className="text-xl font-semibold leading-tight text-fg sm:text-2xl">{assignment.title}</h1>
           </div>
           {manager && (
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
-                <Pencil size={13} aria-hidden="true" /> Edit
-              </Button>
+            <div className="flex flex-wrap gap-2 sm:justify-end">
               {draft && course.status === "active" && (
-                <Button size="sm" disabled={busy} onClick={() => void publish()}>
+                <Button size="sm" disabled={busy} onClick={() => void publish()} data-ripple>
                   <Send size={13} aria-hidden="true" /> Publish
                 </Button>
               )}
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)} data-ripple>
+                <Pencil size={13} aria-hidden="true" /> Edit
+              </Button>
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => setCopying(true)} data-ripple>
                 <CopyPlus size={13} aria-hidden="true" /> Duplicate
               </Button>
-              <Button size="sm" variant="danger" disabled={busy} onClick={() => void remove()}>
-                <Trash2 size={13} aria-hidden="true" /> Delete
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void remove()} data-ripple
+                className="text-danger hover:bg-danger/10 hover:text-danger" aria-label="Delete assignment">
+                <Trash2 size={13} aria-hidden="true" /> <span className="sm:sr-only">Delete</span>
               </Button>
             </div>
           )}
         </div>
-        {assignment.instructions ? (
-          <div className="mt-4 whitespace-pre-line rounded-lg bg-overlay px-4 py-3 text-sm leading-relaxed text-fg">
-            {assignment.instructions}
-          </div>
-        ) : (
-          <p className="mt-3 text-xs italic text-fg-subtle">No written instructions.</p>
-        )}
-      </section>
+
+        <dl className="grid grid-cols-2 border-t border-line lg:grid-cols-4">
+          <Fact icon={CalendarClock} label={extended ? "Your due date" : "Due"} tone={overdue ? "text-danger" : undefined}
+            value={due ? formatDue(due) : "No due date"}
+            sub={due ? (
+              <>
+                <span className={overdue ? "text-danger" : ""}>{overdue ? `Closed ${dueRelative(due)}` : dueRelative(due)}</span>
+                {extended && (
+                  <span className="ml-1.5 rounded border border-warn/30 bg-warn/10 px-1 font-medium text-warn"
+                    title={`Everyone else: ${formatDue(assignment.due_at)}`}>Extended</span>
+                )}
+              </>
+            ) : "Turn in any time"} />
+          <Fact icon={Trophy} label="Points" value={`${assignment.points}`} sub={manager ? "Total for the assignment" : "Graded by your instructor"} />
+          <Fact icon={FlaskConical} label="Starting lab"
+            value={assignment.starter_device_count ? (assignment.starter_lab?.name ?? "A lab") : "Empty canvas"}
+            sub={assignment.starter_device_count ? `${assignment.starter_device_count} devices` : "Build from scratch"} />
+          <Fact icon={Gauge} label="Automatic checks"
+            value={assignment.checks.length ? `${assignment.checks.length} check${assignment.checks.length === 1 ? "" : "s"}` : "None"}
+            sub={assignment.checks.length
+              ? `${checkPoints} pts${!manager && assignment.checks_visible ? " · you can run them" : ""}`
+              : "Graded by hand"} />
+        </dl>
+      </header>
 
       {notice && (
         <div role={notice.kind === "error" ? "alert" : "status"}
-          className={"rounded-md border px-3 py-2 text-sm " +
-            (notice.kind === "error" ? "border-danger bg-danger/5 text-danger" : "border-ok bg-ok/5 text-ok")}>
-          {notice.text}
+          className={"flex items-center gap-2 rounded-lg border px-3 py-2 text-sm " +
+            (notice.kind === "error" ? "border-danger/40 bg-danger/5 text-danger" : "border-ok/40 bg-ok/5 text-ok")}>
+          {notice.kind === "ok" && <CheckCircle2 size={14} aria-hidden="true" />}
+          <span className="flex-1">{notice.text}</span>
+          <button type="button" onClick={() => setNotice(null)} className="text-xs underline opacity-80 hover:opacity-100">
+            Dismiss
+          </button>
         </div>
       )}
 
-      {manager && <ChecksEditor assignment={assignment} onSaved={setAssignment} />}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-4">
+          <section className={CARD + " p-5"} aria-labelledby="instructions-title">
+            <SectionTitle icon={FileText} id="instructions-title">Instructions</SectionTitle>
+            {assignment.instructions.trim() ? (
+              <Markdown className="mt-3">{assignment.instructions}</Markdown>
+            ) : (
+              <div className="mt-3 rounded-lg border border-dashed border-line px-4 py-6 text-center text-xs text-fg-muted">
+                No written instructions.
+                {manager && (
+                  <> <button type="button" onClick={() => setEditing(true)} className="font-medium text-accent hover:underline">
+                    Add some
+                  </button> — Markdown works: headings, lists, tables and configuration blocks.</>
+                )}
+              </div>
+            )}
+          </section>
 
-      {manager ? (
-        <Submissions assignment={assignment} onChanged={() => void getAssignment(assignment.id).then(setAssignment)} />
-      ) : (
-        <MyWork assignment={assignment} archived={course.status === "archived"}
-          onChange={(sub) => setAssignment((a) => (a ? { ...a, my_submission: sub } : a))} />
-      )}
+          {manager && <ChecksEditor assignment={assignment} onSaved={setAssignment} />}
+
+          {!manager && assignment.my_submission?.returned_at && assignment.my_submission.feedback.trim() && (
+            <section className={CARD + " p-5"} aria-labelledby="feedback-title">
+              <SectionTitle icon={MessageSquareText} id="feedback-title"
+                aside={<span className="text-[11px] text-fg-muted">{formatWhen(assignment.my_submission.returned_at)}</span>}>
+                Feedback from your instructor
+              </SectionTitle>
+              <div className="mt-3 rounded-lg border-l-[3px] border-accent bg-overlay/60 px-4 py-3">
+                <Markdown>{assignment.my_submission.feedback}</Markdown>
+              </div>
+            </section>
+          )}
+
+          {!manager && assignment.checks.length > 0 && assignment.my_submission?.lab_id && (
+            <MyChecks assignment={assignment} submission={assignment.my_submission} archived={course.status === "archived"}
+              onChange={(sub) => setAssignment((a) => (a ? { ...a, my_submission: sub } : a))} />
+          )}
+        </div>
+
+        <aside className="order-first space-y-4 lg:sticky lg:top-4 lg:order-none">
+          {manager ? (
+            <ClassProgress assignment={assignment} />
+          ) : (
+            <MyWork assignment={assignment} archived={course.status === "archived"}
+              onChange={(sub) => setAssignment((a) => (a ? { ...a, my_submission: sub } : a))} />
+          )}
+        </aside>
+      </div>
+
+      {manager && <Submissions assignment={assignment} onChanged={refresh} />}
 
       {copying && (
         <DuplicateDialog assignment={assignment} onClose={() => setCopying(false)}
@@ -236,6 +354,71 @@ export function AssignmentDetail() {
           onSaved={(a) => { setAssignment(a); setEditing(false); setNotice({ kind: "ok", text: "Assignment updated." }); }} />
       )}
     </div>
+  );
+}
+
+function Fact({ icon: Icon, label, value, sub, tone }: {
+  icon: React.ElementType; label: string; value: string; sub?: React.ReactNode; tone?: string;
+}) {
+  return (
+    <div className="flex min-w-0 gap-3 border-line px-5 py-3.5 [&:nth-child(2n)]:border-l lg:[&:not(:first-child)]:border-l [&:nth-child(n+3)]:border-t lg:[&:nth-child(n+3)]:border-t-0">
+      <Icon size={15} className="mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />
+      <div className="min-w-0">
+        <dt className="text-[11px] font-medium text-fg-muted">{label}</dt>
+        <dd className={"truncate text-sm font-semibold " + (tone ?? "text-fg")} title={value}>{value}</dd>
+        {sub && <dd className="truncate text-[11px] text-fg-muted">{sub}</dd>}
+      </div>
+    </div>
+  );
+}
+
+// ── Instructor: how the class is getting on ─────────────────────────────────
+
+function ClassProgress({ assignment }: { assignment: Assignment }) {
+  const c = assignment.counts;
+  if (!c) return null;
+  const working = Math.max(0, c.started - c.turned_in - c.returned);
+  const notStarted = Math.max(0, c.students - c.started);
+  const parts = [
+    { label: "To grade", value: c.turned_in, bar: "bg-ok", dot: "bg-ok" },
+    { label: "Returned", value: c.returned, bar: "bg-accent", dot: "bg-accent" },
+    { label: "Working on it", value: working, bar: "bg-accent/35", dot: "bg-accent/35" },
+    { label: "Not started", value: notStarted, bar: "bg-line", dot: "bg-line" },
+  ];
+  const done = c.students ? Math.round(((c.turned_in + c.returned) / c.students) * 100) : 0;
+  return (
+    <section className={CARD + " p-5"} aria-labelledby="progress-title">
+      <SectionTitle icon={Users} id="progress-title">Class progress</SectionTitle>
+      <div className="mt-4 flex items-end justify-between gap-2">
+        <div>
+          <div className="text-3xl font-semibold tabular-nums text-fg">{done}%</div>
+          <div className="text-[11px] text-fg-muted">turned in ({c.turned_in + c.returned} of {c.students})</div>
+        </div>
+        {c.turned_in > 0 && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-ok/10 px-2 py-0.5 text-[11px] font-semibold text-ok">
+            <Inbox size={11} aria-hidden="true" /> {c.turned_in} to grade
+          </span>
+        )}
+      </div>
+      <div className="mt-3 flex h-2 gap-0.5 overflow-hidden rounded-full bg-overlay" role="img"
+        aria-label={parts.map((p) => `${p.label}: ${p.value}`).join(", ")}>
+        {c.students > 0 && parts.map((p) => p.value > 0 && (
+          <span key={p.label} className={p.bar} style={{ width: `${(p.value / c.students) * 100}%` }} />
+        ))}
+      </div>
+      <ul className="mt-3 space-y-1.5 text-xs">
+        {parts.map((p) => (
+          <li key={p.label} className="flex items-center gap-2">
+            <span className={"h-2 w-2 rounded-full " + p.dot} aria-hidden="true" />
+            <span className="flex-1 text-fg-muted">{p.label}</span>
+            <span className="font-medium tabular-nums text-fg">{p.value}</span>
+          </li>
+        ))}
+      </ul>
+      {assignment.status === "draft" && (
+        <p className="mt-3 rounded-md bg-warn/10 px-3 py-2 text-[11px] text-warn">Publish it so students can start.</p>
+      )}
+    </section>
   );
 }
 
@@ -253,6 +436,7 @@ function MyWork({ assignment, archived, onChange }: {
   const sub = assignment.my_submission;
   const state = submissionStateOf(assignment);
   const hasLab = Boolean(sub?.lab_id);
+  const pct = sub?.returned_at ? percentOf(sub.grade, assignment.points) : null;
 
   async function run(action: () => Promise<Submission>, then?: (s: Submission) => void) {
     setBusy(true);
@@ -285,24 +469,55 @@ function MyWork({ assignment, archived, onChange }: {
     if (ok) await run(() => submitAssignment(assignment.id));
   }
 
-  return (
-    <section className="rounded-xl border border-line bg-panel p-5" aria-labelledby="my-work-title">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 id="my-work-title" className="flex-1 text-sm font-semibold text-fg">Your work</h2>
-        <StateChip state={state} late={sub?.late} />
-      </div>
+  const steps = [
+    { label: "Start", done: Boolean(sub) },
+    { label: "Build", done: Boolean(sub && hasLab) },
+    { label: "Turn in", done: state === "submitted" || state === "returned" },
+    { label: "Graded", done: state === "returned" },
+  ];
 
-      <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-start">
-        <div className="min-w-0 flex-1 space-y-1 text-sm text-fg-muted">
+  return (
+    <section className={CARD + " overflow-hidden"} aria-labelledby="my-work-title">
+      <div className="p-5">
+        <SectionTitle icon={FlaskConical} id="my-work-title" aside={<StateChip state={state} late={sub?.late} />}>
+          Your work
+        </SectionTitle>
+
+        <ol className="mt-4 grid grid-cols-4 gap-1" aria-label="Progress">
+          {steps.map((s, i) => (
+            <li key={s.label} className="flex flex-col gap-1">
+              <span className={"h-1 rounded-full " + (s.done ? "bg-accent" : "bg-overlay")} aria-hidden="true" />
+              <span className={"text-[10px] font-medium " + (s.done ? "text-fg" : "text-fg-subtle")}>
+                <span className="sr-only">Step {i + 1}: </span>{s.label}{s.done && <span className="sr-only"> (done)</span>}
+              </span>
+            </li>
+          ))}
+        </ol>
+
+        {sub?.returned_at && (
+          <div className="mt-4 rounded-lg border border-line bg-overlay/50 p-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted">Grade</div>
+            <div className="mt-0.5 flex items-baseline gap-1.5">
+              <span className={"text-3xl font-semibold tabular-nums " + scoreTone(pct)}>{sub.grade ?? "—"}</span>
+              <span className="text-sm text-fg-muted">/ {assignment.points}</span>
+              {pct !== null && <span className="ml-auto text-sm font-medium tabular-nums text-fg-muted">{pct}%</span>}
+            </div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line/60">
+              <div className={"h-full rounded-full " + scoreBar(pct)} style={{ width: `${pct ?? 0}%` }} />
+            </div>
+          </div>
+        )}
+
+        <div className="mt-4 space-y-1 text-[13px] leading-relaxed text-fg-muted">
           {!sub && <p>Start the assignment to get your own copy of the lab to work in.</p>}
           {sub && !hasLab && <p>Your lab for this assignment was deleted. Start again to get a fresh copy.</p>}
           {sub && hasLab && state !== "submitted" && state !== "returned" && (
-            <p>Work in <span className="font-medium text-fg">{sub.lab_name}</span>, save, then turn it in.</p>
+            <p>Work in <span className="font-medium text-fg">{sub.lab_name}</span>, save it, then turn it in.</p>
           )}
           {state === "submitted" && sub && (
             <p>
               Turned in {formatWhen(sub.submitted_at)}{sub.late ? " (late)" : ""}. Your lab is locked while your
-              instructor reviews it — unsubmit if you need to change something.
+              instructor reviews it. Unsubmit if you need to change something.
             </p>
           )}
           {state === "returned" && sub && (
@@ -310,56 +525,36 @@ function MyWork({ assignment, archived, onChange }: {
           )}
           {archived && <p className="text-xs text-warn">This course is archived, so your work can&apos;t change.</p>}
         </div>
-
-        {sub?.returned_at && (
-          <div className="shrink-0 rounded-lg border border-violet-200 bg-violet-50 px-4 py-3 text-center">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-violet-700">Grade</div>
-            <div className="text-2xl font-semibold tabular-nums text-violet-800">
-              {sub.grade ?? "—"}<span className="text-sm font-normal text-violet-700">/{assignment.points}</span>
-            </div>
-          </div>
-        )}
       </div>
 
-      {assignment.checks.length > 0 && sub && hasLab && (
-        <MyChecks assignment={assignment} submission={sub} archived={archived} onChange={onChange} />
-      )}
-
-      {sub?.returned_at && sub.feedback && (
-        <figure className="mt-4 rounded-lg border-l-4 border-violet-300 bg-overlay px-4 py-3">
-          <figcaption className="mb-1 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
-            <MessageSquareText size={12} aria-hidden="true" /> Feedback
-          </figcaption>
-          <blockquote className="whitespace-pre-line text-sm text-fg">{sub.feedback}</blockquote>
-        </figure>
-      )}
-
       {!archived && (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="flex flex-col gap-2 border-t border-line bg-overlay/40 p-4">
           {(!sub || !hasLab) ? (
-            <Button disabled={busy} loading={busy}
+            <Button disabled={busy} loading={busy} className="w-full" data-ripple
               onClick={() => void run(() => startAssignment(assignment.id), (s) => s.lab_id && router.push(workspaceHref(s.lab_id)))}>
               <Play size={14} aria-hidden="true" /> {sub ? "Start again" : "Start assignment"}
             </Button>
           ) : (
             <>
-              <Button as="a" variant="secondary" href={workspaceHref(sub.lab_id!)}>
+              {state !== "submitted" && (
+                <Button disabled={busy} onClick={() => void turnIn()} className="w-full" data-ripple>
+                  <Send size={14} aria-hidden="true" /> {state === "returned" ? "Turn in again" : "Turn in"}
+                </Button>
+              )}
+              <Button as="a" variant="secondary" href={workspaceHref(sub.lab_id!)} className="w-full" data-ripple>
                 <ExternalLink size={14} aria-hidden="true" /> {sub.locked ? "View my lab" : "Open my lab"}
               </Button>
-              {state === "submitted" ? (
-                <Button variant="secondary" disabled={busy} onClick={() => void run(() => unsubmitAssignment(assignment.id))}>
+              {state === "submitted" && (
+                <Button variant="ghost" disabled={busy} onClick={() => void run(() => unsubmitAssignment(assignment.id))}
+                  className="w-full" data-ripple>
                   <Undo2 size={14} aria-hidden="true" /> Unsubmit
-                </Button>
-              ) : (
-                <Button disabled={busy} onClick={() => void turnIn()}>
-                  <Send size={14} aria-hidden="true" /> {state === "returned" ? "Turn in again" : "Turn in"}
                 </Button>
               )}
             </>
           )}
+          {error && <p role="alert" className="text-xs text-danger">{error}</p>}
         </div>
       )}
-      {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
     </section>
   );
 }
@@ -387,56 +582,59 @@ function MyChecks({ assignment, submission, archived, onChange }: {
   }
 
   return (
-    <div className="mt-4 space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="flex flex-1 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">
-          <Gauge size={13} aria-hidden="true" /> Automatic checks
-          <span className="font-normal normal-case">({assignment.checks.length}, {total} pts)</span>
-        </h3>
-        {assignment.checks_visible && !archived && (
-          <Button size="sm" variant="secondary" disabled={busy} loading={busy} onClick={() => void run()}>
+    <section className={CARD + " space-y-3 p-5"} aria-labelledby="my-checks-title">
+      <SectionTitle icon={Gauge} id="my-checks-title"
+        aside={assignment.checks_visible && !archived && (
+          <Button size="sm" variant="secondary" disabled={busy} loading={busy} onClick={() => void run()} data-ripple>
             <RefreshCw size={13} aria-hidden="true" /> Check my work
           </Button>
-        )}
-      </div>
-      <p className="text-xs text-fg-muted">
+        )}>
+        Automatic checks <span className="font-normal text-fg-muted">· {assignment.checks.length}, {total} pts</span>
+      </SectionTitle>
+      <p className="text-xs leading-relaxed text-fg-muted">
         {assignment.checks_visible
-          ? <>The checks run on your <strong>saved</strong> lab: save it in the workspace, and run{" "}
-              <code className="rounded bg-overlay px-1">write memory</code> on routers and switches first.
-              They run again when you turn it in.</>
+          ? <>The checks run on your <strong className="text-fg">saved</strong> lab: save it in the workspace, and run{" "}
+              <code className="rounded border border-line bg-overlay px-1 font-mono">write memory</code> on routers and
+              switches first. They run again when you turn it in.</>
           : "Your instructor's checks run on your saved lab when you turn it in. You'll see the results when your work is returned."}
       </p>
       {submission.checked_at ? (
         <CheckResults assignment={assignment} submission={submission} />
       ) : assignment.checks_visible && (
-        <ul className="space-y-1 text-sm text-fg">
+        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line text-sm text-fg">
           {assignment.checks.map((c) => (
-            <li key={c.id} className="flex gap-2"><span className="text-fg-subtle">•</span>
+            <li key={c.id} className="flex items-center gap-2 px-3 py-2">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-fg-subtle" aria-hidden="true" />
               <span className="flex-1">{c.label}</span>
-              <span className="text-xs tabular-nums text-fg-muted">{c.points} pts</span></li>
+              <span className="text-xs tabular-nums text-fg-muted">{c.points} pts</span>
+            </li>
           ))}
         </ul>
       )}
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-    </div>
+    </section>
   );
 }
 
-// ── Instructor ───────────────────────────────────────────────────────────────
+// ── Instructor: every student's work ─────────────────────────────────────────
 
 type Filter = "all" | "review" | "returned" | "waiting";
 
 const FILTERS: { value: Filter; label: string; match: (s: SubmissionState) => boolean }[] = [
   { value: "all", label: "All", match: () => true },
-  { value: "review", label: "To review", match: (s) => s === "submitted" },
+  { value: "review", label: "To grade", match: (s) => s === "submitted" },
   { value: "returned", label: "Returned", match: (s) => s === "returned" },
   { value: "waiting", label: "Not turned in", match: (s) => s === "not_started" || s === "in_progress" || s === "missing" },
 ];
+
+const ROW_BTN =
+  "inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg transition-colors hover:border-accent hover:bg-overlay";
 
 function Submissions({ assignment, onChanged }: { assignment: Assignment; onChanged: () => void }) {
   const [rows, setRows] = useState<Submission[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
   const [reviewing, setReviewing] = useState<Submission | null>(null);
   const [extending, setExtending] = useState<Submission | null>(null);
 
@@ -453,115 +651,167 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
 
   const counts = useMemo(() => Object.fromEntries(
     FILTERS.map((f) => [f.value, (rows ?? []).filter((r) => f.match(r.state)).length])), [rows]);
-  const shown = (rows ?? []).filter((r) => FILTERS.find((f) => f.value === filter)!.match(r.state));
+  const q = query.trim().toLowerCase();
+  const shown = (rows ?? []).filter((r) => FILTERS.find((f) => f.value === filter)!.match(r.state))
+    .filter((r) => !q || r.student.full_name.toLowerCase().includes(q) || r.student.email.toLowerCase().includes(q));
+  // The grading queue: turned in and waiting, oldest first.
+  const queue = (rows ?? []).filter((r) => r.state === "submitted")
+    .sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""));
+  const hasChecks = assignment.checks.length > 0;
+
+  function replace(updated: Submission) {
+    setRows((list) => (list ?? []).map((r) => (r.student.id === updated.student.id ? updated : r)));
+  }
 
   return (
-    <section className="space-y-3 rounded-xl border border-line bg-panel p-4" aria-labelledby="subs-title">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 id="subs-title" className="flex-1 text-sm font-semibold text-fg">Student work</h2>
-        <div role="tablist" aria-label="Filter student work" className="inline-flex rounded-lg border border-line bg-overlay p-0.5">
-          {FILTERS.map((f) => (
-            <button key={f.value} role="tab" aria-selected={filter === f.value} onClick={() => setFilter(f.value)}
-              className={"rounded-md px-2.5 py-1 text-xs font-medium transition-colors " +
-                (filter === f.value ? "bg-panel text-fg shadow-sm" : "text-fg-muted hover:text-fg")}>
-              {f.label} <span className="tabular-nums text-fg-subtle">{counts[f.value] ?? 0}</span>
-            </button>
-          ))}
+    <section className={CARD} aria-labelledby="subs-title">
+      <div className="flex flex-col gap-3 border-b border-line p-4 sm:p-5">
+        <SectionTitle icon={Users} id="subs-title"
+          aside={queue.length > 0 && (
+            <Button size="sm" onClick={() => setReviewing(queue[0])} data-ripple>
+              <CheckCircle2 size={13} aria-hidden="true" /> Start grading
+              <span className="rounded-full bg-white/20 px-1.5 text-[10px] tabular-nums">{queue.length}</span>
+            </Button>
+          )}>
+          Student work
+        </SectionTitle>
+        <div className="flex flex-col gap-2 md:flex-row md:items-center">
+          <div role="tablist" aria-label="Filter student work"
+            className="inline-flex max-w-full overflow-x-auto rounded-lg border border-line bg-overlay p-0.5">
+            {FILTERS.map((f) => (
+              <button key={f.value} role="tab" aria-selected={filter === f.value} onClick={() => setFilter(f.value)}
+                className={"whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors " +
+                  (filter === f.value ? "bg-panel text-fg shadow-sm" : "text-fg-muted hover:text-fg")}>
+                {f.label}{" "}
+                <span className={"ml-0.5 rounded-full px-1.5 text-[10px] tabular-nums " +
+                  (f.value === "review" && counts.review ? "bg-ok/15 text-ok" : "text-fg-subtle")}>
+                  {counts[f.value] ?? 0}
+                </span>
+              </button>
+            ))}
+          </div>
+          <label className="relative md:ml-auto md:w-60">
+            <span className="sr-only">Search students</span>
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search students"
+              className="w-full rounded-md border border-line bg-panel py-1.5 pl-8 pr-2 text-[13px] text-fg outline-none focus:border-accent" />
+          </label>
         </div>
       </div>
 
-      {assignment.status === "draft" && (
-        <p className="rounded-md bg-warn/10 px-3 py-2 text-xs text-warn">
-          This is a draft. Publish it so students can start.
-        </p>
-      )}
-
       {error ? (
-        <p role="alert" className="py-6 text-center text-sm text-danger">
+        <p role="alert" className="py-8 text-center text-sm text-danger">
           {error} <button className="underline" onClick={() => void load()}>Retry</button>
         </p>
       ) : rows === null ? (
-        <div className="space-y-2" aria-busy="true">
-          {[0, 1, 2].map((i) => <div key={i} className="h-10 animate-pulse rounded-md bg-overlay" />)}
+        <div className="space-y-2 p-4" aria-busy="true">
+          {[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-md bg-overlay" />)}
         </div>
       ) : rows.length === 0 ? (
-        <p className="py-8 text-center text-sm text-fg-muted">No students in this course yet.</p>
+        <div className="px-4 py-12 text-center">
+          <Users size={20} className="mx-auto text-fg-subtle" aria-hidden="true" />
+          <p className="mt-2 text-sm font-medium text-fg">No students in this course yet</p>
+          <p className="text-xs text-fg-muted">Their work shows up here once they join and start.</p>
+        </div>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-fg-muted">
-                <th className="py-2 pr-3 font-medium">Student</th>
+              <tr className="border-b border-line bg-overlay/50 text-left text-[11px] uppercase tracking-wide text-fg-muted">
+                <th className="py-2 pl-4 pr-3 font-medium sm:pl-5">Student</th>
                 <th className="py-2 pr-3 font-medium">Status</th>
-                <th className="py-2 pr-3 font-medium whitespace-nowrap">Turned in</th>
-                {assignment.checks.length > 0 && <th className="py-2 pr-3 text-right font-medium">Checks</th>}
+                <th className="hidden py-2 pr-3 font-medium whitespace-nowrap md:table-cell">Turned in</th>
+                {hasChecks && <th className="py-2 pr-3 font-medium">Checks</th>}
                 <th className="py-2 pr-3 text-right font-medium">Grade</th>
-                <th className="py-2 font-medium"><span className="sr-only">Actions</span></th>
+                <th className="py-2 pr-4 font-medium sm:pr-5"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody>
-              {shown.map((r) => (
-                <tr key={r.student.id} className="border-b border-line last:border-0">
-                  <td className="py-2.5 pr-3">
-                    <div className="font-medium text-fg">{r.student.full_name || r.student.email}</div>
-                    <div className="text-xs text-fg-muted">{r.student.email}</div>
-                  </td>
-                  <td className="py-2.5 pr-3">
-                    <StateChip state={r.state} late={r.late} />
-                    {r.extension_due_at && (
-                      <div className="mt-0.5 flex items-center gap-1 whitespace-nowrap text-[11px] text-warn"
-                        title={`Extended to ${formatDue(r.extension_due_at)}`}>
-                        <CalendarClock size={11} aria-hidden="true" /> Due {formatWhen(r.extension_due_at)}
+            <tbody className="divide-y divide-line">
+              {shown.map((r) => {
+                const name = r.student.full_name || r.student.email;
+                const checkPct = percentOf(r.check_score, r.check_total ?? 0);
+                const gradePct = percentOf(r.grade, assignment.points);
+                return (
+                  <tr key={r.student.id} className="transition-colors hover:bg-overlay/50">
+                    <td className="py-3 pl-4 pr-3 sm:pl-5">
+                      <div className="flex items-center gap-3">
+                        <Avatar name={name} />
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-fg">{name}</div>
+                          <div className="truncate text-xs text-fg-muted">{r.student.email}</div>
+                        </div>
                       </div>
+                    </td>
+                    <td className="py-3 pr-3">
+                      <StateChip state={r.state} late={r.late} />
+                      {r.extension_due_at && (
+                        <div className="mt-1 flex items-center gap-1 whitespace-nowrap text-[11px] text-warn"
+                          title={`Extended to ${formatDue(r.extension_due_at)}`}>
+                          <CalendarClock size={11} aria-hidden="true" /> Due {formatWhen(r.extension_due_at)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="hidden py-3 pr-3 whitespace-nowrap text-xs text-fg-muted md:table-cell">
+                      {formatWhen(r.submitted_at)}
+                    </td>
+                    {hasChecks && (
+                      <td className="py-3 pr-3">
+                        {r.checked_at ? (
+                          <div className="w-24" title={`Checked ${formatWhen(r.checked_at)}`}>
+                            <div className={"text-xs font-medium tabular-nums " + scoreTone(checkPct)}>
+                              {r.check_score}/{r.check_total}
+                            </div>
+                            <div className="mt-1 h-1 overflow-hidden rounded-full bg-overlay">
+                              <div className={"h-full rounded-full " + scoreBar(checkPct)} style={{ width: `${checkPct ?? 0}%` }} />
+                            </div>
+                          </div>
+                        ) : <span className="text-xs text-fg-subtle">Not run</span>}
+                      </td>
                     )}
-                  </td>
-                  <td className="py-2.5 pr-3 whitespace-nowrap text-fg-muted">{formatWhen(r.submitted_at)}</td>
-                  {assignment.checks.length > 0 && (
-                    <td className="py-2.5 pr-3 text-right tabular-nums">
-                      {r.checked_at ? (
-                        <span title={`Checked ${formatWhen(r.checked_at)}`}
-                          className={r.check_score === r.check_total ? "font-medium text-ok" : "text-fg"}>
-                          {r.check_score}/{r.check_total}
+                    <td className="py-3 pr-3 text-right tabular-nums">
+                      {r.grade !== null ? (
+                        <span className="inline-flex items-baseline gap-0.5 rounded-md bg-overlay px-2 py-0.5">
+                          <span className={"font-semibold " + scoreTone(gradePct)}>{r.grade}</span>
+                          <span className="text-xs text-fg-muted">/{assignment.points}</span>
                         </span>
                       ) : <span className="text-fg-subtle">—</span>}
                     </td>
-                  )}
-                  <td className="py-2.5 pr-3 text-right tabular-nums">
-                    {r.grade !== null ? <span className="font-semibold text-fg">{r.grade}<span className="font-normal text-fg-muted">/{assignment.points}</span></span> : <span className="text-fg-subtle">—</span>}
-                  </td>
-                  <td className="py-2.5">
-                    <div className="flex justify-end gap-1.5">
-                      {assignment.due_at && r.status !== "returned" && (
-                        <button type="button" data-ripple onClick={() => setExtending(r)}
-                          aria-label={`${r.extension_due_at ? "Change the extension for" : "Give more time to"} ${r.student.full_name || r.student.email}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-overlay"
-                          title={r.extension_due_at ? "Change or remove this student's extension" : "Give this student more time"}>
-                          <CalendarClock size={12} aria-hidden="true" /> {r.extension_due_at ? "Extended" : "Extend"}
-                        </button>
-                      )}
-                      {r.lab_id && (
-                        <a href={workspaceHref(r.lab_id)} target="_blank" rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-overlay"
-                          title="Open the student's lab in the workspace (read-only)">
-                          <ExternalLink size={12} aria-hidden="true" /> Lab
-                        </a>
-                      )}
-                      {(r.status === "submitted" || r.status === "returned") && (
-                        <button type="button" onClick={() => setReviewing(r)}
-                          className={"inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium " +
-                            (r.status === "submitted"
-                              ? "border-accent bg-accent text-white hover:opacity-90"
-                              : "border-line text-fg hover:bg-overlay")}>
-                          {r.status === "submitted" ? <CheckCircle2 size={12} aria-hidden="true" /> : <Pencil size={12} aria-hidden="true" />}
-                          {r.status === "submitted" ? "Grade" : "Regrade"}
-                        </button>
-                      )}
-                    </div>
+                    <td className="py-3 pr-4 sm:pr-5">
+                      <div className="flex justify-end gap-1.5">
+                        {assignment.due_at && r.status !== "returned" && (
+                          <button type="button" data-ripple onClick={() => setExtending(r)} className={ROW_BTN}
+                            aria-label={`${r.extension_due_at ? "Change the extension for" : "Give more time to"} ${name}`}
+                            title={r.extension_due_at ? "Change or remove this student's extension" : "Give this student more time"}>
+                            <CalendarClock size={12} aria-hidden="true" />
+                            <span className="hidden lg:inline">{r.extension_due_at ? "Extended" : "Extend"}</span>
+                          </button>
+                        )}
+                        {r.lab_id && (
+                          <a href={workspaceHref(r.lab_id)} target="_blank" rel="noreferrer" data-ripple className={ROW_BTN}
+                            aria-label={`Open ${name}'s lab`} title="Open the student's lab in the workspace (read-only)">
+                            <ExternalLink size={12} aria-hidden="true" /> <span className="hidden lg:inline">Lab</span>
+                          </a>
+                        )}
+                        {(r.status === "submitted" || r.status === "returned") && (
+                          <button type="button" data-ripple onClick={() => setReviewing(r)}
+                            className={r.status === "submitted"
+                              ? "inline-flex items-center gap-1 rounded-md border border-accent bg-accent px-2.5 py-1 text-xs font-semibold text-white hover:bg-accent-strong"
+                              : ROW_BTN}>
+                            {r.status === "submitted" ? <CheckCircle2 size={12} aria-hidden="true" /> : <Pencil size={12} aria-hidden="true" />}
+                            {r.status === "submitted" ? "Grade" : "Regrade"}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {shown.length === 0 && (
+                <tr>
+                  <td colSpan={hasChecks ? 6 : 5} className="py-10 text-center text-sm text-fg-muted">
+                    {q ? <>No students match “{query}”.</> : filter === "review" ? "Nothing waiting for a grade." : "Nothing here."}
                   </td>
                 </tr>
-              ))}
-              {shown.length === 0 && (
-                <tr><td colSpan={assignment.checks.length > 0 ? 6 : 5} className="py-8 text-center text-sm text-fg-muted">Nothing here.</td></tr>
               )}
             </tbody>
           </table>
@@ -577,27 +827,31 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
       )}
 
       {reviewing && (
-        <GradeDialog assignment={assignment} submission={reviewing} onClose={() => setReviewing(null)}
-          onChecked={(updated) => {
-            setRows((list) => (list ?? []).map((r) => (r.student.id === updated.student.id ? updated : r)));
-            setReviewing(updated);
-          }}
-          onReturned={(updated) => {
-            setRows((list) => (list ?? []).map((r) => (r.student.id === updated.student.id ? updated : r)));
-            setReviewing(null);
+        <GradeDialog key={reviewing.student.id} assignment={assignment} submission={reviewing}
+          queue={queue.filter((r) => r.student.id !== reviewing.student.id)}
+          onClose={() => setReviewing(null)}
+          onChecked={(updated) => { replace(updated); setReviewing(updated); }}
+          onReturned={(updated, next) => {
+            replace(updated);
+            setReviewing(next);
             onChanged();
-          }} />
+          }}
+          onSkip={(next) => setReviewing(next)} />
       )}
     </section>
   );
 }
 
-function GradeDialog({ assignment, submission, onClose, onReturned, onChecked }: {
+function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChecked, onSkip }: {
   assignment: Assignment;
   submission: Submission;
+  /** Other work waiting for a grade, oldest first. */
+  queue: Submission[];
   onClose: () => void;
-  onReturned: (s: Submission) => void;
+  /** With the next work to grade when the instructor goes on to it. */
+  onReturned: (s: Submission, next: Submission | null) => void;
   onChecked: (s: Submission) => void;
+  onSkip: (next: Submission) => void;
 }) {
   // Not graded yet: start from the grade the checks suggest.
   const [grade, setGrade] = useState(
@@ -606,8 +860,11 @@ function GradeDialog({ assignment, submission, onClose, onReturned, onChecked }:
   const [checking, setChecking] = useState(false);
   const [feedback, setFeedback] = useState(submission.feedback);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"return" | "next" | null>(null);
   const name = submission.student.full_name || submission.student.email;
+  const next = queue[0] ?? null;
+  const value = grade.trim() === "" ? null : Number(grade);
+  const pct = value !== null && Number.isFinite(value) ? percentOf(Math.max(0, Math.min(value, assignment.points)), assignment.points) : null;
 
   async function recheck() {
     setChecking(true);
@@ -623,80 +880,137 @@ function GradeDialog({ assignment, submission, onClose, onReturned, onChecked }:
     }
   }
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const value = grade.trim() === "" ? null : Number(grade);
+  async function save(andNext: boolean) {
     if (value !== null && (!Number.isInteger(value) || value < 0 || value > assignment.points)) {
       setErrors({ grade: `Enter a whole number from 0 to ${assignment.points}, or leave it empty.` });
       return;
     }
-    setBusy(true);
+    setBusy(andNext ? "next" : "return");
     setErrors({});
     try {
-      onReturned(await returnSubmission(assignment.id, submission.student.id, { grade: value, feedback }));
+      const updated = await returnSubmission(assignment.id, submission.student.id, { grade: value, feedback });
+      onReturned(updated, andNext ? next : null);
     } catch (err) {
       const fields = fieldErrors(err);
       setErrors(Object.keys(fields).length ? fields : { form: errorText(err) });
-      setBusy(false);
+      setBusy(null);
     }
   }
 
+  const quick = [
+    ...(submission.suggested_grade !== null ? [{ label: `Checks: ${submission.suggested_grade}`, value: submission.suggested_grade }] : []),
+    { label: `Full: ${assignment.points}`, value: assignment.points },
+    { label: "0", value: 0 },
+  ];
+
   return (
-    <DialogFrame title={`Grade ${name}`} icon={CheckCircle2} onClose={onClose} onSubmit={submit} wide
+    <DialogFrame title={`Grade ${assignment.title}`} icon={CheckCircle2} onClose={onClose} wide="xl"
+      onSubmit={(e) => { e.preventDefault(); void save(false); }}
       submit={
-        <button type="submit" disabled={busy}
-          className="rounded-md border border-accent bg-accent px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60">
-          {busy ? "Returning…" : "Return to student"}
-        </button>
-      }>
-      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-overlay px-3 py-2 text-xs text-fg-muted">
-        <StateChip state={submission.state} late={submission.late} />
-        <span>Turned in {formatWhen(submission.submitted_at)}</span>
-        {submission.lab_id && (
-          <a href={workspaceHref(submission.lab_id)} target="_blank" rel="noreferrer"
-            className="ml-auto inline-flex items-center gap-1 font-medium text-accent hover:underline">
-            <ExternalLink size={12} aria-hidden="true" /> Open their lab
-          </a>
-        )}
-      </div>
-      {assignment.checks.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <span className={LABEL + " flex-1"}>Automatic checks</span>
-            <button type="button" onClick={() => void recheck()} disabled={checking}
-              className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-overlay disabled:opacity-60">
-              <RefreshCw size={12} className={checking ? "animate-spin" : ""} aria-hidden="true" />
-              {checking ? "Checking…" : submission.checked_at ? "Run again" : "Run checks"}
-            </button>
-          </div>
-          {submission.checked_at
-            ? <CheckResults assignment={assignment} submission={submission} devices={assignment.starter_devices} />
-            : <p className="text-xs text-fg-muted">The checks haven&apos;t run on this lab yet.</p>}
-        </div>
-      )}
-      <label className="flex flex-col gap-1">
-        <span className={LABEL}>Grade (out of {assignment.points})</span>
-        <div className="flex items-center gap-2">
-          <input type="number" min={0} max={assignment.points} value={grade} autoFocus
-            onChange={(e) => { setGrade(e.target.value); setErrors({}); }} className={FIELD + " w-28 text-lg font-semibold tabular-nums"}
-            aria-invalid={errors.grade ? true : undefined} />
-          <span className="text-sm text-fg-muted">/ {assignment.points}</span>
-          {submission.suggested_grade !== null && (
-            <button type="button" onClick={() => setGrade(String(submission.suggested_grade))}
-              className="ml-auto text-xs text-accent hover:underline"
-              title="The checks' points scaled to the assignment's points">
-              Checks suggest {submission.suggested_grade}
+        <>
+          {next && (
+            <button type="button" onClick={() => onSkip(next)} disabled={busy !== null}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-fg-muted hover:bg-overlay hover:text-fg disabled:opacity-60">
+              <SkipForward size={12} aria-hidden="true" /> Skip
             </button>
           )}
+          <button type="submit" disabled={busy !== null} data-ripple
+            className={"rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60 " +
+              (next ? "border-line bg-surface text-fg hover:bg-overlay" : "border-accent bg-accent text-white hover:bg-accent-strong")}>
+            {busy === "return" ? "Returning…" : "Return to student"}
+          </button>
+          {next && (
+            <button type="button" onClick={() => void save(true)} disabled={busy !== null} data-ripple
+              className="inline-flex items-center gap-1 rounded-md border border-accent bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60">
+              {busy === "next" ? "Returning…" : <>Return &amp; next <ChevronRight size={12} aria-hidden="true" /></>}
+            </button>
+          )}
+        </>
+      }>
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-overlay/50 px-3 py-2.5">
+        <Avatar name={name} size="lg" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold text-fg">{name}</div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-fg-muted">
+            <StateChip state={submission.state} late={submission.late} />
+            <span>Turned in {formatWhen(submission.submitted_at)}</span>
+          </div>
         </div>
-        {errors.grade && <span role="alert" className="text-[11px] text-danger">{errors.grade}</span>}
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className={LABEL}>Feedback <span className="font-normal normal-case">(optional)</span></span>
-        <textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={5} maxLength={5000}
-          placeholder="What went well, what to fix. The student sees this with the grade."
-          className={FIELD + " resize-y"} />
-      </label>
+        <div className="flex items-center gap-2">
+          {queue.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-fg-muted" title="Other work waiting for a grade">
+              {queue.length} more to grade
+            </span>
+          )}
+          {submission.lab_id && (
+            <a href={workspaceHref(submission.lab_id)} target="_blank" rel="noreferrer" data-ripple
+              className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-1 text-xs font-medium text-fg hover:border-accent">
+              <ExternalLink size={12} aria-hidden="true" /> Open their lab
+            </a>
+          )}
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_14rem]">
+        <div className="min-w-0 space-y-2">
+          <div className="flex items-center gap-2">
+            <span className={LABEL + " flex-1"}>Automatic checks</span>
+            {assignment.checks.length > 0 && (
+              <button type="button" onClick={() => void recheck()} disabled={checking} data-ripple
+                className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-overlay disabled:opacity-60">
+                <RefreshCw size={12} className={checking ? "animate-spin" : ""} aria-hidden="true" />
+                {checking ? "Checking…" : submission.checked_at ? "Run again" : "Run checks"}
+              </button>
+            )}
+          </div>
+          {assignment.checks.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs text-fg-muted">
+              This assignment has no automatic checks. Open the lab to look at the student&apos;s work.
+            </p>
+          ) : submission.checked_at ? (
+            <div className="max-h-72 overflow-y-auto">
+              <CheckResults assignment={assignment} submission={submission} devices={assignment.starter_devices} />
+            </div>
+          ) : (
+            <p className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs text-fg-muted">
+              The checks haven&apos;t run on this lab yet.
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <label htmlFor="grade-input" className={LABEL}>Grade</label>
+          <div className="rounded-lg border border-line p-3">
+            <div className="flex items-baseline gap-1.5">
+              <input id="grade-input" type="number" min={0} max={assignment.points} value={grade} autoFocus
+                onChange={(e) => { setGrade(e.target.value); setErrors({}); }}
+                className={FIELD + " w-24 text-center text-xl font-semibold tabular-nums"}
+                aria-invalid={errors.grade ? true : undefined} />
+              <span className="text-sm text-fg-muted">/ {assignment.points}</span>
+              <span className={"ml-auto text-sm font-semibold tabular-nums " + scoreTone(pct)}>{pct === null ? "" : `${pct}%`}</span>
+            </div>
+            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-overlay">
+              <div className={"h-full rounded-full transition-all " + scoreBar(pct)} style={{ width: `${pct ?? 0}%` }} />
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-1">
+              {quick.map((q) => (
+                <button key={q.label} type="button" onClick={() => { setGrade(String(q.value)); setErrors({}); }}
+                  className={"rounded-full border px-2 py-0.5 text-[11px] transition-colors " +
+                    (grade === String(q.value) ? "border-accent bg-accent-subtle text-accent" : "border-line text-fg-muted hover:text-fg")}
+                  title={q.label.startsWith("Checks") ? "The checks' points scaled to the assignment's points" : undefined}>
+                  {q.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {errors.grade && <p role="alert" className="text-[11px] text-danger">{errors.grade}</p>}
+        </div>
+      </div>
+
+      <MarkdownField label={<>Feedback <span className="font-normal normal-case">(optional)</span></>}
+        value={feedback} onChange={setFeedback} rows={5} maxLength={5000}
+        placeholder="What went well, what to fix. The student sees this with the grade."
+        hint={<>Markdown works: lists, `code` and ``` configuration blocks.</>} />
       <p className="text-[11px] text-fg-muted">
         Returning hands the lab back: {name} sees the grade and feedback and can keep working and turn it in again.
       </p>

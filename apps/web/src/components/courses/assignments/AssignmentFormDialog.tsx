@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ClipboardList, Pencil } from "lucide-react";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
+import { MarkdownField } from "@/components/ui/Markdown";
 import {
   createAssignment, fromLocalInput, toLocalInput, updateAssignment,
   type Assignment, type AssignmentInput, type AssignmentStatus,
@@ -93,7 +94,7 @@ export function AssignmentFormDialog({ courseId, assignment, onSaved, onClose }:
       icon={editing ? Pencil : ClipboardList}
       onClose={onClose}
       onSubmit={(e) => { e.preventDefault(); void save(editing ? undefined : "draft"); }}
-      wide
+      wide="xl"
       submit={
         <>
           {(editing && !draft) ? (
@@ -121,12 +122,9 @@ export function AssignmentFormDialog({ courseId, assignment, onSaved, onClose }:
         {errors.title && <span role="alert" className="text-[11px] text-danger">{errors.title}</span>}
       </label>
 
-      <label className="flex flex-col gap-1">
-        <span className={LABEL}>Instructions <span className="font-normal normal-case">(optional)</span></span>
-        <textarea value={form.instructions} onChange={set("instructions")} rows={5}
-          placeholder={"What students should build or configure, and how you'll check it.\ne.g. Bring up OSPF area 0 on R1–R3 so PC1 can ping PC2."}
-          className={FIELD + " resize-y"} />
-      </label>
+      <MarkdownField label={<>Instructions <span className="font-normal normal-case">(optional)</span></>}
+        value={form.instructions} onChange={(instructions) => setForm((f) => ({ ...f, instructions }))} rows={8}
+        placeholder={"What students should build or configure, and how you'll check it.\n\n## Tasks\n1. Bring up OSPF area 0 on R1–R3\n2. Make PC1 ping PC2"} />
 
       <label className="flex flex-col gap-1">
         <span className={LABEL}>Starting lab</span>
