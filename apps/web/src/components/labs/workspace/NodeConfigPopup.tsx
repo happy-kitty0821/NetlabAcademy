@@ -79,7 +79,7 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
 
   const model = node.data.catalogId === "cisco-server" ? "Server"
     : node.data.catalogId === "cisco-cucm" ? "CUCM" : isPhone ? "IP Phone"
-    : isHost ? "PC / Host" : node.data.catalogId === "cisco-9500" ? "Multilayer Switch"
+    : isHost ? "PC / Host" : (node.data.catalogId === "cisco-9500" || node.data.catalogId === "cisco-9300") ? "Multilayer Switch"
     : node.data.model === "switch" ? "Switch" : "Router";
 
   return (

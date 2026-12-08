@@ -41,6 +41,32 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
     ],
     planned: ["Routed port-channels", "OSPF"],
   },
+  "cisco-9300": {
+    supported: [
+      "Everything the 9500 does: VLANs, trunks, Rapid PVST+, EtherChannel, port security, ip routing, routed ports, DHCP server and relay",
+      "48 x 1G access ports (Gi1/0/1-48) and an 8 x 10G network module (Te1/1/1-8)",
+      "IP phones with a voice VLAN on the access ports",
+      "Shows as C9300-48P in CDP, IOS-XE show version",
+    ],
+    planned: ["PoE power budget (show power inline)", "Switch stacking", "OSPF"],
+  },
+  "cisco-isr4331": {
+    supported: [
+      "Everything the 2911 does: subinterfaces, static routes, DHCP, CME call server, SIP trunks",
+      "Three onboard gigabit ports (Gi0/0/0-2)",
+      "IOS-XE show version, bootflash:, ROM monitor password recovery",
+    ],
+    planned: ["OSPF", "NAT", "Access lists"],
+  },
+  "cisco-asr1001x": {
+    supported: [
+      "Subinterfaces, static routes, DHCP server and relay, CDP, LLDP",
+      "Six 1G (Gi0/0/0-5) and two 10G (Te0/0/0-1) ports",
+      "SIP trunks (dial-peer voice, voice service voip); no CME, as on the real router",
+      "IOS-XE show version, bootflash:, ROM monitor password recovery",
+    ],
+    planned: ["OSPF", "BGP", "NAT", "Access lists"],
+  },
   "cisco-2911": {
     supported: [
       "Interfaces and subinterfaces (router-on-a-stick)", "Connected and static routes",

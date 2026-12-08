@@ -7,8 +7,8 @@ import { DeviceTile, type DeviceKind } from "@/components/labs/FlowNodes";
 
 const CATEGORIES = [
   { label: "End Devices", ids: ["cisco-pc", "cisco-laptop", "cisco-server", "cisco-cucm", "ip-phone"] },
-  { label: "Switches",    ids: ["cisco-2960", "cisco-9500"] },
-  { label: "Routers",     ids: ["cisco-2911"] },
+  { label: "Switches",    ids: ["cisco-2960", "cisco-9300", "cisco-9500"] },
+  { label: "Routers",     ids: ["cisco-2911", "cisco-isr4331", "cisco-asr1001x"] },
 ];
 
 /** Left-hand device list; devices are dragged from here onto the canvas. */

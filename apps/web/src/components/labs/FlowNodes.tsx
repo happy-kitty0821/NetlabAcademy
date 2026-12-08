@@ -371,5 +371,8 @@ export const nodeTypes = {
   "ip-phone":     PhoneNode,
   "cisco-2960":   Switch2960Node,
   "cisco-9500":   Switch9500Node,
+  "cisco-9300":   Switch9500Node,     // same tile: a multilayer switch
   "cisco-2911":   Router2911Node,
+  "cisco-isr4331":  Router2911Node,   // same tile: a router
+  "cisco-asr1001x": Router2911Node,
 } as const;
