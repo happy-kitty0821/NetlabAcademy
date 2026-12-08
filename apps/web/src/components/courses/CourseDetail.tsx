@@ -7,13 +7,13 @@
  * and the students.  Its students see the course and can leave it.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  Archive, ArchiveRestore, ArrowLeft, BookOpen, Check, Copy, KeyRound,
-  Link2, LogOut, Mail, Pencil, RefreshCw, Search, ShieldCheck, Table2, Trash2, UserMinus,
-  UserPlus, UserRound, Users,
+  AlertTriangle, Archive, ArchiveRestore, ArrowLeft, BookOpen, Check, CheckCircle2, ChevronRight, Copy, KeyRound,
+  Link2, LogOut, Mail, MoreHorizontal, Pencil, RefreshCw, Search, ShieldCheck, Table2, Trash2, UserMinus,
+  UserPlus, UserRound, Users, X, type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -42,6 +42,18 @@ export function CourseDetail() {
   const [notice, setNotice] = useState<Notice>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Managers see the course in two tabs; "#students" in the address opens the second.
+  const [tab, setTab] = useState<"overview" | "students">("overview");
+
+  useEffect(() => {
+    if (window.location.hash === "#students") setTab("students");
+  }, []);
+
+  function showTab(next: "overview" | "students") {
+    setTab(next);
+    const { pathname, search } = window.location;
+    window.history.replaceState(null, "", next === "students" ? `${pathname}${search}#students` : `${pathname}${search}`);
+  }
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -164,117 +176,228 @@ export function CourseDetail() {
     }
   }
 
+  const joinOpen = course.join_enabled && !archived;
+
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      <Link href={backHref} className="inline-flex items-center gap-1 text-xs text-fg-muted hover:text-fg">
-        <ArrowLeft size={13} aria-hidden="true" /> {backLabel}
-      </Link>
+    <div className="mx-auto max-w-6xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+          <Link href={backHref} className="inline-flex items-center gap-1 hover:text-fg">
+            <ArrowLeft size={13} aria-hidden="true" /> {backLabel}
+          </Link>
+          <ChevronRight size={12} className="text-fg-subtle" aria-hidden="true" />
+          <span className="truncate font-medium text-fg" aria-current="page">{label}</span>
+        </nav>
+        {viaAdmin && (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-1 text-[11px] text-fg-muted">
+            <ShieldCheck size={12} className="text-accent" aria-hidden="true" /> Managing as an administrator
+          </span>
+        )}
+      </div>
 
       {/* Header */}
       <section className="overflow-hidden rounded-xl border border-line bg-panel">
-        <CourseBanner course={course} className="h-20" />
-        <div className="flex flex-col gap-4 p-5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
-              {course.code && <span className="font-mono text-accent">{course.code}</span>}
-              {archived && (
-                <span className="inline-flex items-center gap-1 rounded bg-overlay px-1.5 py-0.5 normal-case">
-                  <Archive size={10} aria-hidden="true" /> Archived
+        <CourseBanner course={course} className="h-24 sm:h-28" />
+        <div className="flex flex-col gap-4 px-5 pb-5 pt-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {course.code && (
+                <span className="rounded-md bg-accent-subtle px-2 py-0.5 font-mono text-xs font-semibold text-accent">
+                  {course.code}
+                </span>
+              )}
+              {archived ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-overlay px-2 py-0.5 text-xs font-medium text-fg-muted">
+                  <Archive size={11} aria-hidden="true" /> Archived
+                </span>
+              ) : course.can_manage && (
+                <span className={"inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium " +
+                  (joinOpen ? "bg-ok/10 text-ok" : "bg-warn/10 text-warn")}>
+                  <span className={"size-1.5 rounded-full " + (joinOpen ? "bg-ok" : "bg-warn")} aria-hidden="true" />
+                  {joinOpen ? "Open for joining" : "Joining closed"}
                 </span>
               )}
             </div>
-            <h1 className="text-xl font-semibold text-fg">{course.name}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-fg">{course.name}</h1>
             {course.description && (
-              <p className="max-w-2xl whitespace-pre-line text-sm text-fg-muted">{course.description}</p>
-            )}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-fg-muted">
-              <span className="inline-flex items-center gap-1.5">
-                <UserRound size={12} aria-hidden="true" />
-                {course.instructor.full_name || course.instructor.email}
-                {!course.can_manage && (
-                  <a href={`mailto:${course.instructor.email}`} className="inline-flex items-center gap-1 text-accent hover:underline">
-                    <Mail size={11} aria-hidden="true" /> Email
-                  </a>
-                )}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Users size={12} aria-hidden="true" />
-                {course.student_count} {course.student_count === 1 ? "student" : "students"}
-              </span>
-              <span>
-                {course.joined_at ? `Joined ${formatDate(course.joined_at)}` : `Created ${formatDate(course.created_at)}`}
-              </span>
-            </div>
-            {viaAdmin && (
-              <p className="inline-flex items-center gap-1.5 pt-1 text-[11px] text-fg-subtle">
-                <ShieldCheck size={12} aria-hidden="true" /> You&apos;re managing this course as an administrator.
-              </p>
+              <p className="max-w-3xl whitespace-pre-line text-sm leading-relaxed text-fg-muted">{course.description}</p>
             )}
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {course.can_manage ? (
               <>
                 <Button as="a" size="sm" href={`/courses/${course.id}/gradebook`} data-ripple
                   onClick={(e) => { e.preventDefault(); router.push(`/courses/${course.id}/gradebook`); }}>
                   <Table2 size={13} aria-hidden="true" /> Gradebook
                 </Button>
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
+                <Button size="sm" variant="secondary" data-ripple disabled={busy} onClick={() => setEditing(true)}>
                   <Pencil size={13} aria-hidden="true" /> Edit
                 </Button>
-                {archived ? (
-                  <Button size="sm" variant="secondary" disabled={busy}
-                    onClick={() => void patch({ status: "active" }, "Course restored.")}>
-                    <ArchiveRestore size={13} aria-hidden="true" /> Restore
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void archive()}>
-                    <Archive size={13} aria-hidden="true" /> Archive
-                  </Button>
-                )}
-                <Button size="sm" variant="danger" disabled={busy} onClick={() => void remove()}>
-                  <Trash2 size={13} aria-hidden="true" /> Delete
-                </Button>
+                <MoreMenu label={`More actions for ${label}`} disabled={busy} items={[
+                  archived
+                    ? { label: "Restore course", icon: ArchiveRestore,
+                        run: () => void patch({ status: "active" }, "Course restored.") }
+                    : { label: "Archive course", icon: Archive, run: () => void archive() },
+                  { label: "Delete course", icon: Trash2, run: () => void remove(), danger: true },
+                ]} />
               </>
             ) : (
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => void leave()}>
+              <Button size="sm" variant="secondary" data-ripple disabled={busy} onClick={() => void leave()}>
                 <LogOut size={13} aria-hidden="true" /> Leave course
               </Button>
             )}
           </div>
         </div>
+
+        <dl className="grid grid-cols-2 border-t border-line sm:grid-cols-4">
+          <Fact label="Instructor" className="col-span-2 sm:col-span-1">
+            <span className="flex min-w-0 items-center gap-2">
+              <span aria-hidden="true"
+                className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-[10px] font-semibold text-accent">
+                {initials(course.instructor.full_name, course.instructor.email)}
+              </span>
+              <span className="truncate">{course.instructor.full_name || course.instructor.email}</span>
+              {!course.can_manage && (
+                <a href={`mailto:${course.instructor.email}`} aria-label={`Email ${course.instructor.full_name || "the instructor"}`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded p-1 text-accent hover:bg-accent-subtle">
+                  <Mail size={13} aria-hidden="true" />
+                </a>
+              )}
+            </span>
+          </Fact>
+          <Fact label="Students">
+            <span className="tabular-nums">{course.student_count}</span>
+          </Fact>
+          <Fact label={course.joined_at ? "You joined" : "Created"}>
+            {formatDate(course.joined_at ?? course.created_at)}
+          </Fact>
+          <Fact label="Last updated">{formatDate(course.updated_at)}</Fact>
+        </dl>
       </section>
 
       {notice && (
         <div role={notice.kind === "error" ? "alert" : "status"}
-          className={"rounded-md border px-3 py-2 text-sm " +
-            (notice.kind === "error" ? "border-danger bg-danger/5 text-danger" : "border-ok bg-ok/5 text-ok")}>
-          {notice.text}
+          className={"flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm " +
+            (notice.kind === "error" ? "border-danger/30 bg-danger/5 text-danger" : "border-ok/30 bg-ok/5 text-ok")}>
+          {notice.kind === "error"
+            ? <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+            : <CheckCircle2 size={15} className="mt-0.5 shrink-0" aria-hidden="true" />}
+          <span className="flex-1">{notice.text}</span>
+          <button onClick={() => setNotice(null)} aria-label="Dismiss" className="rounded p-0.5 hover:bg-overlay">
+            <X size={13} />
+          </button>
         </div>
       )}
 
       {course.can_manage ? (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[1fr_19rem]">
-          <div className="min-w-0 space-y-4">
-            <Announcements course={course} />
-            <AssignmentsSection course={course} />
-            <Roster course={course} onCountChange={(n) => setCourse((c) => (c ? { ...c, student_count: n } : c))} />
-          </div>
-          <JoinCodePanel course={course} busy={busy}
-            onChange={(c) => setCourse(c)}
-            onToggle={(on) => void patch({ join_enabled: on },
-              on ? "Students can join with the code again." : "Joining is closed. The code no longer works.")} />
-        </div>
-      ) : (
         <>
+          <div role="tablist" aria-label="Course sections" className="flex gap-1 border-b border-line"
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              const next = tab === "overview" ? "students" : "overview";
+              showTab(next);
+              document.getElementById(`course-tab-${next}`)?.focus();
+            }}>
+            {([["overview", "Overview", undefined], ["students", "Students", course.student_count]] as const).map(([id, text, n]) => {
+              const on = tab === id;
+              return (
+                <button key={id} id={`course-tab-${id}`} role="tab" type="button" aria-selected={on}
+                  aria-controls={`course-panel-${id}`} tabIndex={on ? 0 : -1} data-ripple onClick={() => showTab(id)}
+                  className={"relative flex items-center gap-1.5 px-3 py-2.5 text-sm transition-colors " +
+                    (on ? "font-semibold text-fg" : "text-fg-muted hover:text-fg")}>
+                  {text}
+                  {n !== undefined && (
+                    <span className={"rounded-full px-1.5 py-px text-[11px] font-medium tabular-nums " +
+                      (on ? "bg-accent-subtle text-accent" : "bg-overlay text-fg-muted")}>{n}</span>
+                  )}
+                  {on && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent" aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem]">
+            <div id={`course-panel-${tab}`} role="tabpanel" aria-labelledby={`course-tab-${tab}`} className="min-w-0 space-y-5">
+              {tab === "overview" ? (
+                <>
+                  <Announcements course={course} />
+                  <AssignmentsSection course={course} />
+                </>
+              ) : (
+                <Roster course={course} onCountChange={(n) => setCourse((c) => (c ? { ...c, student_count: n } : c))} />
+              )}
+            </div>
+            <div className="space-y-5 lg:sticky lg:top-4">
+              <JoinCodePanel course={course} busy={busy}
+                onChange={(c) => setCourse(c)}
+                onToggle={(on) => void patch({ join_enabled: on },
+                  on ? "Students can join with the code again." : "Joining is closed. The code no longer works.")} />
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="space-y-5">
           <Announcements course={course} />
           <AssignmentsSection course={course} />
-        </>
+        </div>
       )}
 
       {editing && (
         <CourseFormDialog course={course} onClose={() => setEditing(false)}
           onSaved={(c) => { setCourse(c); setEditing(false); setNotice({ kind: "ok", text: "Course updated." }); }} />
+      )}
+    </div>
+  );
+}
+
+/** One fact in the strip under the course header. */
+function Fact({ label, className = "", children }: { label: string; className?: string; children: React.ReactNode }) {
+  return (
+    <div className={"min-w-0 border-line px-5 py-3 [&:not(:first-child)]:border-t sm:[&:not(:first-child)]:border-l sm:[&:not(:first-child)]:border-t-0 " + className}>
+      <dt className="text-[11px] font-medium uppercase tracking-wide text-fg-subtle">{label}</dt>
+      <dd className="mt-1 text-sm font-medium text-fg">{children}</dd>
+    </div>
+  );
+}
+
+/** "⋯" button with a short menu of less common actions. */
+function MoreMenu({ label, disabled, items }: {
+  label: string;
+  disabled?: boolean;
+  items: { label: string; icon: LucideIcon; run: () => void; danger?: boolean }[];
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative">
+      <Button size="sm" variant="secondary" data-ripple disabled={disabled} onClick={() => setOpen((o) => !o)}
+        aria-label={label} aria-haspopup="menu" aria-expanded={open} title="More actions">
+        <MoreHorizontal size={14} aria-hidden="true" />
+      </Button>
+      {open && (
+        <div role="menu" className="auth-alert absolute right-0 top-full z-20 mt-1 w-44 rounded-md border border-line bg-panel py-1 shadow-lg">
+          {items.map(({ label: text, icon: Icon, run, danger }) => (
+            <button key={text} role="menuitem" type="button" onClick={() => { setOpen(false); run(); }}
+              className={"flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-overlay " +
+                (danger ? "text-danger" : "text-fg")}>
+              <Icon size={13} aria-hidden="true" /> {text}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -476,24 +599,24 @@ function Roster({ course, onCountChange }: { course: Course; onCountChange: (n: 
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-line bg-panel p-4" aria-labelledby="roster-title">
-      <div className="flex flex-wrap items-center gap-2">
+    <section className="overflow-hidden rounded-xl border border-line bg-panel" aria-labelledby="roster-title">
+      <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
         <Users size={14} className="text-accent" aria-hidden="true" />
         <h2 id="roster-title" className="flex-1 text-sm font-semibold text-fg">
           Students{members ? <span className="ml-1.5 font-normal text-fg-muted">{members.length}</span> : null}
         </h2>
-        {members && members.length > 5 && (
-          <label className="relative">
+        {members && members.length > 0 && (
+          <label className="relative w-full sm:w-56">
             <span className="sr-only">Search students</span>
-            <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search"
-              className="w-40 rounded-md border border-line bg-panel py-1 pl-6 pr-2 text-xs text-fg outline-none focus:border-accent" />
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search students"
+              className="w-full rounded-md border border-line bg-panel py-1.5 pl-8 pr-2 text-xs text-fg outline-none focus:border-accent" />
           </label>
         )}
       </div>
 
       {!archived && (
-        <form onSubmit={add} className="flex flex-col gap-1" noValidate>
+        <form onSubmit={add} className="space-y-1.5 border-b border-line bg-overlay/40 px-4 py-3" noValidate>
           <div className="flex gap-2">
             <label className="relative flex-1">
               <span className="sr-only">Student email</span>
@@ -502,7 +625,7 @@ function Roster({ course, onCountChange }: { course: Course; onCountChange: (n: 
                 placeholder="Add a student by email" aria-invalid={addError ? true : undefined}
                 className="w-full rounded-md border border-line bg-panel py-1.5 pl-8 pr-2 text-[13px] text-fg outline-none focus:border-accent aria-[invalid=true]:border-danger" />
             </label>
-            <Button type="submit" size="sm" disabled={!email.trim() || adding} loading={adding}>Add</Button>
+            <Button type="submit" size="sm" data-ripple disabled={!email.trim() || adding} loading={adding}>Add</Button>
           </div>
           {addError && <p role="alert" className="text-[11px] text-danger">{addError}</p>}
           {notice && !addError && <p role="status" className="text-[11px] text-ok">{notice}</p>}
@@ -510,52 +633,74 @@ function Roster({ course, onCountChange }: { course: Course; onCountChange: (n: 
       )}
 
       {loadError ? (
-        <p role="alert" className="py-6 text-center text-sm text-danger">
+        <p role="alert" className="px-4 py-8 text-center text-sm text-danger">
           {loadError} <button className="underline" onClick={() => void load()}>Retry</button>
         </p>
       ) : members === null ? (
-        <div className="space-y-2" aria-busy="true">
-          {[0, 1, 2].map((i) => <div key={i} className="h-10 animate-pulse rounded-md bg-overlay" />)}
+        <div className="space-y-3 px-4 py-4" aria-busy="true">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-3">
+              <span className="size-8 animate-pulse rounded-full bg-overlay" />
+              <span className="h-3 w-1/3 animate-pulse rounded bg-overlay" />
+            </div>
+          ))}
         </div>
       ) : members.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-line px-4 py-8 text-center">
+        <div className="flex flex-col items-center gap-2 px-4 py-12 text-center">
+          <span className="flex size-10 items-center justify-center rounded-full bg-overlay text-fg-subtle" aria-hidden="true">
+            <Users size={18} />
+          </span>
           <p className="text-sm font-medium text-fg">No students yet</p>
-          <p className="mt-1 text-xs text-fg-muted">
+          <p className="text-xs text-fg-muted">
             {archived ? "This course is archived." : "Share the join code, or add students by email above."}
           </p>
         </div>
       ) : (
-        <ul className="divide-y divide-line">
-          {shown.map((m) => (
-            <li key={m.id} className="flex items-center gap-3 py-2">
-              <span aria-hidden="true"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-[11px] font-semibold text-accent">
-                {initials(m.full_name, m.email)}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 truncate text-sm font-medium text-fg">
-                  {m.full_name || m.email}
-                  {m.status !== "active" && (
-                    <span className="rounded bg-warn/10 px-1 text-[10px] font-medium capitalize text-warn">{m.status}</span>
-                  )}
+        <>
+          <div className="hidden grid-cols-[minmax(0,1fr)_9rem_10rem_2.5rem] gap-3 border-b border-line bg-overlay/60 px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-fg-muted sm:grid">
+            <span>Student</span>
+            <span>Joined</span>
+            <span>How</span>
+            <span className="sr-only">Remove</span>
+          </div>
+          <ul className="divide-y divide-line">
+            {shown.map((m) => (
+              <li key={m.id}
+                className="grid grid-cols-[minmax(0,1fr)_2.5rem] items-center gap-3 px-4 py-2.5 transition-colors hover:bg-overlay/50 sm:grid-cols-[minmax(0,1fr)_9rem_10rem_2.5rem]">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span aria-hidden="true"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-[11px] font-semibold text-accent">
+                    {initials(m.full_name, m.email)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-medium text-fg">{m.full_name || m.email}</span>
+                      {m.status !== "active" && (
+                        <span className="shrink-0 rounded bg-warn/10 px-1.5 text-[10px] font-medium capitalize text-warn">{m.status}</span>
+                      )}
+                    </div>
+                    {m.full_name && <div className="truncate text-xs text-fg-muted">{m.email}</div>}
+                    <div className="text-[11px] text-fg-subtle sm:hidden">
+                      Joined {formatDate(m.joined_at)} · {m.added_by ? `added by ${m.added_by}` : "with the code"}
+                    </div>
+                  </div>
                 </div>
-                <div className="truncate text-xs text-fg-muted">{m.email}</div>
-              </div>
-              <div className="hidden text-right text-[11px] text-fg-muted sm:block">
-                <div>{formatDate(m.joined_at)}</div>
-                <div className="text-fg-subtle">{m.added_by ? `Added by ${m.added_by}` : "Joined with code"}</div>
-              </div>
-              <button type="button" onClick={() => void kick(m)} disabled={removing === m.id}
-                aria-label={`Remove ${m.full_name || m.email}`} title="Remove from course"
-                className="rounded-md p-1.5 text-fg-muted hover:bg-danger/10 hover:text-danger disabled:opacity-50">
-                <UserMinus size={14} />
-              </button>
-            </li>
-          ))}
-          {shown.length === 0 && (
-            <li className="py-6 text-center text-xs text-fg-muted">No students match “{query}”.</li>
-          )}
-        </ul>
+                <span className="hidden text-xs text-fg-muted sm:block">{formatDate(m.joined_at)}</span>
+                <span className="hidden truncate text-xs text-fg-muted sm:block" title={m.added_by ? `Added by ${m.added_by}` : undefined}>
+                  {m.added_by ? `Added by ${m.added_by}` : "Join code"}
+                </span>
+                <button type="button" onClick={() => void kick(m)} disabled={removing === m.id}
+                  aria-label={`Remove ${m.full_name || m.email}`} title="Remove from course"
+                  className="justify-self-end rounded-md p-1.5 text-fg-muted hover:bg-danger/10 hover:text-danger disabled:opacity-50">
+                  <UserMinus size={14} />
+                </button>
+              </li>
+            ))}
+            {shown.length === 0 && (
+              <li className="px-4 py-8 text-center text-xs text-fg-muted">No students match “{query}”.</li>
+            )}
+          </ul>
+        </>
       )}
     </section>
   );
