@@ -531,6 +531,7 @@ class SystemCommands:
         )
 
     def _cmd_show_running(self, tokens: list[str]) -> str:
+        from simulator_core.cli.ospf import insert_iface_lines, ospf_iface_lines, ospf_running_config
         device = self.simulation.topology.devices.get(self.device_id)
         if not device:
             return "% Device not found."
@@ -578,10 +579,12 @@ class SystemCommands:
             if iface.is_svi and not device.supports_svi:
                 continue
             lines.append("!")
-            lines += _iface_config_lines(device, name, iface, switch.stp if switch else None,
-                                         switch.port_security_config(name) if switch else None,
-                                         switch=switch)
+            block = _iface_config_lines(device, name, iface, switch.stp if switch else None,
+                                        switch.port_security_config(name) if switch else None,
+                                        switch=switch)
+            lines += insert_iface_lines(block, ospf_iface_lines(self._route_owner(), name))
         route_owner = self._route_owner()
+        lines += ospf_running_config(route_owner)
         if route_owner is not None and route_owner.routing_table.static_routes:
             lines.append("!")
             for r in route_owner.routing_table.static_routes:
@@ -629,9 +632,11 @@ class SystemCommands:
             "!",
         ]
         switch = self._get_switch()
-        lines += _iface_config_lines(device, matches[0], iface, switch.stp if switch else None,
-                                     switch.port_security_config(matches[0]) if switch else None,
-                                     switch=switch)
+        block = _iface_config_lines(device, matches[0], iface, switch.stp if switch else None,
+                                    switch.port_security_config(matches[0]) if switch else None,
+                                    switch=switch)
+        from simulator_core.cli.ospf import insert_iface_lines, ospf_iface_lines
+        lines += insert_iface_lines(block, ospf_iface_lines(self._route_owner(), matches[0]))
         lines += ["end"]
         return "\n".join(lines)
 

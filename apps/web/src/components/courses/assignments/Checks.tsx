@@ -17,7 +17,7 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Layers, Lightbulb, ListChecks, Network,
-  Pencil, Plus, Radar, Route, Share2, Terminal, Trash2, Waypoints, XCircle,
+  Pencil, Plus, Radar, Route, Router, Share2, Signpost, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -47,7 +47,13 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
   { value: "vlan", label: "VLAN", icon: Layers, models: ["switch"],
     hint: "A switch has (or doesn't have) a VLAN, with a name and access ports." },
   { value: "route", label: "Route", icon: Route, models: ["router", "switch"],
-    hint: "A route to a network is (or isn't) in the routing table: connected or static, via a next hop." },
+    hint: "A route to a network is (or isn't) in the routing table: connected, static or OSPF, via a next hop." },
+  { value: "ospf_neighbor", label: "OSPF peer", icon: Workflow, models: ["router", "switch"],
+    hint: "Two routers (or multilayer switches) have an OSPF adjacency: FULL, 2WAY, or either, on a port." },
+  { value: "ospf_interface", label: "OSPF port", icon: Signpost, models: ["router", "switch"],
+    hint: "A port runs OSPF in an area, with a cost, a DR/BDR role, passive, or a network type." },
+  { value: "ospf_router", label: "OSPF router", icon: Router, models: ["router", "switch"],
+    hint: "A device's OSPF router ID, and whether it is an area border router or AS boundary router." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
     hint: "A device sees another one by CDP (on a port), so they're cabled and up." },
   { value: "stp_root", label: "STP root", icon: GitFork, models: ["switch"],
@@ -69,6 +75,9 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   neighbor: [{ value: "present", label: "is seen" }, { value: "absent", label: "isn't seen" }],
   stp_root: [{ value: "root", label: "is the root" }, { value: "not_root", label: "isn't the root" }],
   dhcp: [{ value: "leased", label: "has a lease" }],
+  ospf_neighbor: [{ value: "present", label: "is adjacent" }, { value: "absent", label: "isn't adjacent" }],
+  ospf_interface: [{ value: "match", label: "matches" }],
+  ospf_router: [{ value: "match", label: "matches" }],
 };
 
 function kindIcon(kind?: CheckKind): LucideIcon {
@@ -324,6 +333,15 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     source: check?.source ?? "any",
     next_hop: check?.next_hop ?? "",
     neighbor: check?.neighbor ?? "",
+    state: check?.state ?? "full",
+    area: check?.area ?? "",
+    cost: check?.cost ? String(check.cost) : "",
+    role: check?.role ?? "",
+    passive: check?.passive ?? "",
+    network: check?.network ?? "",
+    router_id: check?.router_id ?? "",
+    abr: check?.abr ?? "",
+    asbr: check?.asbr ?? "",
     label: check?.label ?? "",
     hint: check?.hint ?? "",
     group: check?.group ?? "",
@@ -370,6 +388,20 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     route: { prefix: t("prefix"), source: form.source as AssignmentCheck["source"], next_hop: t("next_hop") },
     neighbor: { neighbor, interface: t("interface") },
     stp_root: { vlan: num("vlan") },
+    ospf_neighbor: { neighbor, interface: t("interface"), state: form.state as AssignmentCheck["state"] },
+    ospf_interface: {
+      interface: t("interface"),
+      area: t("area"),
+      cost: num("cost") ?? null,
+      role: form.role as AssignmentCheck["role"],
+      passive: form.passive as AssignmentCheck["passive"],
+      network: form.network as AssignmentCheck["network"],
+    },
+    ospf_router: {
+      router_id: t("router_id"),
+      abr: form.abr as AssignmentCheck["abr"],
+      asbr: form.asbr as AssignmentCheck["asbr"],
+    },
   };
   const group = form.group.split(/\s+/).filter(Boolean).join(" ");
   const draft: AssignmentCheck = {
@@ -566,6 +598,10 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                 <option value="any">Any</option>
                 <option value="connected">Connected</option>
                 <option value="static">Static</option>
+                <option value="ospf">OSPF (any type)</option>
+                <option value="ospf_intra">OSPF intra-area (O)</option>
+                <option value="ospf_inter">OSPF inter-area (O IA)</option>
+                <option value="ospf_external">OSPF external (O E1/E2)</option>
               </select>
             </Field>
             {!absent && (
@@ -586,6 +622,90 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
             </Field>
             <Field label="On the port" optional>
               <input value={form.interface} onChange={set("interface")} placeholder="Gi0/1" className={mono} />
+            </Field>
+          </div>
+        )}
+
+        {kind === "ospf_neighbor" && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Neighbor">
+              <select value={neighbor} onChange={set("neighbor")} className={FIELD}>
+                {neighbors.length === 0 && <option value="">No other router or switch</option>}
+                {neighbors.map((d) => <option key={d.id} value={d.id}>{d.hostname}</option>)}
+              </select>
+            </Field>
+            {!absent && (
+              <Field label="State">
+                <select value={form.state} onChange={set("state")} className={FIELD}>
+                  <option value="full">FULL</option>
+                  <option value="2way">2WAY (DROTHER pair)</option>
+                  <option value="any">FULL or 2WAY</option>
+                </select>
+              </Field>
+            )}
+            <Field label="On the port" optional>
+              <input value={form.interface} onChange={set("interface")} placeholder="Gi0/0" className={mono} />
+            </Field>
+          </div>
+        )}
+
+        {kind === "ospf_interface" && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Port">
+              <input value={form.interface} onChange={set("interface")} placeholder="Gi0/0 or Vlan10" className={mono}
+                required />
+            </Field>
+            <Field label="Area" optional>
+              <input value={form.area} onChange={set("area")} placeholder="0 or 0.0.0.1" className={mono} />
+            </Field>
+            <Field label="Cost" optional>
+              <input type="number" min={1} max={65535} value={form.cost} onChange={set("cost")}
+                className={FIELD + " tabular-nums"} />
+            </Field>
+            <Field label="Role" optional>
+              <select value={form.role} onChange={set("role")} className={FIELD}>
+                <option value="">Don&apos;t check</option>
+                <option value="DR">DR</option>
+                <option value="BDR">BDR</option>
+                <option value="DROTHER">DROTHER</option>
+                <option value="P2P">Point-to-point</option>
+              </select>
+            </Field>
+            <Field label="Passive" optional>
+              <select value={form.passive} onChange={set("passive")} className={FIELD}>
+                <option value="">Don&apos;t check</option>
+                <option value="yes">Passive</option>
+                <option value="no">Not passive</option>
+              </select>
+            </Field>
+            <Field label="Network type" optional>
+              <select value={form.network} onChange={set("network")} className={FIELD}>
+                <option value="">Don&apos;t check</option>
+                <option value="broadcast">Broadcast</option>
+                <option value="point-to-point">Point-to-point</option>
+              </select>
+            </Field>
+          </div>
+        )}
+
+        {kind === "ospf_router" && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Router ID" optional>
+              <input value={form.router_id} onChange={set("router_id")} placeholder="1.1.1.1" className={mono} />
+            </Field>
+            <Field label="Area border router" optional>
+              <select value={form.abr} onChange={set("abr")} className={FIELD}>
+                <option value="">Don&apos;t check</option>
+                <option value="yes">Is an ABR</option>
+                <option value="no">Isn&apos;t an ABR</option>
+              </select>
+            </Field>
+            <Field label="AS boundary router" optional>
+              <select value={form.asbr} onChange={set("asbr")} className={FIELD}>
+                <option value="">Don&apos;t check</option>
+                <option value="yes">Is an ASBR</option>
+                <option value="no">Isn&apos;t an ASBR</option>
+              </select>
             </Field>
           </div>
         )}

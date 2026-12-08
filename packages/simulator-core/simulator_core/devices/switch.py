@@ -1500,6 +1500,13 @@ class Switch(L3Switching):
                 self._mgmt_unblock(arp.sender_ip, arp.sender_mac)
             return frame.dst_mac == svi.mac
 
+        if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet) and frame.payload.ospf is not None):
+            # An OSPF hello for the SVI / routed port; the multicast is
+            # still flooded to the other routers in the VLAN.
+            from simulator_core.l3 import ospf
+            ospf.receive(self._sim, self, svi.name, frame.payload.src, frame.payload.ospf)
+            return False
         if frame.dst_mac.is_broadcast and self.supports_dhcp_server:
             # DHCP server or relay ("ip dhcp pool", "ip helper-address");
             # the broadcast is still flooded.

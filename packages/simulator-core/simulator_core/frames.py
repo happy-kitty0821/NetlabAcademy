@@ -394,10 +394,46 @@ class SipMessage:
         return f"SIP/2.0 {self.status} {reason} ({self.cseq}{sdp})"
 
 
+@dataclass(frozen=True)
+class OSPFHello:
+    """
+    An OSPFv2 Hello packet (IP protocol 89), sent every hello interval to
+    224.0.0.5 out of each OSPF interface that is not passive.
+
+    Neighbours only form when area, hello / dead intervals, the stub flag,
+    authentication and (on broadcast networks) the subnet mask agree.
+    ``neighbors`` lists the router IDs heard on the segment, which is how
+    a router sees itself in a neighbour's hello (two-way).  Area IDs and
+    router IDs are carried as integers / addresses, DR and BDR as the
+    interface addresses of those routers (0.0.0.0 for none).
+    """
+
+    router_id: IPv4Address
+    area: int
+    mask: IPv4Address
+    hello: int
+    dead: int
+    priority: int
+    dr: IPv4Address
+    bdr: IPv4Address
+    neighbors: tuple = ()
+    stub: bool = False              # E-bit clear: the area is a stub area
+    auth_type: int = 0              # 0 none, 1 plain text, 2 message digest
+    auth_key: str = ""
+    key_id: int = 0
+
+    @property
+    def summary(self) -> str:
+        area = str(IPv4Address(self.area)) if self.area > 255 else str(self.area)
+        dr = f", DR {self.dr}" if int(self.dr) else ""
+        bdr = f", BDR {self.bdr}" if int(self.bdr) else ""
+        return f"Hello from {self.router_id}, area {area}{dr}{bdr}"
+
+
 # Type alias for payloads carried inside an IPv4 packet.  DHCP, DNS and
 # syslog messages each stand for a UDP datagram carrying them.
 IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe,
-                    VoiceMessage, SipMessage]
+                    VoiceMessage, SipMessage, OSPFHello]
 
 
 @dataclass(frozen=True)
@@ -430,6 +466,7 @@ class IPv4Packet:
     PROTOCOL_ICMP: int = 1
     PROTOCOL_TCP: int = 6
     PROTOCOL_UDP: int = 17
+    PROTOCOL_OSPF: int = 89
 
     @property
     def dhcp(self) -> Optional[DHCPMessage]:
@@ -460,6 +497,11 @@ class IPv4Packet:
     def sip(self) -> Optional[SipMessage]:
         """The SIP message (a SIP trunk between call servers) this packet carries, if any."""
         return self.payload if isinstance(self.payload, SipMessage) else None
+
+    @property
+    def ospf(self) -> Optional[OSPFHello]:
+        """The OSPF hello this packet carries, if any."""
+        return self.payload if isinstance(self.payload, OSPFHello) else None
 
     @property
     def icmp(self) -> Optional[ICMPMessage]:

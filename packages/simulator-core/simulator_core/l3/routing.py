@@ -3,9 +3,10 @@ simulator_core.l3.routing
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 IPv4 routing table with longest-prefix match.
 
-Supports two route sources:
+Route sources:
   - CONNECTED: automatically created when an interface has an IP address.
   - STATIC:    manually added via CLI `ip route` command.
+  - OSPF:      installed by the OSPF process (l3/ospf.py) after each SPF run.
 
 Route selection: longest-prefix match wins. Ties broken by lower metric.
 
@@ -23,7 +24,7 @@ from typing import Optional
 class RouteSource(Enum):
     CONNECTED = auto()
     STATIC   = auto()
-    # Future: OSPF, BGP, etc.
+    OSPF     = auto()
 
 
 @dataclass
@@ -61,6 +62,14 @@ class RouteEntry:
     # Exit interface given in "ip route <net> <mask> <interface> [<next-hop>]".
     # None when the route names only a next hop.
     exit_interface: Optional[str] = None
+    # OSPF routes: "O", "O IA", "O E1" or "O E2"; the path cost; the
+    # process; the lab time the route was installed (for its age); the
+    # router that advertised it.
+    ospf_type: str = ""
+    ospf_cost: int = 0
+    ospf_process: int = 0
+    installed_at: float = 0.0
+    origin: Optional[IPv4Address] = None
 
     @property
     def prefix_length(self) -> int:

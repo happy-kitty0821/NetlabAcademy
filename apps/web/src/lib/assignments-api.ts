@@ -26,7 +26,19 @@ export type CheckKind =
   | "route"
   | "neighbor"
   | "stp_root"
-  | "dhcp";
+  | "dhcp"
+  | "ospf_neighbor"
+  | "ospf_interface"
+  | "ospf_router";
+
+export type RouteSource =
+  | "any"
+  | "connected"
+  | "static"
+  | "ospf"
+  | "ospf_intra"
+  | "ospf_inter"
+  | "ospf_external";
 
 /**
  * One automatic check.  The course's managers get every field; students
@@ -42,7 +54,8 @@ export interface AssignmentCheck {
   label: string;
   /**
    * ping: reach | fail; show: contains | absent; config, route, neighbor:
-   * present | absent; vlan: exists | absent; stp_root: root | not_root.
+   * present | absent; vlan: exists | absent; stp_root: root | not_root;
+   * ospf_neighbor: present | absent; ospf_interface, ospf_router: match.
    */
   expect?: string;
   /** Shown to the student when the check fails. */
@@ -77,11 +90,32 @@ export interface AssignmentCheck {
   ports?: string[];
   // route
   prefix?: string;
-  source?: "any" | "connected" | "static";
+  source?: RouteSource;
   next_hop?: string;
-  // neighbor (a device id)
+  // neighbor, ospf_neighbor (a device id)
   neighbor?: string;
+  // ospf_neighbor
+  state?: "full" | "2way" | "any";
+  // ospf_interface
+  area?: string;
+  cost?: number | null;
+  role?: "" | "DR" | "BDR" | "DROTHER" | "P2P";
+  passive?: "" | "yes" | "no";
+  network?: "" | "broadcast" | "point-to-point";
+  // ospf_router
+  router_id?: string;
+  abr?: "" | "yes" | "no";
+  asbr?: "" | "yes" | "no";
 }
+
+const ROUTE_SOURCE_WORDS: Partial<Record<RouteSource, string>> = {
+  connected: "connected ",
+  static: "static ",
+  ospf: "OSPF ",
+  ospf_intra: "OSPF intra-area ",
+  ospf_inter: "OSPF inter-area ",
+  ospf_external: "OSPF external ",
+};
 
 export interface CheckResult {
   id: string;
@@ -139,7 +173,7 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
         (check.ports?.length ? ` on ${check.ports.join(", ")}` : "")
       );
     case "route": {
-      const source = check.source === "connected" || check.source === "static" ? `${check.source} ` : "";
+      const source = (check.source && ROUTE_SOURCE_WORDS[check.source]) ?? "";
       return (
         `${name} ${check.expect === "absent" ? "has no" : "has"} ${source}route to ${check.prefix}` +
         (check.next_hop ? ` via ${check.next_hop}` : "")
@@ -150,6 +184,35 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
         `${name} ${check.expect === "absent" ? "doesn't see" : "sees"} ${hostname(check.neighbor)} by CDP` +
         (check.interface ? ` on ${check.interface}` : "")
       );
+    case "ospf_neighbor": {
+      const where = check.interface ? ` on ${check.interface}` : "";
+      if (check.expect === "absent") return `${name} has no OSPF adjacency with ${hostname(check.neighbor)}${where}`;
+      const state = check.state === "full" ? "a FULL" : check.state === "2way" ? "a 2WAY" : "an";
+      return `${name} has ${state} OSPF adjacency with ${hostname(check.neighbor)}${where}`;
+    }
+    case "ospf_interface": {
+      const parts: string[] = [];
+      if (check.area) parts.push(`is in OSPF area ${check.area}`);
+      if (check.cost) parts.push(`has OSPF cost ${check.cost}`);
+      if (check.role)
+        parts.push(
+          check.role === "P2P"
+            ? "is a point-to-point OSPF link"
+            : check.role === "DROTHER"
+              ? "is a DROTHER"
+              : `is the ${check.role}`,
+        );
+      if (check.passive) parts.push(check.passive === "yes" ? "is passive" : "is not passive");
+      if (check.network) parts.push(`is OSPF network type ${check.network}`);
+      return `${check.interface} on ${name} ${parts.join(", ")}`;
+    }
+    case "ospf_router": {
+      const parts: string[] = [];
+      if (check.router_id) parts.push(`has OSPF router ID ${check.router_id}`);
+      if (check.abr) parts.push(check.abr === "yes" ? "is an area border router" : "is not an ABR");
+      if (check.asbr) parts.push(check.asbr === "yes" ? "is an AS boundary router" : "is not an ASBR");
+      return `${name} ${parts.join(", ")}`;
+    }
     case "stp_root":
       return `${name} ${check.expect === "not_root" ? "isn't" : "is"} the spanning-tree root for VLAN ${check.vlan}`;
     case "dhcp":

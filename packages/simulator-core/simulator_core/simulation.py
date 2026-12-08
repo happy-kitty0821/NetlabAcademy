@@ -173,6 +173,13 @@ class Simulation:
         # Devices that are powered off or reloading (in the boot loader):
         # their ports are down, so their neighbours see the links go down.
         self._offline: set[str] = set()
+        # OSPF (l3/ospf.py): lab time of the last hello round, the round
+        # being run, interfaces owed a triggered hello, LSA sequence numbers.
+        self._in_ospf = False
+        self._ospf_clock: Optional[float] = None
+        self._ospf_now: Optional[float] = None
+        self._ospf_triggered = None
+        self._ospf_lsa: dict = {}
         # Syslog messages waiting to be sent to logging hosts: (device, entry).
         self._syslog_outbox: list = []
         # Booting devices: lab time their boot window ends, and what then
@@ -246,7 +253,25 @@ class Simulation:
         self._log_native_vlan_mismatches()     # repeated with each CDP advertisement
         self.run_lldp()
         self.run_phones()
+        self.run_ospf()
         self.deliver_syslog()
+
+    def run_ospf(self, exchange: bool = True) -> None:
+        """
+        OSPF on lab time (l3/ospf.py): hellos due since the last run, dead
+        and wait timers, DR elections, then SPF and routes.  Without
+        *exchange* (a configuration or link change) no hellos are sent:
+        interfaces, adjacencies on interfaces that went down and routes
+        are brought up to date.
+        """
+        if self._in_ospf:
+            return
+        self._in_ospf = True
+        try:
+            from simulator_core.l3 import ospf
+            ospf.run(self, exchange=exchange)
+        finally:
+            self._in_ospf = False
 
     def set_boot_timer(self, device_id: str, seconds: float,
                        on_expiry: Callable[[], None]) -> None:
@@ -368,6 +393,8 @@ class Simulation:
         self._switches.clear()
         self._routers.clear()
         self._offline.clear()
+        self._ospf_clock = None
+        self._ospf_lsa = {}
         self._syslog_outbox.clear()
         self._boot_timers.clear()
         # Increment all existing generations so queued BPDUHelloEvents become stale.
@@ -781,6 +808,8 @@ class Simulation:
         # A new trunk carries VTP advertisements.
         if self._stp_initialized:
             self.run_vtp()
+        # Interfaces joining or leaving OSPF, and routes.
+        self.run_ospf(exchange=False)
 
     def _log_native_vlan_mismatches(self) -> None:
         """Log %CDP-4-NATIVE_VLAN_MISMATCH for links whose ends disagree."""

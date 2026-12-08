@@ -265,6 +265,85 @@ def _ping_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], mo
     return out
 
 
+_OSPF_ROUTES_PER_DEVICE = 4
+
+
+def _ospf(lab: _Lab, device_id: str) -> list:
+    """The device's running OSPF processes in a started lab."""
+    if lab.session is None or device_id not in lab.devices:
+        return []
+    sim = lab.session.simulation
+    owner = sim._routers.get(device_id) or sim._switches.get(device_id)
+    st = owner.__dict__.get("ospf") if owner is not None else None
+    if st is None:
+        return []
+    return [st.processes[k] for k in sorted(st.processes) if st.processes[k].router_id is not None]
+
+
+def _ospf_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], models: dict[str, str]):
+    """Adjacencies, router roles, interface settings and OSPF routes of the solution."""
+    out: list[tuple[str, dict]] = []
+    back = {t: s for s, t in mapping.items()}
+    rid_owner = {p.router_id: t for t in mapping.values() for p in _ospf(solution, t)}
+    for s_id, t_id in mapping.items():
+        if models.get(s_id) not in ("router", "switch"):
+            continue
+        procs = _ospf(solution, t_id)
+        if not procs:
+            continue
+        before = _ospf(starter, s_id)
+        old_full = {n.rid for p in before for oi in p.ifaces.values()
+                    for n in oi.neighbors.values() if n.state == "FULL"}
+        for p in procs:
+            for oi in sorted(p.ifaces.values(), key=lambda o: o.name):
+                for n in oi.neighbors.values():
+                    other = back.get(rid_owner.get(n.rid))
+                    if n.state != "FULL" or other is None or other <= s_id or n.rid in old_full:
+                        continue
+                    out.append(("OSPF", {"kind": "ospf_neighbor", "device": s_id, "neighbor": other,
+                                         "interface": lab_checks.iface_name(oi.name), "state": "full",
+                                         "points": 2}))
+        p = procs[0]
+        check = {"kind": "ospf_router", "device": s_id}
+        if p.router_id_cfg is not None:
+            check["router_id"] = str(p.router_id_cfg)
+        if p.is_abr:
+            check["abr"] = "yes"
+        if p.is_asbr:
+            check["asbr"] = "yes"
+        if len(check) > 2:
+            out.append(("OSPF", check))
+        st = solution.session.simulation
+        owner = st._routers.get(t_id) or st._switches.get(t_id)
+        cfgs = owner.__dict__["ospf"].iface_cfg
+        for proc in procs:
+            for name, oi in sorted(proc.ifaces.items()):
+                cfg = cfgs.get(name)
+                check = {"kind": "ospf_interface", "device": s_id, "interface": lab_checks.iface_name(name)}
+                if oi.passive and oi.kind != "LOOPBACK":
+                    check["passive"] = "yes"
+                if cfg is not None and cfg.cost is not None:
+                    check["cost"] = cfg.cost
+                if cfg is not None and cfg.network == "point-to-point" and oi.kind != "LOOPBACK":
+                    check["network"] = "point-to-point"
+                if cfg is not None and cfg.priority != 1 and oi.state in ("DR", "BDR", "DROTHER"):
+                    check["role"] = oi.state
+                if len(check) > 3:
+                    out.append(("OSPF", check))
+        old_routes = {r["prefix"] for r in lab_checks._routes(starter.run(s_id, "show ip route"))
+                      if r["source"].startswith("ospf")}
+        added = 0
+        for r in lab_checks._routes(solution.run(t_id, "show ip route")):
+            if (not r["source"].startswith("ospf") or r["prefix"] in old_routes
+                    or added >= _OSPF_ROUTES_PER_DEVICE):
+                continue
+            old_routes.add(r["prefix"])
+            added += 1
+            out.append(("Routing", {"kind": "route", "device": s_id, "prefix": r["prefix"],
+                                    "source": r["source"]}))
+    return out
+
+
 class _Ctx:
     def __init__(self, lab: _Lab):
         self.session = lab.session
@@ -302,6 +381,10 @@ def suggest(starter_canvas: dict | None, solution_canvas: dict | None,
             raw += _device_suggestions(starter, solution, s_id, t_id, models[s_id])
         except Exception:  # one odd device must not hide the rest
             continue
+    try:
+        raw += _ospf_suggestions(starter, solution, mapping, models)
+    except Exception:  # suggestions are a convenience: never fail them on OSPF
+        pass
     raw += _ping_suggestions(starter, solution, mapping, models)
 
     hostnames = {d: v["hostname"] for d, v in starter_devices.items()}

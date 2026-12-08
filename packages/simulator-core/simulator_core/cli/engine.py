@@ -124,6 +124,8 @@ class CLIMode(Enum):
     DHCP_CONFIG   = auto()
     # telephony-service, ephone-dn and ephone (CLISession.current_voice)
     VOICE_CONFIG  = auto()
+    # router ospf <pid> (CLISession.current_router)
+    ROUTER_CONFIG = auto()
 
 
 # show commands that need privileged EXEC on IOS
@@ -133,7 +135,7 @@ _PRIVILEGED_SHOW = {"running-config", "startup-config", "logging"}
 _CONFIG_MODES = (
     CLIMode.GLOBAL_CONFIG, CLIMode.IFACE_CONFIG,
     CLIMode.VLAN_CONFIG, CLIMode.LINE_CONFIG, CLIMode.DHCP_CONFIG,
-    CLIMode.VOICE_CONFIG,
+    CLIMode.VOICE_CONFIG, CLIMode.ROUTER_CONFIG,
 )
 
 
