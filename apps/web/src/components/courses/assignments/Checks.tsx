@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Layers, Lightbulb, ListChecks, ListFilter, Network,
+  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Layers, Lightbulb, ListChecks, ListFilter, Network, Shuffle,
   Pencil, Plus, Radar, Route, Router, Share2, Signpost, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -56,6 +56,8 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
     hint: "A device's OSPF router ID, and whether it is an area border router or AS boundary router." },
   { value: "acl", label: "Access list", icon: ListFilter, models: ["router", "switch"],
     hint: "The access list applied to a port, in or out, permits or denies a packet: a ping, IP, or a TCP / UDP port. Any list that gives the same answer passes." },
+  { value: "nat", label: "NAT", icon: Shuffle, models: ["router"],
+    hint: "A router translates (or doesn't translate) an inside host on its way to an outside address: static, pool or PAT." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
     hint: "A device sees another one by CDP (on a port), so they're cabled and up." },
   { value: "stp_root", label: "STP root", icon: GitFork, models: ["switch"],
@@ -81,6 +83,7 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   ospf_interface: [{ value: "match", label: "matches" }],
   ospf_router: [{ value: "match", label: "matches" }],
   acl: [{ value: "deny", label: "is denied" }, { value: "permit", label: "is permitted" }],
+  nat: [{ value: "translated", label: "translates the host" }, { value: "untranslated", label: "leaves it untranslated" }],
 };
 
 function kindIcon(kind?: CheckKind): LucideIcon {
@@ -350,6 +353,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     src: check?.src ?? "",
     dst: check?.dst ?? "",
     port: check?.port ? String(check.port) : "",
+    global_ip: check?.global_ip ?? "",
     label: check?.label ?? "",
     hint: check?.hint ?? "",
     group: check?.group ?? "",
@@ -417,6 +421,13 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       src: t("src"),
       dst: t("dst"),
       port: form.protocol === "tcp" || form.protocol === "udp" ? (num("port") ?? null) : null,
+    },
+    nat: {
+      protocol: form.protocol as AssignmentCheck["protocol"],
+      src: t("src"),
+      dst: t("dst"),
+      port: form.protocol === "tcp" || form.protocol === "udp" ? (num("port") ?? null) : null,
+      global_ip: expect === "untranslated" ? "" : t("global_ip"),
     },
   };
   const group = form.group.split(/\s+/).filter(Boolean).join(" ");
@@ -756,6 +767,37 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
               <Field label="Destination port" optional note="80 web, 443 HTTPS, 22 SSH, 23 Telnet, 53 DNS.">
                 <input type="number" min={1} max={65535} value={form.port} onChange={set("port")} placeholder="80"
                   className={FIELD + " tabular-nums"} />
+              </Field>
+            )}
+          </div>
+        )}
+
+        {kind === "nat" && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Inside host" note="Its private (inside local) address.">
+              <input value={form.src} onChange={set("src")} placeholder="192.168.1.10" className={mono} required />
+            </Field>
+            <Field label="Going to" note="An address out past the outside port.">
+              <input value={form.dst} onChange={set("dst")} placeholder="8.8.8.8" className={mono} required />
+            </Field>
+            <Field label="Packet">
+              <select value={form.protocol} onChange={set("protocol")} className={FIELD}>
+                <option value="icmp">Ping (ICMP echo)</option>
+                <option value="tcp">TCP connection</option>
+                <option value="udp">UDP</option>
+                <option value="ip">Any IP</option>
+              </select>
+            </Field>
+            {(form.protocol === "tcp" || form.protocol === "udp") && (
+              <Field label="Destination port" optional>
+                <input type="number" min={1} max={65535} value={form.port} onChange={set("port")} placeholder="443"
+                  className={FIELD + " tabular-nums"} />
+              </Field>
+            )}
+            {expect !== "untranslated" && (
+              <Field label="Translated to" optional
+                note="The inside global address; any address of a pool passes. Empty: any translation.">
+                <input value={form.global_ip} onChange={set("global_ip")} placeholder="203.0.113.1" className={mono} />
               </Field>
             )}
           </div>

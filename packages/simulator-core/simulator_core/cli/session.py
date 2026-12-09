@@ -45,6 +45,7 @@ from simulator_core.cli.interfaces import InterfaceCommands
 from simulator_core.cli.lldp import LldpCommands
 from simulator_core.cli.ospf import OspfCommands
 from simulator_core.cli.acl import AclCommands
+from simulator_core.cli.nat import NatCommands
 from simulator_core.cli.phone import PhoneCommands
 from simulator_core.cli.span import SpanCommands
 from simulator_core.cli.storm_control import StormControlCommands
@@ -118,6 +119,7 @@ class CLISession(
     TelephonyCommands,
     OspfCommands,
     AclCommands,
+    NatCommands,
 ):
     """
     Active terminal session on one simulated device.

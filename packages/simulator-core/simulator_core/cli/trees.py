@@ -92,6 +92,9 @@ class CommandTrees:
         from simulator_core.cli.acl import acl_clear_cmd
         self._graft(tree, ("clear",), [acl_clear_cmd()])
         self._graft(tree, ("clear", "ip"), [acl_clear_cmd()])
+        if self._is_router_device():
+            from simulator_core.cli.nat import nat_clear_cmd
+            self._graft(tree, ("clear", "ip"), [nat_clear_cmd()])
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_clear_cmd
             self._graft(tree, ("clear", "ip"), [ospf_clear_cmd()])
@@ -210,6 +213,10 @@ class CommandTrees:
         self._graft(tree, ("no",), acl_global_cmds(negate=True))
         self._graft(tree, ("ip",), [acl_ip_global_cmd(negate=False)])
         self._graft(tree, ("no", "ip"), [acl_ip_global_cmd(negate=True)])
+        if self._is_router_device():
+            from simulator_core.cli.nat import nat_global_cmd
+            self._graft(tree, ("ip",), [nat_global_cmd(negate=False)])
+            self._graft(tree, ("no", "ip"), [nat_global_cmd(negate=True)])
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_global_cmds
             tree += ospf_global_cmds(negate=False)
@@ -452,6 +459,9 @@ class CommandTrees:
             self._graft(tree, ("ip",), [acl_iface_cmd(negate=False)])
             self._graft(tree, ("no", "ip"), [acl_iface_cmd(negate=True)])
         if self._is_router_device():
+            from simulator_core.cli.nat import nat_iface_cmd
+            self._graft(tree, ("ip",), [nat_iface_cmd(negate=False)])
+            self._graft(tree, ("no", "ip"), [nat_iface_cmd(negate=True)])
             # A router's ports are routed: no switchport, spanning-tree,
             # EtherChannel or storm control (IOS: "% Invalid input").
             tree = [c for c in tree if c.keyword not in _SWITCH_ONLY_IFACE]
@@ -751,6 +761,9 @@ class CommandTrees:
         from simulator_core.cli.acl import acl_show_cmd
         cmds.append(acl_show_cmd())
         self._graft(cmds, ("ip",), [acl_show_cmd()])
+        if self._is_router_device():
+            from simulator_core.cli.nat import nat_show_cmd
+            self._graft(cmds, ("ip",), [nat_show_cmd()])
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_show_cmds
             self._graft(cmds, ("ip",), ospf_show_cmds())

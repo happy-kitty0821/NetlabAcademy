@@ -30,7 +30,8 @@ export type CheckKind =
   | "ospf_neighbor"
   | "ospf_interface"
   | "ospf_router"
-  | "acl";
+  | "acl"
+  | "nat";
 
 export type AclProtocol = "ip" | "icmp" | "tcp" | "udp";
 
@@ -59,7 +60,7 @@ export interface AssignmentCheck {
    * ping: reach | fail; show: contains | absent; config, route, neighbor:
    * present | absent; vlan: exists | absent; stp_root: root | not_root;
    * ospf_neighbor: present | absent; ospf_interface, ospf_router: match;
-   * acl: permit | deny.
+   * acl: permit | deny; nat: translated | untranslated.
    */
   expect?: string;
   /** Shown to the student when the check fails. */
@@ -117,6 +118,9 @@ export interface AssignmentCheck {
   src?: string;
   dst?: string;
   port?: number | null;
+  // nat: the address the inside host (src) should be translated to, on
+  // its way to dst; empty = any translation
+  global_ip?: string;
 }
 
 const ROUTE_SOURCE_WORDS: Partial<Record<RouteSource, string>> = {
@@ -242,6 +246,10 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
         `${check.interface} on ${name} ${check.expect === "deny" ? "denies" : "permits"} ${aclFlowText(check)} ` +
         (check.direction === "out" ? "outbound" : "inbound")
       );
+    case "nat":
+      return check.expect === "untranslated"
+        ? `${name} doesn't translate ${aclFlowText(check)}`
+        : `${name} translates ${aclFlowText(check)}${check.global_ip ? ` to ${check.global_ip}` : ""}`;
     case "stp_root":
       return `${name} ${check.expect === "not_root" ? "isn't" : "is"} the spanning-tree root for VLAN ${check.vlan}`;
     case "dhcp":
