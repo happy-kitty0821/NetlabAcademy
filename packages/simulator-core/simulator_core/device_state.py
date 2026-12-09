@@ -89,6 +89,10 @@ def _reset_learned(proto) -> None:
         table = getattr(proto, "_routing_table", None) or proto.__dict__.get("_l3_table")
         if table is not None:
             table._routes = [r for r in table._routes if r.source != RouteSource.OSPF]
+    acl = proto.__dict__.get("acl")
+    if acl is not None:
+        # Access-list match counters and log timers restart at boot.
+        acl.clear_runtime()
     snooping = getattr(proto, "snooping", None)
     if snooping is not None:
         snooping.bindings.clear()

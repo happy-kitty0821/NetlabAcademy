@@ -44,6 +44,7 @@ from simulator_core.cli.etherchannel import EtherChannelCommands
 from simulator_core.cli.interfaces import InterfaceCommands
 from simulator_core.cli.lldp import LldpCommands
 from simulator_core.cli.ospf import OspfCommands
+from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.phone import PhoneCommands
 from simulator_core.cli.span import SpanCommands
 from simulator_core.cli.storm_control import StormControlCommands
@@ -116,6 +117,7 @@ class CLISession(
     PhoneCommands,
     TelephonyCommands,
     OspfCommands,
+    AclCommands,
 ):
     """
     Active terminal session on one simulated device.
@@ -134,6 +136,7 @@ class CLISession(
     # ("voice-service", 0) or ("voice-sip", 0) in VOICE_CONFIG
     current_voice: Optional[tuple[str, int]] = None
     current_router: Optional[int] = None  # "router ospf <pid>"
+    current_acl: Optional[str] = None     # "ip access-list standard | extended <name>"
     # Pending interactive input (IOS prompts that read the next line):
     #   "press_return"  — session ended; waiting for RETURN to start a new one
     #   "login_user"    — "Username:" (login local)
@@ -223,6 +226,8 @@ class CLISession(
         }
         if self.mode == CLIMode.VOICE_CONFIG:
             return f"{hostname}{self._voice_prompt()}"
+        if self.mode == CLIMode.ACL_CONFIG:
+            return f"{hostname}{self._acl_prompt()}"
         return f"{hostname}{suffixes.get(self.mode, '>')}"
 
     def execute(self, raw: str) -> str:
@@ -345,11 +350,12 @@ class CLISession(
         # commands applied to the previous interface.  An invalid-input
         # result has no side effects, so retrying in global mode is safe.
         if (self.mode in (CLIMode.IFACE_CONFIG, CLIMode.VLAN_CONFIG, CLIMode.LINE_CONFIG,
-                          CLIMode.DHCP_CONFIG, CLIMode.VOICE_CONFIG, CLIMode.ROUTER_CONFIG)
+                          CLIMode.DHCP_CONFIG, CLIMode.VOICE_CONFIG, CLIMode.ROUTER_CONFIG,
+                          CLIMode.ACL_CONFIG)
                 and output.startswith("% Invalid input")):
             saved = (self.mode, self.current_iface, self.current_vlan,
                      self.current_line, self.current_range, self.current_pool,
-                     self.current_voice, self.current_router)
+                     self.current_voice, self.current_router, self.current_acl)
             self.mode = CLIMode.GLOBAL_CONFIG
             self.current_iface = None
             self.current_vlan = None
@@ -358,12 +364,13 @@ class CLISession(
             self.current_pool = None
             self.current_voice = None
             self.current_router = None
+            self.current_acl = None
             global_output = self._dispatch(tokens, self._global_tree())
             if global_output.startswith("%"):
                 # Not a usable global command either: stay in the sub-mode.
                 (self.mode, self.current_iface, self.current_vlan,
                  self.current_line, self.current_range, self.current_pool,
-                 self.current_voice, self.current_router) = saved
+                 self.current_voice, self.current_router, self.current_acl) = saved
                 if not global_output.startswith("% Invalid input"):
                     output = global_output  # e.g. a bad argument to a global command
             else:
@@ -552,6 +559,8 @@ class CLISession(
             return self._voice_tree()
         if self.mode == CLIMode.ROUTER_CONFIG:
             return self._ospf_router_tree()
+        if self.mode == CLIMode.ACL_CONFIG:
+            return self._acl_mode_tree()
         return []
 
     def _host_tree(self) -> list[Cmd]:
@@ -785,6 +794,7 @@ class CLISession(
                 CLIMode.DHCP_CONFIG,
                 CLIMode.VOICE_CONFIG,
                 CLIMode.ROUTER_CONFIG,
+                CLIMode.ACL_CONFIG,
             ):
                 self._log_config_exit()
                 self.mode = CLIMode.PRIV_EXEC
@@ -794,6 +804,7 @@ class CLISession(
                 self.current_pool  = None
                 self.current_voice = None
                 self.current_router = None
+                self.current_acl = None
             # In USER_EXEC or PRIV_EXEC, 'end' is a no-op (matches IOS: ignored
             # in EXEC modes rather than raising an error).
             return ""
@@ -814,6 +825,9 @@ class CLISession(
         elif self.mode == CLIMode.ROUTER_CONFIG:
             self.mode = CLIMode.GLOBAL_CONFIG
             self.current_router = None
+        elif self.mode == CLIMode.ACL_CONFIG:
+            self.mode = CLIMode.GLOBAL_CONFIG
+            self.current_acl = None
         elif self.mode == CLIMode.VOICE_CONFIG:
             if self.current_voice and self.current_voice[0] == "voice-sip":
                 self.current_voice = ("voice-service", 0)     # sip is under voice service

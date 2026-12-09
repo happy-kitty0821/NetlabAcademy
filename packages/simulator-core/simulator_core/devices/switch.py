@@ -1505,14 +1505,18 @@ class Switch(L3Switching):
             # An OSPF hello for the SVI / routed port; the multicast is
             # still flooded to the other routers in the VLAN.
             from simulator_core.l3 import ospf
-            ospf.receive(self._sim, self, svi.name, frame.payload.src, frame.payload.ospf)
+            if self._acl_in_permits(time, frame, svi):
+                ospf.receive(self._sim, self, svi.name, frame.payload.src, frame.payload.ospf)
             return False
         if frame.dst_mac.is_broadcast and self.supports_dhcp_server:
             # DHCP server or relay ("ip dhcp pool", "ip helper-address");
             # the broadcast is still flooded.
-            self.l3_dhcp_broadcast(frame, svi, vlan)
+            if self._acl_in_permits(time, frame, svi):
+                self.l3_dhcp_broadcast(frame, svi, vlan)
         if frame.dst_mac != svi.mac:
             return False
+        if not self._acl_in_permits(time, frame, svi):
+            return True
         if (self.supports_dhcp_server and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet) and frame.payload.dhcp is not None
                 and frame.payload.dst == own_ip):
@@ -1727,6 +1731,25 @@ class Switch(L3Switching):
         self.trace.sent(key, self._sim.clock + 1)
         error = self._mgmt_send(probe)
         return error if error else key
+
+    def _acl_in_permits(self, time: int, frame: EthernetFrame, svi) -> bool:
+        """
+        The inbound access list of an SVI or routed port (``ip access-group
+        ... in``, l3/acl.py) on an IPv4 packet the switch receives.  A denied
+        packet is dropped and its sender told "administratively prohibited".
+        """
+        from simulator_core.frames import ICMPMessage, IPv4Packet
+        from simulator_core.l3 import acl
+        pkt = frame.payload
+        if frame.ethertype != EthernetFrame.ETHERTYPE_IPV4 or not isinstance(pkt, IPv4Packet):
+            return True
+        reason = acl.check(self._sim, self, svi.name, "in", pkt)
+        if reason is None:
+            return True
+        self._l3_drop(time, frame, svi.name, reason)
+        if acl.may_answer(pkt) and svi.ip_config is not None:
+            self._l3_error(pkt, svi, ICMPMessage.DEST_UNREACHABLE, ICMPMessage.ADMIN_PROHIBITED)
+        return False
 
     def _mgmt_send(self, pkt):
         """

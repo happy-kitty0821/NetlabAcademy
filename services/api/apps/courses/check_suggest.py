@@ -17,6 +17,9 @@ becomes a list of checks for the instructor to pick from:
                  with password values left out
   connectivity   pings between PCs that work in the solution but not in
                  the starting lab
+  access lists   for each list the solution applies to a port: packets
+                 built from its entries that it permits or denies, where
+                 the starting lab answers differently
 
 Devices are matched by their id (a copy of a lab keeps them), then by
 hostname.  Suggestions are cleaned like any check, and those the
@@ -44,7 +47,8 @@ _SECRET = re.compile(r"\b(password|secret|key-string|key)\b", re.IGNORECASE)
 _SKIP_TOP = re.compile(
     r"^(building configuration|current configuration|version |service timestamps|"
     r"logging buffered|end$|interface |vlan \d|ip route |spanning-tree (vlan|mode pvst|extend)|"
-    r"hostname |line (con|vty|aux)|no ip address|boot-start|boot-end|!)", re.IGNORECASE)
+    r"hostname |line (con|vty|aux)|no ip address|boot-start|boot-end|"
+    r"access-list |ip access-list |!)", re.IGNORECASE)
 
 
 class _Lab:
@@ -344,6 +348,103 @@ def _ospf_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], mo
     return out
 
 
+_ACL_CHECKS_PER_PORT = 4
+_PROTOCOL_WORDS = {None: "ip", 1: "icmp", 6: "tcp", 17: "udp"}
+
+
+def _acl_state(lab: _Lab, device_id: str):
+    from simulator_core.l3 import acl as _acl
+    if lab.session is None or device_id not in lab.devices:
+        return None
+    sim = lab.session.simulation
+    return _acl.peek_state(sim._routers.get(device_id) or sim._switches.get(device_id))
+
+
+def _lab_addresses(lab: _Lab) -> list[ipaddress.IPv4Address]:
+    out = []
+    # PCs and servers first: they make the most natural test packets.
+    hosts_first = sorted(lab.devices.values(), key=lambda d: str(d.model.value) not in ("host", "server"))
+    for device in hosts_first:
+        for iface in device.interfaces.values():
+            if iface.ip_config is not None:
+                out.append(iface.ip_config.address)
+    return out
+
+
+def _pick_address(base, wild, known: list) -> ipaddress.IPv4Address | None:
+    """An address the entry's address/wildcard matches: a lab address if one does."""
+    care = ~int(wild) & 0xFFFFFFFF
+    for addr in known:
+        if int(addr) & care == int(base) & care:
+            return addr
+    if int(wild) == 0:
+        return base
+    if int(wild) == 0xFFFFFFFF:
+        return known[0] if known else None
+    return ipaddress.IPv4Address((int(base) & care) | 1)
+
+
+def _acl_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], models: dict[str, str]):
+    """Packets the solution's access lists permit or deny that the starting lab treats otherwise."""
+    from simulator_core.l3 import acl as _acl
+    out: list[tuple[str, dict]] = []
+    known = _lab_addresses(solution)
+    for s_id, t_id in mapping.items():
+        if models.get(s_id) not in ("router", "switch"):
+            continue
+        st = _acl_state(solution, t_id)
+        if st is None:
+            continue
+        before = _acl_state(starter, s_id)
+        for iface, dirs in sorted(st.bindings.items()):
+            for direction, name in sorted(dirs.items()):
+                acl = st.lists.get(name)
+                if acl is None or not acl.entries:
+                    continue
+                old = None
+                if before is not None and before.binding(iface, direction):
+                    old = before.lists.get(before.binding(iface, direction))
+                candidates: list[tuple[dict, bool, bool]] = []
+
+                def consider(check: dict) -> None:
+                    flow = lab_checks._acl_flow(check)
+                    permitted, _hit = _acl.describe_flow_result(acl, flow)
+                    was, _ = _acl.describe_flow_result(old, flow)
+                    if all(c[0] != check for c in candidates):
+                        candidates.append((check, permitted, was))
+
+                def base(src, dst, protocol) -> dict:
+                    return {"kind": "acl", "device": s_id, "interface": lab_checks.iface_name(iface),
+                            "direction": direction, "protocol": protocol, "src": str(src),
+                            "dst": str(dst), "points": 2}
+
+                for ace in acl.entries:
+                    if ace.protocol not in _PROTOCOL_WORDS:
+                        continue
+                    src = _pick_address(ace.src, ace.src_wild, known)
+                    if acl.standard:
+                        dst = next((a for a in known if a != src), None)
+                    else:
+                        dst = _pick_address(ace.dst, ace.dst_wild, [a for a in known if a != src])
+                    if src is None or dst is None or src == dst:
+                        continue
+                    check = base(src, dst, "icmp" if acl.standard else _PROTOCOL_WORDS[ace.protocol])
+                    if ace.dst_ports is not None and ace.dst_ports.op == "eq":
+                        check["port"] = ace.dst_ports.ports[0]
+                    consider(check)
+                # The implicit deny: a lab address no entry permits.
+                for src in known:
+                    dst = next((a for a in known if a != src), None)
+                    if dst is not None:
+                        consider(base(src, dst, "icmp"))
+                changed = [c for c in candidates if c[1] != c[2]]
+                kept = [c for c in candidates if c[1] == c[2] and c[1]] if changed else []
+                for check, permitted, _was in (changed + kept)[:_ACL_CHECKS_PER_PORT]:
+                    check["expect"] = "permit" if permitted else "deny"
+                    out.append(("Access lists", check))
+    return out
+
+
 class _Ctx:
     def __init__(self, lab: _Lab):
         self.session = lab.session
@@ -384,6 +485,10 @@ def suggest(starter_canvas: dict | None, solution_canvas: dict | None,
     try:
         raw += _ospf_suggestions(starter, solution, mapping, models)
     except Exception:  # suggestions are a convenience: never fail them on OSPF
+        pass
+    try:
+        raw += _acl_suggestions(starter, solution, mapping, models)
+    except Exception:  # nor on access lists
         pass
     raw += _ping_suggestions(starter, solution, mapping, models)
 

@@ -29,7 +29,10 @@ export type CheckKind =
   | "dhcp"
   | "ospf_neighbor"
   | "ospf_interface"
-  | "ospf_router";
+  | "ospf_router"
+  | "acl";
+
+export type AclProtocol = "ip" | "icmp" | "tcp" | "udp";
 
 export type RouteSource =
   | "any"
@@ -55,7 +58,8 @@ export interface AssignmentCheck {
   /**
    * ping: reach | fail; show: contains | absent; config, route, neighbor:
    * present | absent; vlan: exists | absent; stp_root: root | not_root;
-   * ospf_neighbor: present | absent; ospf_interface, ospf_router: match.
+   * ospf_neighbor: present | absent; ospf_interface, ospf_router: match;
+   * acl: permit | deny.
    */
   expect?: string;
   /** Shown to the student when the check fails. */
@@ -106,6 +110,13 @@ export interface AssignmentCheck {
   router_id?: string;
   abr?: "" | "yes" | "no";
   asbr?: "" | "yes" | "no";
+  // acl: the packet the list applied to ``interface`` in ``direction`` is
+  // checked against (an ICMP echo, or a new TCP / UDP connection)
+  direction?: "in" | "out";
+  protocol?: AclProtocol;
+  src?: string;
+  dst?: string;
+  port?: number | null;
 }
 
 const ROUTE_SOURCE_WORDS: Partial<Record<RouteSource, string>> = {
@@ -138,6 +149,19 @@ const quoteLines = (text = "") =>
     .filter((l) => l.trim())
     .map((l) => `“${l}”`)
     .join(" and ");
+
+const ACL_PROTOCOL_WORDS: Record<AclProtocol, string> = {
+  ip: "IP",
+  icmp: "ping (ICMP echo)",
+  tcp: "TCP",
+  udp: "UDP",
+};
+
+/** "TCP from 10.1.1.10 to 10.2.2.10 port 80", as the server words it. */
+export function aclFlowText(check: AssignmentCheck): string {
+  const proto = ACL_PROTOCOL_WORDS[check.protocol ?? "ip"];
+  return `${proto} from ${check.src} to ${check.dst}${check.port ? ` port ${check.port}` : ""}`;
+}
 
 /** What the check looks for, in words (as the server describes it). */
 export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]): string {
@@ -213,6 +237,11 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
       if (check.asbr) parts.push(check.asbr === "yes" ? "is an AS boundary router" : "is not an ASBR");
       return `${name} ${parts.join(", ")}`;
     }
+    case "acl":
+      return (
+        `${check.interface} on ${name} ${check.expect === "deny" ? "denies" : "permits"} ${aclFlowText(check)} ` +
+        (check.direction === "out" ? "outbound" : "inbound")
+      );
     case "stp_root":
       return `${name} ${check.expect === "not_root" ? "isn't" : "is"} the spanning-tree root for VLAN ${check.vlan}`;
     case "dhcp":

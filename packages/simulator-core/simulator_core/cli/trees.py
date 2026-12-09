@@ -89,6 +89,9 @@ class CommandTrees:
 
     def _priv_tree(self) -> list[Cmd]:
         tree = self._priv_tree_base()
+        from simulator_core.cli.acl import acl_clear_cmd
+        self._graft(tree, ("clear",), [acl_clear_cmd()])
+        self._graft(tree, ("clear", "ip"), [acl_clear_cmd()])
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_clear_cmd
             self._graft(tree, ("clear", "ip"), [ospf_clear_cmd()])
@@ -202,6 +205,11 @@ class CommandTrees:
 
     def _global_tree(self) -> list[Cmd]:
         tree = self._global_tree_common()
+        from simulator_core.cli.acl import acl_global_cmds, acl_ip_global_cmd
+        tree += acl_global_cmds(negate=False)
+        self._graft(tree, ("no",), acl_global_cmds(negate=True))
+        self._graft(tree, ("ip",), [acl_ip_global_cmd(negate=False)])
+        self._graft(tree, ("no", "ip"), [acl_ip_global_cmd(negate=True)])
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_global_cmds
             tree += ospf_global_cmds(negate=False)
@@ -440,6 +448,9 @@ class CommandTrees:
             from simulator_core.cli.ospf import ospf_iface_cmd
             self._graft(tree, ("ip",), [ospf_iface_cmd(negate=False)])
             self._graft(tree, ("no", "ip"), [ospf_iface_cmd(negate=True)])
+            from simulator_core.cli.acl import acl_iface_cmd
+            self._graft(tree, ("ip",), [acl_iface_cmd(negate=False)])
+            self._graft(tree, ("no", "ip"), [acl_iface_cmd(negate=True)])
         if self._is_router_device():
             # A router's ports are routed: no switchport, spanning-tree,
             # EtherChannel or storm control (IOS: "% Invalid input").
@@ -737,6 +748,9 @@ class CommandTrees:
 
     def _show_subcmds(self) -> list[Cmd]:
         cmds = self._show_subcmds_all()
+        from simulator_core.cli.acl import acl_show_cmd
+        cmds.append(acl_show_cmd())
+        self._graft(cmds, ("ip",), [acl_show_cmd()])
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_show_cmds
             self._graft(cmds, ("ip",), ospf_show_cmds())

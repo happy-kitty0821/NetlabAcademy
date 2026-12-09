@@ -484,8 +484,9 @@ class InterfaceCommands:
             lines.append(f"  MTU is 1500 bytes")
             lines.append(f"  Helper address is not set")
             lines.append(f"  Directed broadcast forwarding is disabled")
-            lines.append(f"  Outgoing access list is not set")
-            lines.append(f"  Inbound  access list is not set")
+            outgoing, inbound = self._acl_iface_summary(iface_name)
+            lines.append(f"  {outgoing}")
+            lines.append(f"  {inbound}")
         else:
             lines.append("  Internet protocol processing disabled")
         lines.append(f"  ICMP redirects are always sent")
