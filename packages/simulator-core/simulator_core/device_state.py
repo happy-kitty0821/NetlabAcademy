@@ -93,6 +93,10 @@ def _reset_learned(proto) -> None:
     if acl is not None:
         # Access-list match counters and log timers restart at boot.
         acl.clear_runtime()
+    nat = proto.__dict__.get("nat")
+    if nat is not None:
+        # NAT translations are learned; static mappings stay.
+        nat.clear_runtime()
     snooping = getattr(proto, "snooping", None)
     if snooping is not None:
         snooping.bindings.clear()

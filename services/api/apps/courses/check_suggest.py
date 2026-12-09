@@ -20,6 +20,9 @@ becomes a list of checks for the instructor to pick from:
   access lists   for each list the solution applies to a port: packets
                  built from its entries that it permits or denies, where
                  the starting lab answers differently
+  NAT            for a router the solution sets up NAT on: which inside
+                 hosts are translated (and to what) on their way to an
+                 outside address
 
 Devices are matched by their id (a copy of a lab keeps them), then by
 hostname.  Suggestions are cleaned like any check, and those the
@@ -48,7 +51,7 @@ _SKIP_TOP = re.compile(
     r"^(building configuration|current configuration|version |service timestamps|"
     r"logging buffered|end$|interface |vlan \d|ip route |spanning-tree (vlan|mode pvst|extend)|"
     r"hostname |line (con|vty|aux)|no ip address|boot-start|boot-end|"
-    r"access-list |ip access-list |!)", re.IGNORECASE)
+    r"access-list |ip access-list |ip nat |!)", re.IGNORECASE)
 
 
 class _Lab:
@@ -445,6 +448,60 @@ def _acl_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], mod
     return out
 
 
+_NAT_HOSTS_PER_ROUTER = 3
+
+
+def _nat_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], models: dict[str, str]):
+    """Inside hosts the solution's NAT translates on their way out (and one it leaves alone)."""
+    from simulator_core.l3 import nat as _nat
+    out: list[tuple[str, dict]] = []
+    known = _lab_addresses(solution)
+    for s_id, t_id in mapping.items():
+        if models.get(s_id) != "router" or solution.session is None:
+            continue
+        router = solution.session.simulation._routers.get(t_id)
+        st = _nat.peek_state(router)
+        if st is None or not st.inside or not st.outside:
+            continue
+        old_router = starter.session.simulation._routers.get(s_id) if starter.session else None
+        old = _nat.peek_state(old_router)
+        table = router.routing_table
+        own = {i.ip_config.address for i in router._device.interfaces.values() if i.ip_config}
+
+        def via(addr):
+            route = table.lookup(addr)
+            return route.outgoing_interface if route is not None else None
+
+        outside = next((a for a in known if a not in own and via(a) in st.outside), None)
+        inside = [a for a in known if a not in own and via(a) in st.inside]
+        if outside is None or not inside:
+            continue
+        translated, untranslated = [], []
+        for src in inside:
+            check = {"kind": "nat", "device": s_id, "protocol": "icmp", "src": str(src),
+                     "dst": str(outside), "points": 2}
+            flow = lab_checks._acl_flow(check)
+            glob, _why = _nat.predict(router, st, flow, via(src), via(outside))
+            was = None
+            if old_router is not None:
+                was, _ = _nat.predict(old_router, old, flow, old_router.routing_table.lookup(src)
+                                      and old_router.routing_table.lookup(src).outgoing_interface,
+                                      old_router.routing_table.lookup(outside)
+                                      and old_router.routing_table.lookup(outside).outgoing_interface)
+            if glob is not None and glob != was:
+                check["expect"] = "translated"
+                if "-" not in glob:
+                    check["global_ip"] = glob
+                translated.append(check)
+            elif glob is None and was is None:
+                check["expect"] = "untranslated"
+                untranslated.append(check)
+        if translated:
+            for check in translated[:_NAT_HOSTS_PER_ROUTER] + untranslated[:1]:
+                out.append(("NAT", check))
+    return out
+
+
 class _Ctx:
     def __init__(self, lab: _Lab):
         self.session = lab.session
@@ -489,6 +546,10 @@ def suggest(starter_canvas: dict | None, solution_canvas: dict | None,
     try:
         raw += _acl_suggestions(starter, solution, mapping, models)
     except Exception:  # nor on access lists
+        pass
+    try:
+        raw += _nat_suggestions(starter, solution, mapping, models)
+    except Exception:  # nor on NAT
         pass
     raw += _ping_suggestions(starter, solution, mapping, models)
 

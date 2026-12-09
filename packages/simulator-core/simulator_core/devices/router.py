@@ -263,6 +263,9 @@ class Router:
         if arp.operation == ARPMessage.ARP_REQUEST and arp.target_ip == own_ip:
             # Reply to ARP request for our IP
             self._send_arp_reply(event, arp, iface)
+        elif (arp.operation == ARPMessage.ARP_REQUEST and self._nat_alias(iface_name, arp.target_ip)):
+            # A static or pool NAT address on the outside subnet (an IOS alias).
+            self._send_arp_reply(event, arp, iface, sender_ip=arp.target_ip)
         elif (arp.operation == ARPMessage.ARP_REQUEST
               and arp.target_ip not in iface.ip_config.network):
             # Proxy ARP (on by default in IOS): answer for an off-link address
@@ -365,6 +368,12 @@ class Router:
 
     def _handle_ipv4(self, event: FrameArrival, pkt: IPv4Packet) -> None:
         """Process an IPv4 packet — forward or drop."""
+        nat = self.__dict__.get("nat")
+        if nat is not None and event.interface_name in nat.outside:
+            # Outside to inside: the inside global address is translated
+            # back before the packet is routed (l3/nat.py).
+            from simulator_core.l3 import nat as N
+            pkt = N.untranslate_inbound(self._sim, nat, pkt)
         own_ips = self._own_ips()
         if pkt.dst == LIMITED_BROADCAST or pkt.dst in own_ips:
             if pkt.dhcp is not None:
@@ -444,8 +453,24 @@ class Router:
             ))
             return
 
+        # Inside to outside: the source is translated after routing and
+        # before the outbound access list (IOS order of operations).
+        sent = pkt
+        if (nat is not None and event.interface_name in nat.inside
+                and route.outgoing_interface in nat.outside):
+            from simulator_core.l3 import nat as N
+            translated = N.translate_outbound(self._sim, self, nat, pkt, route.outgoing_interface)
+            if isinstance(translated, str):
+                self._sim._record(FrameDropped(
+                    time=event.time, seq=self._sim.next_seq(),
+                    device_id=self.device_id, interface_name=route.outgoing_interface,
+                    frame=event.frame, reason=translated,
+                ))
+                return
+            pkt = translated
+
         # An outbound access list checks only packets the router forwards.
-        if not self._acl_permits(event, pkt, route.outgoing_interface, "out"):
+        if not self._acl_permits(event, pkt, route.outgoing_interface, "out", answer=sent):
             return
 
         # Create forwarded packet with decremented TTL
@@ -470,7 +495,7 @@ class Router:
             self._send_arp_request(next_hop_ip, route.outgoing_interface)
 
     def _acl_permits(self, event: FrameArrival, pkt: IPv4Packet, iface_name: str,
-                     direction: str) -> bool:
+                     direction: str, answer: Optional[IPv4Packet] = None) -> bool:
         """
         Run the access list applied to *iface_name* in *direction* on *pkt*
         (l3/acl.py).  A denied packet is dropped and its sender told
@@ -485,10 +510,18 @@ class Router:
             device_id=self.device_id, interface_name=iface_name,
             frame=event.frame, reason=reason,
         ))
+        # (*answer*: the packet as it arrived, before NAT changed it.)
         if acl.may_answer(pkt):
-            self._send_icmp_error(event, pkt, ICMPMessage.DEST_UNREACHABLE,
+            self._send_icmp_error(event, answer or pkt, ICMPMessage.DEST_UNREACHABLE,
                                   ICMPMessage.ADMIN_PROHIBITED)
         return False
+
+    def _nat_alias(self, iface_name: str, ip: IPv4Address) -> bool:
+        nat = self.__dict__.get("nat")
+        iface = self._device.interfaces.get(iface_name)
+        if nat is None or iface_name not in nat.outside or iface is None or iface.ip_config is None:
+            return False
+        return ip in iface.ip_config.network and ip in nat.aliases()
 
     def _forward_packet(self, pkt: IPv4Packet, dst_mac: MACAddress, iface_name: str) -> None:
         """Encapsulate and transmit an IPv4 packet."""

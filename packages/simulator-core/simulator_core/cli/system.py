@@ -583,10 +583,14 @@ class SystemCommands:
                                         switch.port_security_config(name) if switch else None,
                                         switch=switch)
             from simulator_core.cli.acl import acl_iface_lines
+            from simulator_core.cli.nat import nat_iface_lines
             lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), name)
+                                        + nat_iface_lines(router, name)
                                         + ospf_iface_lines(self._route_owner(), name))
         route_owner = self._route_owner()
         lines += ospf_running_config(route_owner)
+        from simulator_core.cli.nat import nat_running_config
+        lines += nat_running_config(router)
         if route_owner is not None and route_owner.routing_table.static_routes:
             lines.append("!")
             for r in route_owner.routing_table.static_routes:
@@ -641,7 +645,9 @@ class SystemCommands:
                                     switch=switch)
         from simulator_core.cli.ospf import insert_iface_lines, ospf_iface_lines
         from simulator_core.cli.acl import acl_iface_lines
+        from simulator_core.cli.nat import nat_iface_lines
         lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), matches[0])
+                                    + nat_iface_lines(self._get_router(), matches[0])
                                     + ospf_iface_lines(self._route_owner(), matches[0]))
         lines += ["end"]
         return "\n".join(lines)

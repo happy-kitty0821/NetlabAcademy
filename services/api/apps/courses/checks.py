@@ -46,7 +46,8 @@ from rest_framework import serializers
 from apps.labs.services import simulation_adapter as adapter
 
 KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
-         "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl")
+         "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl",
+         "nat")
 MAX_CHECKS = 50
 MAX_TEXT = 200
 MAX_LINES = 10
@@ -71,6 +72,7 @@ EXPECT = {
     "ospf_interface": ("match",),
     "ospf_router": ("match",),
     "acl": ("permit", "deny"),
+    "nat": ("translated", "untranslated"),
 }
 
 # Which devices a kind can use: None = any.
@@ -89,12 +91,14 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "ospf_interface": ("router", "switch"),
     "ospf_router": ("router", "switch"),
     "acl": ("router", "switch"),
+    "nat": ("router",),
 }
 
 _DEVICE_ERRORS = {
     ("router", "switch"): "This kind of check needs a router or switch.",
     ("host",): "This kind of check needs a PC or server.",
     ("switch",): "This kind of check needs a switch.",
+    ("router",): "This kind of check needs a router.",
 }
 
 INTERFACE_STATUS = ("", "up", "down", "admin-down")
@@ -462,12 +466,33 @@ def _clean_acl(raw, check, devices):
             raise serializers.ValidationError("The port must be a number from 1 to 65535.")
 
 
+def _clean_nat(raw, check, devices):
+    check["protocol"] = _choice(raw, "protocol", ACL_PROTOCOLS,
+                                "The protocol must be ip, icmp, tcp or udp.")
+    check["src"] = _ipv4(_text(raw, "src", "The inside address"), "The inside address")
+    check["dst"] = _ipv4(_text(raw, "dst", "The outside address"), "The outside address")
+    port = raw.get("port")
+    if port in (None, "") or check["protocol"] not in ("tcp", "udp"):
+        check["port"] = None
+    else:
+        try:
+            check["port"] = int(port)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError("The port must be a number from 1 to 65535.") from None
+        if not 1 <= check["port"] <= 65535:
+            raise serializers.ValidationError("The port must be a number from 1 to 65535.")
+    glob = _text(raw, "global_ip", "The translated address", required=False)
+    check["global_ip"] = _ipv4(glob, "The translated address") if glob else ""
+    if check["expect"] == "untranslated":
+        check["global_ip"] = ""
+
+
 _CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
     "ping": _clean_ping, "show": _clean_show, "config": _clean_config, "address": _clean_address,
     "interface": _clean_interface, "vlan": _clean_vlan, "route": _clean_route,
     "neighbor": _clean_neighbor, "stp_root": _clean_stp_root, "dhcp": _clean_dhcp,
     "ospf_neighbor": _clean_ospf_neighbor, "ospf_interface": _clean_ospf_interface,
-    "ospf_router": _clean_ospf_router, "acl": _clean_acl,
+    "ospf_router": _clean_ospf_router, "acl": _clean_acl, "nat": _clean_nat,
 }
 
 
@@ -587,6 +612,11 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
     if kind == "acl":
         return (f"{check['interface']} on {name} {'permits' if expect == 'permit' else 'denies'} "
                 f"{acl_flow_text(check)} {'inbound' if check['direction'] == 'in' else 'outbound'}")
+    if kind == "nat":
+        if expect == "untranslated":
+            return f"{name} doesn't translate {acl_flow_text(check)}"
+        return (f"{name} translates {acl_flow_text(check)}"
+                + (f" to {check['global_ip']}" if check.get("global_ip") else ""))
     if kind == "stp_root":
         verb = "is" if expect == "root" else "isn't"
         return f"{name} {verb} the spanning-tree root for VLAN {check['vlan']}"
@@ -1132,12 +1162,49 @@ def _run_acl(ctx, check):
     return permitted == (check["expect"] == "permit"), text
 
 
+def _run_nat(ctx, check):
+    """
+    What the router's NAT configuration does to a new connection from the
+    inside address to the outside one: the ports it would come in and go
+    out of are found from its routing table, then the static mappings and
+    ip nat inside source lists are evaluated, as the router would.
+    """
+    from simulator_core.l3 import nat as _nat
+    from simulator_core.naming import short_name
+    sim = ctx.session.simulation
+    router = sim._routers.get(check["device"])
+    if router is None:
+        return False, f"{ctx.name(check['device'])} is not a router."
+    src, dst = ipaddress.IPv4Address(check["src"]), ipaddress.IPv4Address(check["dst"])
+    back, out = router.routing_table.lookup(src), router.routing_table.lookup(dst)
+    if back is None:
+        return check["expect"] == "untranslated", f"Not translated: no route to {src}"
+    if out is None:
+        return check["expect"] == "untranslated", f"Not translated: no route to {dst}"
+    glob, why = _nat.predict(router, _nat.peek_state(router), _acl_flow(check),
+                             back.outgoing_interface, out.outgoing_interface)
+    why = re.sub(r"(GigabitEthernet|FastEthernet|TenGigabitEthernet)\S+",
+                 lambda m: short_name(m.group(0)), why)
+    if glob is None:
+        return check["expect"] == "untranslated", f"Not translated: {why}"
+    text = f"Translated to {glob} ({why})"
+    if check["expect"] == "untranslated":
+        return False, text
+    wanted = check.get("global_ip")
+    if not wanted:
+        return True, text
+    if "-" in glob:
+        first, last = (ipaddress.IPv4Address(a) for a in glob.split("-"))
+        return first <= ipaddress.IPv4Address(wanted) <= last, text
+    return glob == wanted, text
+
+
 _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "ping": _run_ping, "show": _run_show, "config": _run_config, "address": _run_address,
     "interface": _run_interface, "vlan": _run_vlan, "route": _run_route,
     "neighbor": _run_neighbor, "stp_root": _run_stp_root, "dhcp": _run_dhcp,
     "ospf_neighbor": _run_ospf_neighbor, "ospf_interface": _run_ospf_interface,
-    "ospf_router": _run_ospf_router, "acl": _run_acl,
+    "ospf_router": _run_ospf_router, "acl": _run_acl, "nat": _run_nat,
 }
 
 
