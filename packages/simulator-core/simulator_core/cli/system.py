@@ -582,7 +582,9 @@ class SystemCommands:
             block = _iface_config_lines(device, name, iface, switch.stp if switch else None,
                                         switch.port_security_config(name) if switch else None,
                                         switch=switch)
-            lines += insert_iface_lines(block, ospf_iface_lines(self._route_owner(), name))
+            from simulator_core.cli.acl import acl_iface_lines
+            lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), name)
+                                        + ospf_iface_lines(self._route_owner(), name))
         route_owner = self._route_owner()
         lines += ospf_running_config(route_owner)
         if route_owner is not None and route_owner.routing_table.static_routes:
@@ -595,6 +597,8 @@ class SystemCommands:
                     ) if part
                 )
                 lines.append(f"ip route {r.network.network_address} {r.network.netmask} {target}")
+        from simulator_core.cli.acl import acl_running_config
+        lines += acl_running_config(self._acl_owner())
         if switch is not None and switch.span_sessions:
             from simulator_core.cli.span import span_running_config
             lines += ["!"] + span_running_config(switch, device)
@@ -636,7 +640,9 @@ class SystemCommands:
                                     switch.port_security_config(matches[0]) if switch else None,
                                     switch=switch)
         from simulator_core.cli.ospf import insert_iface_lines, ospf_iface_lines
-        lines += insert_iface_lines(block, ospf_iface_lines(self._route_owner(), matches[0]))
+        from simulator_core.cli.acl import acl_iface_lines
+        lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), matches[0])
+                                    + ospf_iface_lines(self._route_owner(), matches[0]))
         lines += ["end"]
         return "\n".join(lines)
 

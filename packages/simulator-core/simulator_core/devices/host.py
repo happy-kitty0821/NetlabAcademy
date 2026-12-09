@@ -71,6 +71,33 @@ class EchoResult:
     success: bool
     rtt_ticks: Optional[int]   # None if no reply received
     drop_reason: Optional[str]  # set when success is False
+    #: answered "administratively prohibited" (an access list): 'U' in ping
+    unreachable: bool = False
+
+
+def echo_prohibited(pending: dict, pkt: "IPv4Packet") -> None:
+    """
+    ICMP unreachable "administratively prohibited" about one of our echo
+    requests (an access list denied it on the way): record it, so ping
+    prints 'U' for it instead of waiting for a timeout.
+    """
+    icmp = pkt.icmp
+    original = icmp.original if icmp is not None else None
+    if (icmp is None or icmp.type != ICMPMessage.DEST_UNREACHABLE
+            or icmp.code != ICMPMessage.ADMIN_PROHIBITED
+            or original is None or original.icmp is None
+            or original.icmp.type != ICMPMessage.ECHO_REQUEST):
+        return
+    echo = original.icmp
+    entry = pending.pop((echo.sequence, echo.identifier), None)
+    if entry is None:
+        return
+    _sent, result = entry
+    result.results.append(EchoResult(
+        sequence=echo.sequence, success=False, rtt_ticks=None, unreachable=True,
+        drop_reason=(f"{pkt.src} answered: destination unreachable, administratively "
+                     f"prohibited (an access list denied the echo)"),
+    ))
 
 
 @dataclass
@@ -423,6 +450,7 @@ class Host:
                 else:
                     self._complete_echo(event.time, icmp)
             elif icmp.is_error:
+                echo_prohibited(self._pending_echo, pkt)
                 self.trace.on_icmp(pkt, event.time)
 
     # ------------------------------------------------------------------

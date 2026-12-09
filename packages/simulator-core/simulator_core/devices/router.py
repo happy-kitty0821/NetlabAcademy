@@ -231,11 +231,15 @@ class Router:
                 # OSPF hellos to 224.0.0.5 are for the OSPF process only.
                 from simulator_core.l3 import ospf
                 if frame.dst_mac == ospf.OSPF_MAC or (iface is not None and frame.dst_mac == iface.mac):
-                    ospf.receive(self._sim, self, event.interface_name,
-                                 frame.payload.src, frame.payload.ospf)
+                    # An inbound access list checks hellos too (l3/acl.py).
+                    if self._acl_permits(event, frame.payload, event.interface_name, "in"):
+                        ospf.receive(self._sim, self, event.interface_name,
+                                     frame.payload.src, frame.payload.ospf)
                 return
             if (iface is not None and not frame.dst_mac.is_broadcast
                     and frame.dst_mac != iface.mac):
+                return
+            if not self._acl_permits(event, frame.payload, event.interface_name, "in"):
                 return
             self._handle_ipv4(event, frame.payload)
 
@@ -380,6 +384,8 @@ class Router:
                     elif pkt.payload.type == ICMPMessage.ECHO_REPLY:
                         self._complete_echo(event.time, pkt.payload)
                     elif pkt.payload.is_error:
+                        from simulator_core.devices.host import echo_prohibited
+                        echo_prohibited(self._pending_echo, pkt)
                         self.trace.on_icmp(pkt, event.time)
                 elif pkt.udp_probe is not None:
                     # No service on a traceroute port: the trace has arrived.
@@ -438,6 +444,10 @@ class Router:
             ))
             return
 
+        # An outbound access list checks only packets the router forwards.
+        if not self._acl_permits(event, pkt, route.outgoing_interface, "out"):
+            return
+
         # Create forwarded packet with decremented TTL
         forwarded_pkt = IPv4Packet(
             src=pkt.src,
@@ -458,6 +468,27 @@ class Router:
                 (forwarded_pkt, route.outgoing_interface)
             )
             self._send_arp_request(next_hop_ip, route.outgoing_interface)
+
+    def _acl_permits(self, event: FrameArrival, pkt: IPv4Packet, iface_name: str,
+                     direction: str) -> bool:
+        """
+        Run the access list applied to *iface_name* in *direction* on *pkt*
+        (l3/acl.py).  A denied packet is dropped and its sender told
+        "administratively prohibited".
+        """
+        from simulator_core.l3 import acl
+        reason = acl.check(self._sim, self, iface_name, direction, pkt)
+        if reason is None:
+            return True
+        self._sim._record(FrameDropped(
+            time=event.time, seq=self._sim.next_seq(),
+            device_id=self.device_id, interface_name=iface_name,
+            frame=event.frame, reason=reason,
+        ))
+        if acl.may_answer(pkt):
+            self._send_icmp_error(event, pkt, ICMPMessage.DEST_UNREACHABLE,
+                                  ICMPMessage.ADMIN_PROHIBITED)
+        return False
 
     def _forward_packet(self, pkt: IPv4Packet, dst_mac: MACAddress, iface_name: str) -> None:
         """Encapsulate and transmit an IPv4 packet."""

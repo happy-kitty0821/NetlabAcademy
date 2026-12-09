@@ -290,10 +290,12 @@ class RoutingCommands:
 
         # One character per echo, in sequence order: '!' reply, '.' timeout.
         replied = {r.sequence for r in result.results if r.success}
+        prohibited = {r.sequence for r in result.results if getattr(r, "unreachable", False)}
         lines = [
             f"{translated}\nType escape sequence to abort.",
             f"Sending {result.sent}, 100-byte ICMP Echos to {target}, timeout is 2 seconds:",
-            "".join("!" if seq in replied else "." for seq in range(result.sent)),
+            "".join("!" if seq in replied else "U" if seq in prohibited else "."
+                    for seq in range(result.sent)),
         ]
         pct = int(result.received / result.sent * 100) if result.sent else 0
         summary = f"Success rate is {pct} percent ({result.received}/{result.sent})"
@@ -303,8 +305,12 @@ class RoutingCommands:
                 summary += f", round-trip min/avg/max = {min(rtts)}/{sum(rtts)//len(rtts)}/{max(rtts)} ticks"
         lines.append(summary)
         if result.received == 0:
+            # An access list's answer explains the 'U's better than the
+            # ARP wait that may have cost the first echo.
             reason = next(
-                (r.drop_reason for r in result.results if r.drop_reason), None
+                (r.drop_reason for r in result.results
+                 if r.drop_reason and getattr(r, "unreachable", False)),
+                next((r.drop_reason for r in result.results if r.drop_reason), None),
             )
             from simulator_core.devices.router import DROP_ARP_PENDING
             if reason == DROP_ARP_PENDING:

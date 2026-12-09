@@ -194,6 +194,15 @@ class L3Switching:
             self._l3_drop(time, frame, svi.name, DROP_NO_ROUTE)
             self._l3_error(pkt, svi, ICMPMessage.DEST_UNREACHABLE, ICMPMessage.HOST_UNREACHABLE)
             return
+        # The outbound access list of the SVI / routed port it leaves by.
+        from simulator_core.l3 import acl
+        (_vlan, egress), _next_hop = path
+        reason = acl.check(self._sim, self, egress.name, "out", pkt)
+        if reason is not None:
+            self._l3_drop(time, frame, egress.name, reason)
+            if acl.may_answer(pkt):
+                self._l3_error(pkt, svi, ICMPMessage.DEST_UNREACHABLE, ICMPMessage.ADMIN_PROHIBITED)
+            return
         self._mgmt_send(replace(pkt, ttl=pkt.ttl - 1))
 
     def _l3_local(self, time: int, pkt: IPv4Packet) -> None:

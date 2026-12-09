@@ -46,7 +46,7 @@ from rest_framework import serializers
 from apps.labs.services import simulation_adapter as adapter
 
 KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
-         "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router")
+         "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl")
 MAX_CHECKS = 50
 MAX_TEXT = 200
 MAX_LINES = 10
@@ -70,6 +70,7 @@ EXPECT = {
     "ospf_neighbor": ("present", "absent"),
     "ospf_interface": ("match",),
     "ospf_router": ("match",),
+    "acl": ("permit", "deny"),
 }
 
 # Which devices a kind can use: None = any.
@@ -87,6 +88,7 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "ospf_neighbor": ("router", "switch"),
     "ospf_interface": ("router", "switch"),
     "ospf_router": ("router", "switch"),
+    "acl": ("router", "switch"),
 }
 
 _DEVICE_ERRORS = {
@@ -105,6 +107,8 @@ OSPF_STATES = ("full", "2way", "any")
 OSPF_ROLES = ("", "DR", "BDR", "DROTHER", "P2P")
 OSPF_NETWORKS = ("", "broadcast", "point-to-point")
 YES_NO = ("", "yes", "no")
+ACL_DIRECTIONS = ("in", "out")
+ACL_PROTOCOLS = ("ip", "icmp", "tcp", "udp")
 
 
 # ── Starting-lab devices ─────────────────────────────────────────────────────
@@ -439,12 +443,31 @@ def _clean_ospf_router(raw, check, devices):
         raise serializers.ValidationError("Say what to check: the router ID, ABR or ASBR.")
 
 
+def _clean_acl(raw, check, devices):
+    check["interface"] = _interface(raw, "interface", "The port")
+    check["direction"] = _choice(raw, "direction", ACL_DIRECTIONS, "The direction must be in or out.")
+    check["protocol"] = _choice(raw, "protocol", ACL_PROTOCOLS,
+                                "The protocol must be ip, icmp, tcp or udp.")
+    check["src"] = _ipv4(_text(raw, "src", "The source address"), "The source address")
+    check["dst"] = _ipv4(_text(raw, "dst", "The destination address"), "The destination address")
+    port = raw.get("port")
+    if port in (None, "") or check["protocol"] not in ("tcp", "udp"):
+        check["port"] = None
+    else:
+        try:
+            check["port"] = int(port)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError("The port must be a number from 1 to 65535.") from None
+        if not 1 <= check["port"] <= 65535:
+            raise serializers.ValidationError("The port must be a number from 1 to 65535.")
+
+
 _CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
     "ping": _clean_ping, "show": _clean_show, "config": _clean_config, "address": _clean_address,
     "interface": _clean_interface, "vlan": _clean_vlan, "route": _clean_route,
     "neighbor": _clean_neighbor, "stp_root": _clean_stp_root, "dhcp": _clean_dhcp,
     "ospf_neighbor": _clean_ospf_neighbor, "ospf_interface": _clean_ospf_interface,
-    "ospf_router": _clean_ospf_router,
+    "ospf_router": _clean_ospf_router, "acl": _clean_acl,
 }
 
 
@@ -561,6 +584,9 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
         if check.get("asbr"):
             parts.append("is an AS boundary router" if check["asbr"] == "yes" else "is not an ASBR")
         return f"{name} " + ", ".join(parts)
+    if kind == "acl":
+        return (f"{check['interface']} on {name} {'permits' if expect == 'permit' else 'denies'} "
+                f"{acl_flow_text(check)} {'inbound' if check['direction'] == 'in' else 'outbound'}")
     if kind == "stp_root":
         verb = "is" if expect == "root" else "isn't"
         return f"{name} {verb} the spanning-tree root for VLAN {check['vlan']}"
@@ -1049,12 +1075,69 @@ def _run_ospf_router(ctx, check):
     return True, text[:1].upper() + text[1:]
 
 
+def acl_flow_text(check: dict) -> str:
+    """"tcp from 10.1.1.10 to 10.2.2.10 port 80" (ip / icmp echo have no port)."""
+    proto = {"ip": "IP", "icmp": "ping (ICMP echo)", "tcp": "TCP", "udp": "UDP"}[check["protocol"]]
+    text = f"{proto} from {check['src']} to {check['dst']}"
+    if check.get("port"):
+        text += f" port {check['port']}"
+    return text
+
+
+def _acl_flow(check: dict):
+    """The packet the check describes, as an access list sees it."""
+    from simulator_core.l3 import acl as _acl
+    proto = {"ip": 0, "icmp": 1, "tcp": 6, "udp": 17}[check["protocol"]]
+    flow = dict(src=ipaddress.IPv4Address(check["src"]),
+                dst=ipaddress.IPv4Address(check["dst"]), protocol=proto)
+    if proto == 1:
+        flow.update(icmp_type=8, icmp_code=0)
+    elif proto in (6, 17):
+        # A new connection from a client port; no port given: any service.
+        flow.update(src_port=49152, dst_port=check.get("port"))
+    return _acl.Flow(**flow)
+
+
+def _run_acl(ctx, check):
+    """
+    Evaluate whatever list is applied to the port in that direction on the
+    described packet, so any equivalent list (numbered or named, standard
+    or extended, any order that gives the same answer) gets the credit.
+    """
+    from simulator_core.l3 import acl as _acl
+    from simulator_core.naming import short_name
+    sim = ctx.session.simulation
+    device = ctx.devices[check["device"]]
+    iface = _device_iface(device, check["interface"])
+    if iface is None:
+        return False, f"{ctx.name(check['device'])} has no port {check['interface']}."
+    owner = sim._routers.get(check["device"]) or sim._switches.get(check["device"])
+    st = _acl.peek_state(owner)
+    where = f"{'in' if check['direction'] == 'in' else 'out'} on {short_name(iface.name)}"
+    name = st.binding(iface.name, check["direction"]) if st is not None else None
+    if name is None:
+        permitted, text = True, f"Permitted: no access list is applied {where}"
+    else:
+        acl = st.lists.get(name)
+        permitted, ace = _acl.describe_flow_result(acl, _acl_flow(check))
+        verb = "Permitted" if permitted else "Denied"
+        if acl is None:
+            text = f"Permitted: list {name} is applied {where} but doesn't exist"
+        elif not acl.entries:
+            text = f"Permitted: list {name} {where} has no entries"
+        elif ace is None:
+            text = f"{verb} by the implicit deny at the end of list {name} {where}"
+        else:
+            text = f"{verb} by list {name} {where}, entry {ace.seq} ({ace.body(acl.standard)})"
+    return permitted == (check["expect"] == "permit"), text
+
+
 _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "ping": _run_ping, "show": _run_show, "config": _run_config, "address": _run_address,
     "interface": _run_interface, "vlan": _run_vlan, "route": _run_route,
     "neighbor": _run_neighbor, "stp_root": _run_stp_root, "dhcp": _run_dhcp,
     "ospf_neighbor": _run_ospf_neighbor, "ospf_interface": _run_ospf_interface,
-    "ospf_router": _run_ospf_router,
+    "ospf_router": _run_ospf_router, "acl": _run_acl,
 }
 
 

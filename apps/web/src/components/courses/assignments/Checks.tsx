@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Layers, Lightbulb, ListChecks, Network,
+  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Layers, Lightbulb, ListChecks, ListFilter, Network,
   Pencil, Plus, Radar, Route, Router, Share2, Signpost, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -54,6 +54,8 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
     hint: "A port runs OSPF in an area, with a cost, a DR/BDR role, passive, or a network type." },
   { value: "ospf_router", label: "OSPF router", icon: Router, models: ["router", "switch"],
     hint: "A device's OSPF router ID, and whether it is an area border router or AS boundary router." },
+  { value: "acl", label: "Access list", icon: ListFilter, models: ["router", "switch"],
+    hint: "The access list applied to a port, in or out, permits or denies a packet: a ping, IP, or a TCP / UDP port. Any list that gives the same answer passes." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
     hint: "A device sees another one by CDP (on a port), so they're cabled and up." },
   { value: "stp_root", label: "STP root", icon: GitFork, models: ["switch"],
@@ -78,6 +80,7 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   ospf_neighbor: [{ value: "present", label: "is adjacent" }, { value: "absent", label: "isn't adjacent" }],
   ospf_interface: [{ value: "match", label: "matches" }],
   ospf_router: [{ value: "match", label: "matches" }],
+  acl: [{ value: "deny", label: "is denied" }, { value: "permit", label: "is permitted" }],
 };
 
 function kindIcon(kind?: CheckKind): LucideIcon {
@@ -342,6 +345,11 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     router_id: check?.router_id ?? "",
     abr: check?.abr ?? "",
     asbr: check?.asbr ?? "",
+    direction: check?.direction ?? "in",
+    protocol: check?.protocol ?? "icmp",
+    src: check?.src ?? "",
+    dst: check?.dst ?? "",
+    port: check?.port ? String(check.port) : "",
     label: check?.label ?? "",
     hint: check?.hint ?? "",
     group: check?.group ?? "",
@@ -401,6 +409,14 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       router_id: t("router_id"),
       abr: form.abr as AssignmentCheck["abr"],
       asbr: form.asbr as AssignmentCheck["asbr"],
+    },
+    acl: {
+      interface: t("interface"),
+      direction: form.direction as AssignmentCheck["direction"],
+      protocol: form.protocol as AssignmentCheck["protocol"],
+      src: t("src"),
+      dst: t("dst"),
+      port: form.protocol === "tcp" || form.protocol === "udp" ? (num("port") ?? null) : null,
     },
   };
   const group = form.group.split(/\s+/).filter(Boolean).join(" ");
@@ -707,6 +723,41 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                 <option value="no">Isn&apos;t an ASBR</option>
               </select>
             </Field>
+          </div>
+        )}
+
+        {kind === "acl" && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Applied on the port" note="Router port, subinterface, SVI or routed port.">
+              <input value={form.interface} onChange={set("interface")} placeholder="Gi0/1 or Vlan10" className={mono}
+                required />
+            </Field>
+            <Field label="Direction">
+              <select value={form.direction} onChange={set("direction")} className={FIELD}>
+                <option value="in">In (arriving on the port)</option>
+                <option value="out">Out (routed out of the port)</option>
+              </select>
+            </Field>
+            <Field label="Packet">
+              <select value={form.protocol} onChange={set("protocol")} className={FIELD}>
+                <option value="icmp">Ping (ICMP echo)</option>
+                <option value="tcp">TCP connection</option>
+                <option value="udp">UDP</option>
+                <option value="ip">Any IP</option>
+              </select>
+            </Field>
+            <Field label="From">
+              <input value={form.src} onChange={set("src")} placeholder="192.168.1.10" className={mono} required />
+            </Field>
+            <Field label="To">
+              <input value={form.dst} onChange={set("dst")} placeholder="192.168.2.20" className={mono} required />
+            </Field>
+            {(form.protocol === "tcp" || form.protocol === "udp") && (
+              <Field label="Destination port" optional note="80 web, 443 HTTPS, 22 SSH, 23 Telnet, 53 DNS.">
+                <input type="number" min={1} max={65535} value={form.port} onChange={set("port")} placeholder="80"
+                  className={FIELD + " tabular-nums"} />
+              </Field>
+            )}
           </div>
         )}
 
