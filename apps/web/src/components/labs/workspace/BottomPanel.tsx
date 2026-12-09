@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ChevronDown, ChevronUp, Phone, ScrollText, Server, Settings2, Terminal, X } from "lucide-react";
 import { DeviceTerminal } from "@/components/labs/DeviceTerminal";
+import { CloudPanel } from "@/components/labs/CloudPanel";
 import { CucmPanel } from "@/components/labs/CucmPanel";
 import { PhonePanel } from "@/components/labs/PhonePanel";
 import { ServerServicesPanel } from "@/components/labs/ServerServicesPanel";
@@ -241,11 +242,16 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
   // A server opens on its Services, a CUCM on CUCM Administration, an IP
   // phone on its keypad and screen; the console stays mounted (scrollback).
   const isServer = node.data.catalogId === "cisco-server";
+  // The Internet cloud has no console: it shows what it offers instead.
+  const isCloud = node.data.catalogId === "internet-cloud";
   const isCucm = node.data.catalogId === "cisco-cucm";
   const isPhone = node.data.catalogId === "ip-phone";
   const [view, setView] = useState<"services" | "admin" | "phone" | "console">(
     isServer ? "services" : isCucm ? "admin" : isPhone ? "phone" : "console");
   const showConsole = view === "console";
+  if (isCloud) {
+    return <div className="min-h-0 flex-1"><CloudPanel cloud={live?.devices[node.id]?.cloud} /></div>;
+  }
   return (
     <>
       {(isServer || isCucm || isPhone) && (

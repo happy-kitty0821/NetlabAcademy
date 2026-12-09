@@ -27,7 +27,7 @@ import type { LiveDevice, LiveLink, LiveState } from "@/lib/simulation-api";
 /** Size of the icon tile, in px.  FlowEdge uses it to find the tile centre. */
 export const NODE_TILE = 52;
 
-export type DeviceKind = "router" | "switch-l2" | "switch-l3" | "pc" | "laptop" | "server" | "cucm" | "phone";
+export type DeviceKind = "router" | "switch-l2" | "switch-l3" | "pc" | "laptop" | "server" | "cucm" | "phone" | "cloud";
 
 const TILE_COLOR: Record<DeviceKind, string> = {
   "router":    "#1f4f82",
@@ -38,6 +38,7 @@ const TILE_COLOR: Record<DeviceKind, string> = {
   "server":    "#3e6a96",
   "cucm":      "#1f4f82",
   "phone":     "#3e6a96",
+  "cloud":     "#1f4f82",
 };
 
 const C = {
@@ -158,6 +159,15 @@ function GlyphPaths({ kind }: { kind: DeviceKind }) {
           {[15, 20, 25].flatMap((x) => [24, 28].map((y) => (
             <circle key={`${x}-${y}`} cx={x} cy={y} r="1" fill="#ffffff" />
           )))}
+        </>
+      );
+    case "cloud":
+      // A cloud with a globe meridian line through it.
+      return (
+        <>
+          <path d="M12 29 Q6 29 6 24 Q6 19 11.5 19 Q12 12 19 12 Q25 12 27 17 Q34 17 34 23 Q34 29 28 29 Z" {...STROKE} />
+          <line x1="12" y1="24" x2="28" y2="24" stroke="#ffffff" strokeWidth="1" />
+          <ellipse cx="20" cy="22" rx="3.5" ry="6" fill="none" stroke="#ffffff" strokeWidth="1" />
         </>
       );
     case "pc":
@@ -313,6 +323,13 @@ export function CucmNode({ id, data, selected }: NodeProps<DeviceNode>) {
   return <DeviceNodeView kind="cucm" {...common} {...sub} />;
 }
 
+/** The Internet cloud: how many ISP ports it has. */
+export function CloudNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { live, common } = useTile(id, data, "Internet", selected);
+  const ports = live?.cloud?.ports.length;
+  return <DeviceNodeView kind="cloud" {...common} sub={ports ? `ISP · ${ports} ports` : "ISP"} />;
+}
+
 /** An IP phone: its address and voice VLAN while the lab runs. */
 export function PhoneNode({ id, data, selected }: NodeProps<DeviceNode>) {
   const { live, common } = useTile(id, data, "Phone", selected);
@@ -369,6 +386,7 @@ export const nodeTypes = {
   "cisco-server": ServerNode,
   "cisco-cucm":   CucmNode,
   "ip-phone":     PhoneNode,
+  "internet-cloud": CloudNode,
   "cisco-2960":   Switch2960Node,
   "cisco-9500":   Switch9500Node,
   "cisco-9300":   Switch9500Node,     // same tile: a multilayer switch

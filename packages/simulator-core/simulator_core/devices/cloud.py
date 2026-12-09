@@ -1,0 +1,281 @@
+"""
+simulator_core.devices.cloud
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The Internet: a cloud a lab connects routers (or PCs) to, standing in for
+an ISP and the hosts beyond it.  Nothing leaves the simulator.
+
+Each port is a customer link of its own subnet, with the ISP's address on
+it (eth0 203.0.113.1/24, eth1 198.51.100.1/24, eth2 192.0.2.1/24 unless the
+lab gives others).  A customer router uses the ISP address as its default
+route and an address of the subnet on its outside port.
+
+What the cloud does with a packet that reaches one of its ports:
+
+* For the ISP address itself: ping replies, traceroute ends there.
+* For a subnet of another port: routed to it (one ISP router hop), so two
+  sites on the cloud can reach each other's public addresses.
+* For a well-known Internet host (``INTERNET_HOSTS``: public DNS resolvers,
+  www.example.com, www.cisco.com...): the host answers pings and
+  traceroute probes; the resolvers answer DNS queries for the names in
+  ``INTERNET_NAMES``.  The path to them is the ISP's address, then an ISP
+  core router (``CORE``), then the host, each costing a hop of TTL, so
+  traceroute shows three hops.
+* From a private source address (RFC 1918, shared 100.64/10, link-local):
+  dropped, because the replies could never be routed back to it on the
+  Internet - the lab needs NAT.  The packet trace says so.
+* For a private or unused address: dropped (nothing answers).
+
+Answers from beyond the ISP take ``LATENCY`` extra ticks, so Internet
+round trips look longer than LAN ones.  The cloud runs no CDP (an ISP
+doesn't with its customers) and has no console.
+"""
+
+from __future__ import annotations
+
+import uuid
+from ipaddress import IPv4Address, IPv4Network
+from typing import TYPE_CHECKING, Optional
+
+from simulator_core.addresses import BROADCAST_MAC, ZERO_MAC, MACAddress
+from simulator_core.devices.host import Host
+from simulator_core.events import FrameArrival, FrameDropped, FrameTransmit
+from simulator_core.frames import (
+    ARPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet,
+)
+from simulator_core.l3 import traceroute
+
+if TYPE_CHECKING:
+    from simulator_core.simulation import Simulation
+    from simulator_core.topology import Device
+
+#: The ISP addresses each port has unless the lab sets one.
+DEFAULT_PORTS = {
+    "eth0": "203.0.113.1/24",
+    "eth1": "198.51.100.1/24",
+    "eth2": "192.0.2.1/24",
+}
+
+#: The ISP's core router: the second hop of a traceroute into the Internet.
+CORE = IPv4Address("100.64.0.1")
+
+#: Extra ticks an answer from beyond the ISP takes.
+LATENCY = 10
+
+#: Hosts on the Internet that answer: address -> name.
+INTERNET_HOSTS: dict[IPv4Address, str] = {
+    IPv4Address("8.8.8.8"): "dns.google",
+    IPv4Address("8.8.4.4"): "dns.google",
+    IPv4Address("1.1.1.1"): "one.one.one.one",
+    IPv4Address("1.0.0.1"): "one.one.one.one",
+    IPv4Address("9.9.9.9"): "dns9.quad9.net",
+    IPv4Address("93.184.215.14"): "www.example.com",
+    IPv4Address("72.163.4.185"): "www.cisco.com",
+    IPv4Address("142.250.80.46"): "www.google.com",
+    IPv4Address("140.82.112.3"): "github.com",
+    IPv4Address("185.199.108.153"): "www.netlab.academy",
+}
+
+#: Public DNS resolvers: they answer queries for INTERNET_NAMES.
+RESOLVERS = {IPv4Address(a) for a in ("8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9")}
+
+#: Names the resolvers know.
+INTERNET_NAMES: dict[str, IPv4Address] = {
+    "dns.google": IPv4Address("8.8.8.8"),
+    "one.one.one.one": IPv4Address("1.1.1.1"),
+    "dns9.quad9.net": IPv4Address("9.9.9.9"),
+    "example.com": IPv4Address("93.184.215.14"),
+    "www.example.com": IPv4Address("93.184.215.14"),
+    "cisco.com": IPv4Address("72.163.4.185"),
+    "www.cisco.com": IPv4Address("72.163.4.185"),
+    "google.com": IPv4Address("142.250.80.46"),
+    "www.google.com": IPv4Address("142.250.80.46"),
+    "github.com": IPv4Address("140.82.112.3"),
+    "www.netlab.academy": IPv4Address("185.199.108.153"),
+    "netlab.academy": IPv4Address("185.199.108.153"),
+}
+
+#: Source addresses the Internet can't route replies back to.
+_NOT_ROUTED = tuple(IPv4Network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+    "169.254.0.0/16", "127.0.0.0/8", "0.0.0.0/8"))
+
+DROP_PRIVATE_SOURCE = ("Internet: {src} is a private address - replies can't be routed back to it "
+                       "on the Internet (translate it with NAT)")
+DROP_NO_HOST = "Internet: nothing answers at {dst}"
+DROP_TTL = "Internet: TTL expired"
+
+
+def is_private(addr: IPv4Address) -> bool:
+    return any(addr in n for n in _NOT_ROUTED)
+
+
+class InternetCloud(Host):
+    """Protocol logic for the Internet cloud (see the module docstring)."""
+
+    def __init__(self, device: "Device", simulation: "Simulation") -> None:
+        super().__init__(device, simulation)
+        self.dhcp_enabled = False
+        # Packets for another port waiting for ARP: address -> [(packet, port)]
+        self._waiting: dict = {}
+        for name, iface in device.interfaces.items():
+            if iface.ip_config is None and name in DEFAULT_PORTS:
+                iface.set_ip(DEFAULT_PORTS[name])
+            iface.default_gateway = None
+
+    # -- addresses -----------------------------------------------------------
+
+    def ports(self) -> list[tuple[str, object]]:
+        """(port, address/prefix) for every addressed port, in name order."""
+        return [(n, i.ip_config) for n, i in sorted(self._device.interfaces.items())
+                if i.ip_config is not None]
+
+    def _port_for(self, addr: IPv4Address) -> Optional[str]:
+        for name, cfg in self.ports():
+            if addr in cfg.network:
+                return name
+        return None
+
+    def _port_ip(self, name: str) -> Optional[IPv4Address]:
+        iface = self._device.interfaces.get(name)
+        return iface.ip_config.address if iface is not None and iface.ip_config else None
+
+    # -- frames --------------------------------------------------------------
+
+    def handle_frame_arrival(self, event: FrameArrival) -> None:
+        frame = event.frame
+        if frame.span_copy or frame.vlan_tag is not None:
+            return
+        if frame.cdp_payload is not None:
+            self.cdp_manager.update_neighbor(local_interface=event.interface_name,
+                                             entry=frame.cdp_payload, current_tick=event.time)
+            return
+        iface = self._device.interfaces.get(event.interface_name)
+        if iface is None or iface.ip_config is None:
+            return
+        if frame.ethertype == EthernetFrame.ETHERTYPE_ARP:
+            self._arp(event, iface, frame.payload)
+        elif frame.ethertype == EthernetFrame.ETHERTYPE_IPV4:
+            if frame.dst_mac != iface.mac:
+                return
+            self._ipv4(event, iface, frame.payload)
+
+    def _arp(self, event: FrameArrival, iface, arp: ARPMessage) -> None:
+        self._arp_cache[arp.sender_ip] = arp.sender_mac
+        if arp.operation == ARPMessage.ARP_REQUEST and arp.target_ip == iface.ip_config.address:
+            reply = ARPMessage(operation=ARPMessage.ARP_REPLY, sender_mac=iface.mac,
+                               sender_ip=arp.target_ip, target_mac=arp.sender_mac,
+                               target_ip=arp.sender_ip)
+            self._send_frame(iface, arp.sender_mac, reply, EthernetFrame.ETHERTYPE_ARP,
+                             event.time + 1)
+        elif arp.operation == ARPMessage.ARP_REPLY:
+            for pkt, port in self._waiting.pop(arp.sender_ip, []):
+                self._send_frame(self._device.interfaces[port], arp.sender_mac, pkt,
+                                 EthernetFrame.ETHERTYPE_IPV4, self._sim.clock + 1)
+
+    def _ipv4(self, event: FrameArrival, iface, pkt: IPv4Packet) -> None:
+        if pkt.dhcp is not None or pkt.ospf is not None:
+            return
+        own = iface.ip_config.address
+        back = (iface, event.frame.src_mac)
+
+        def drop(reason: str) -> None:
+            self._sim._record(FrameDropped(time=event.time, seq=self._sim.next_seq(),
+                                           device_id=self.device_id,
+                                           interface_name=event.interface_name,
+                                           frame=event.frame, reason=reason))
+
+        # Addressed to the ISP router on this port.
+        if pkt.dst == own:
+            self._answer_as(pkt, own, back, delay=1)
+            return
+
+        # Another customer link on the cloud: one ISP router hop.
+        port = self._port_for(pkt.dst)
+        if port is not None and port != iface.name:
+            if pkt.ttl <= 1:
+                self._error(pkt, ICMPMessage.TIME_EXCEEDED, 0, own, back, 1)
+                drop(DROP_TTL)
+                return
+            fwd = IPv4Packet(src=pkt.src, dst=pkt.dst, protocol=pkt.protocol,
+                             ttl=pkt.ttl - 1, payload=pkt.payload)
+            self._route_out(port, fwd)
+            return
+        if port == iface.name:
+            return  # on the customer's own link: not ours to answer
+
+        # The Internet beyond: ISP edge (this port), ISP core, then the host.
+        if is_private(pkt.src):
+            drop(DROP_PRIVATE_SOURCE.format(src=pkt.src))
+            return
+        if pkt.ttl <= 1:
+            self._error(pkt, ICMPMessage.TIME_EXCEEDED, 0, own, back, 1)
+            drop(DROP_TTL)
+            return
+        if pkt.ttl == 2:
+            self._error(pkt, ICMPMessage.TIME_EXCEEDED, 0, CORE, back, 1 + LATENCY // 2)
+            drop(DROP_TTL)
+            return
+        if pkt.dst not in INTERNET_HOSTS:
+            drop(DROP_NO_HOST.format(dst=pkt.dst))
+            return
+        self._answer_as(pkt, pkt.dst, back, delay=LATENCY)
+
+    # -- answers ---------------------------------------------------------------
+
+    def _answer_as(self, pkt: IPv4Packet, me: IPv4Address, back, delay: int) -> None:
+        """Reply to *pkt* as the host *me* would."""
+        icmp = pkt.icmp
+        if icmp is not None and icmp.type == ICMPMessage.ECHO_REQUEST:
+            reply = IPv4Packet(src=me, dst=pkt.src, protocol=IPv4Packet.PROTOCOL_ICMP, ttl=64,
+                               payload=ICMPMessage(type=ICMPMessage.ECHO_REPLY, code=0,
+                                                   sequence=icmp.sequence,
+                                                   identifier=icmp.identifier))
+            self._reply(reply, back, delay)
+        elif pkt.udp_probe is not None:
+            self._error(pkt, ICMPMessage.DEST_UNREACHABLE, ICMPMessage.PORT_UNREACHABLE,
+                        me, back, delay)
+        elif pkt.dns is not None and not pkt.dns.is_response and me in RESOLVERS:
+            name = pkt.dns.name.lower().rstrip(".")
+            answer = INTERNET_NAMES.get(name)
+            msg = DNSMessage(ident=pkt.dns.ident, name=pkt.dns.name, is_response=True,
+                             answer=answer, rcode="NOERROR" if answer else "NXDOMAIN")
+            self._reply(IPv4Packet(src=me, dst=pkt.src, protocol=IPv4Packet.PROTOCOL_UDP,
+                                   ttl=64, payload=msg), back, delay)
+
+    def _error(self, pkt: IPv4Packet, icmp_type: int, code: int, src: IPv4Address,
+               back, delay: int) -> None:
+        if traceroute.may_send_error(pkt):
+            self._reply(traceroute.icmp_error(pkt, icmp_type, code, src), back, delay)
+
+    def _reply(self, pkt: IPv4Packet, back, delay: int) -> None:
+        iface, mac = back
+        self._send_frame(iface, mac, pkt, EthernetFrame.ETHERTYPE_IPV4, self._sim.clock + delay)
+
+    def _route_out(self, port: str, pkt: IPv4Packet) -> None:
+        iface = self._device.interfaces[port]
+        mac = self._arp_cache.get(pkt.dst)
+        if mac is not None:
+            self._send_frame(iface, mac, pkt, EthernetFrame.ETHERTYPE_IPV4, self._sim.clock + 1)
+            return
+        self._waiting.setdefault(pkt.dst, []).append((pkt, port))
+        request = ARPMessage(operation=ARPMessage.ARP_REQUEST, sender_mac=iface.mac,
+                             sender_ip=iface.ip_config.address,
+                             target_mac=ZERO_MAC, target_ip=pkt.dst)
+        self._send_frame(iface, BROADCAST_MAC, request,
+                         EthernetFrame.ETHERTYPE_ARP, self._sim.clock + 1)
+
+    def _send_frame(self, iface, dst_mac: MACAddress, payload, ethertype: int, time: int) -> None:
+        frame = EthernetFrame(src_mac=iface.mac, dst_mac=dst_mac, ethertype=ethertype,
+                              payload=payload, frame_id=str(uuid.uuid4()))
+        self._sim.schedule(FrameTransmit(time=max(time, self._sim.clock + 1),
+                                         seq=self._sim.next_seq(), device_id=self.device_id,
+                                         interface_name=iface.name, frame=frame))
+
+    # -- what the lab shows ----------------------------------------------------
+
+    def summary(self) -> dict:
+        return {
+            "ports": [{"port": n, "address": str(c)} for n, c in self.ports()],
+            "hosts": [{"address": str(a), "name": n} for a, n in INTERNET_HOSTS.items()],
+            "resolvers": sorted(str(a) for a in RESOLVERS),
+        }

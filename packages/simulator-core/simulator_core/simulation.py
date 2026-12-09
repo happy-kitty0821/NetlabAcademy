@@ -88,6 +88,9 @@ def _host_class(device):
     """The protocol class for a HOST device: an IP phone or a PC/server."""
     from simulator_core.devices.host import Host
     from simulator_core.devices.phone import Phone
+    if getattr(device, "is_cloud", False):
+        from simulator_core.devices.cloud import InternetCloud
+        return InternetCloud
     return Phone if getattr(device, "is_phone", False) else Host
 
 

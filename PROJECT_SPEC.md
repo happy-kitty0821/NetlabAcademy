@@ -530,6 +530,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | 4 Services and security | AAA client (TACACS+, RADIUS), SSH | Planned (Stage D) |
 | | SFTP and SCP | Planned (Stage D) |
 | | NAT and PAT | Done |
+| | Internet cloud (simulated ISP, public hosts and DNS, private sources dropped) | Done |
 | | IPv4 ACLs | Done |
 | | DNS records (A, AAAA, CNAME, MX, NS, PTR) | Planned (DNS server host) |
 | | IPsec VPN | Concept |
@@ -839,7 +840,7 @@ Phases 0, 1, 3 and 4 are largely done: the simulator core, lab workspace, saved 
 ### Phase 5 — CCNA 200-301 v2.0 completion
 
 Deliverables (Stage D in section 6.4), ordered by exam weight and dependency:
-- IPv4 ACLs (done), then NAT/PAT (done).
+- IPv4 ACLs (done), then NAT/PAT (done), with a simulated Internet cloud to translate towards (done).
 - IPv6 addressing, ND, static routing and OSPFv3; RA guard.
 - HSRP and VRRP.
 - Management plane: SSH, AAA (TACACS+/RADIUS), SFTP/SCP, NTP, SNMP; DNS, AAA and file servers as hosts.

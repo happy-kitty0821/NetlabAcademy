@@ -95,6 +95,15 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
     ],
     planned: ["Hunt groups and call pickup", "Voicemail", "Device pools and partitions"],
   },
+  "internet-cloud": {
+    supported: [
+      "ISP gateway on each port: 203.0.113.1/24 (eth0), 198.51.100.1/24 (eth1), 192.0.2.1/24 (eth2)",
+      "Well-known hosts answer ping (8.8.8.8, 1.1.1.1, 9.9.9.9, www.example.com, www.cisco.com...)",
+      "Public DNS resolvers answer names of those hosts", "Traceroute through the ISP edge and core",
+      "Drops private source addresses: the lab needs NAT", "Routes between sites on different ports",
+    ],
+    planned: ["Real Internet access through a gateway (ping and DNS)"],
+  },
   host: {
     supported: [
       "IPv4 address and default gateway", "ipconfig", "DHCP client (ipconfig /renew)",
