@@ -2,7 +2,7 @@
 
 # NetLab Academy
 
-**A browser-based networking lab for CCNA and CCNP learners.**<br/>
+**A browser-based networking lab for CCNA, CCNP Enterprise and CCNP Service Provider learners.**<br/>
 Build topologies on a CML-style canvas, start them, and configure switches,
 routers and PCs from an IOS-style console, all in the browser.
 
@@ -262,7 +262,13 @@ locally.
 | Saved labs | Working |
 | Users, roles and admin user management | Working |
 | Full role-based access control | In progress |
-| Courses and exam engine | Planned |
+| Courses, assignments, automatic checks and grading | Working |
+| Question bank and exam engine | Planned |
+| CCNA 200-301 v2.0 coverage (IPv6, ACLs, NAT, HSRP/VRRP, AAA, wireless) | In progress |
+| CCNP Enterprise (ENCOR) coverage (EIGRP, BGP, VRF, QoS, NETCONF) | Planned |
+| CCNP Service Provider (SPCOR) coverage (IS-IS, MPLS, L3VPN, Segment Routing) | Planned |
+
+The targets and the topic-by-topic coverage table are in [PROJECT_SPEC.md](PROJECT_SPEC.md) (sections 1.3 and 6.9).
 
 ---
 
