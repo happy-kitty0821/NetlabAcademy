@@ -225,6 +225,18 @@ INTERFACE_CATALOG: dict[str, _InterfaceTemplateSpec] = {
         "stp_cost": 4,
         "is_cucm": True,
     },
+    # The Internet (simulator_core.devices.cloud): an ISP on three ports,
+    # each its own subnet, and well-known hosts and DNS beyond it.  Nothing
+    # leaves the simulator.
+    "internet-cloud": {
+        "count": 3,
+        "port_type": "Ethernet",
+        "prefix": "eth",
+        "start_index": 0,
+        "speed_kbps": 1_000_000,
+        "stp_cost": 4,
+        "is_cloud": True,
+    },
     # An IP phone (simulator_core.devices.phone): two Gigabit ports, SW to
     # the switch and PC for a computer.
     "ip-phone": {
@@ -366,6 +378,10 @@ def build_device(node: dict[str, Any]) -> Device:
         if model != DeviceModel.HOST:
             raise ConfigurationError(f"Node {node_id!r}: CUCM is a host device.")
         device.is_cucm = True
+    if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_cloud"):
+        if model != DeviceModel.HOST:
+            raise ConfigurationError(f"Node {node_id!r}: the Internet cloud is a host device.")
+        device.is_cloud = True
     if catalog_id and INTERFACE_CATALOG.get(catalog_id, {}).get("is_phone"):
         if model != DeviceModel.HOST:
             raise ConfigurationError(f"Node {node_id!r}: an IP phone is a host device.")
@@ -1014,6 +1030,8 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
             entry["dhcp"] = sim.get_host(dev_id).dhcp_enabled
             if getattr(device, "is_phone", False):
                 entry["phone"] = _phone_live(sim.get_host(dev_id))
+            if getattr(device, "is_cloud", False):
+                entry["cloud"] = sim.get_host(dev_id).summary()
             cm = sim.get_host(dev_id).call_manager
             if cm is not None:
                 entry["cucm"] = {"registered": cm.tel.registered_count(),
@@ -1069,6 +1087,9 @@ def update_live_device(session: SimulationSession, device_id: str,
         if getattr(device, "is_phone", False):
             raise ValueError("An IP phone takes its address by DHCP, in the voice VLAN "
                              "its switch port gives it.")
+        if getattr(device, "is_cloud", False):
+            raise ValueError("The Internet cloud's ISP addresses are fixed: 203.0.113.1/24 on "
+                             "eth0, 198.51.100.1/24 on eth1 and 192.0.2.1/24 on eth2.")
         if not isinstance(addressing, dict):
             raise ValueError("addressing must be an object.")
         host = sim.get_host(device_id)

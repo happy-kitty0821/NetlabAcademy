@@ -50,7 +50,7 @@ export interface DeviceCatalogEntry {
   /** Simulator model type */
   model: "host" | "switch" | "router";
   /** Icon identifier */
-  icon: "pc" | "laptop" | "server" | "cucm" | "phone" | "switch-l2" | "switch-l3" | "router";
+  icon: "pc" | "laptop" | "server" | "cucm" | "phone" | "cloud" | "switch-l2" | "switch-l3" | "router";
   /** Whether the simulator supports this device type */
   simulated: boolean;
   /** Short description shown on hover */
@@ -155,6 +155,23 @@ export const DEFAULT_DEVICE_CATALOG: DeviceCatalogEntry[] = [
     description: "Dedicated call server. IP phones register with it; set it up in CUCM Administration.",
     interfaceTemplate: {
       count: 1,
+      portType: "Ethernet",
+      prefix: "eth",
+      startIndex: 0,
+      speedMbps: 1000,
+      stpCost: 4,
+    },
+  },
+  {
+    id: "internet-cloud",
+    label: "Internet",
+    modelName: "Simulated Internet (ISP)",
+    model: "host",
+    icon: "cloud",
+    simulated: true,
+    description: "A simulated ISP and the Internet beyond it: 8.8.8.8, 1.1.1.1, www.cisco.com and more answer pings, DNS and traceroute. Private addresses need NAT. Nothing leaves the lab.",
+    interfaceTemplate: {
+      count: 3,
       portType: "Ethernet",
       prefix: "eth",
       startIndex: 0,

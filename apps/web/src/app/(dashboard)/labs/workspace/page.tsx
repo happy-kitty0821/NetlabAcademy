@@ -622,6 +622,7 @@ export default function WorkspacePage() {
       : entry.icon === "server" ? (n) => `Server-${n + 1}`
       : entry.icon === "cucm"   ? (n) => `CUCM-${n + 1}`
       : entry.icon === "phone"  ? (n) => `Phone-${n + 1}`
+      : entry.icon === "cloud"  ? (n) => (n === 0 ? "Internet" : `Internet-${n + 1}`)
       : entry.icon === "router" ? (n) => `R${n + 1}`
       : entry.icon === "switch-l3" ? (n) => `MLS${n + 1}`
       : (n) => `SW${n + 1}`;
@@ -636,7 +637,7 @@ export default function WorkspacePage() {
         // An IP phone always takes its address by DHCP.
         ? { hostname, model: entry.model, catalogId: entry.id, dhcp: true }
         : { hostname, model: entry.model, catalogId: entry.id,
-            ip: entry.model === "host" ? "" : undefined },
+            ip: entry.model === "host" && entry.icon !== "cloud" ? "" : undefined },
     };
 
     setNodes((nds) => [...nds, newNode]);

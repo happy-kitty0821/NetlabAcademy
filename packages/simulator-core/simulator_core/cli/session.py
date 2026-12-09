@@ -239,6 +239,9 @@ class CLISession(
         Invalid-input errors are rendered IOS-style here, at the outermost
         call, with the caret aligned to the prompt the user typed at.
         """
+        device = self.simulation.topology.devices.get(self.device_id)
+        if device is not None and getattr(device, "is_cloud", False):
+            return "% The Internet cloud has no console: it is the ISP and the hosts beyond it."
         prompt = self.prompt()
         # Record commands (IOS includes "show history" itself) but never a
         # line typed at an interactive prompt such as a password.

@@ -345,6 +345,15 @@ export interface LiveDevice {
   phone?: PhoneScreen;
   /** A CUCM: phones registered, phones in its database, calls up now. */
   cucm?: { registered: number; phones: number; calls: number };
+  /** The Internet cloud: its ISP ports, the hosts that answer and the DNS resolvers. */
+  cloud?: CloudSummary;
+}
+
+/** What the Internet cloud offers a lab (nothing leaves the simulator). */
+export interface CloudSummary {
+  ports: { port: string; address: string }[];
+  hosts: { address: string; name: string }[];
+  resolvers: string[];
 }
 
 /**

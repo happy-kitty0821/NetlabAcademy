@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Edge } from "@xyflow/react";
-import { Cable, ChevronRight, Pencil, Terminal, Trash2 } from "lucide-react";
+import { Cable, ChevronRight, Globe, Pencil, Terminal, Trash2 } from "lucide-react";
 import type { DeviceNode } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import { cablePorts, portOn, usedPorts } from "@/lib/edgeLabels";
@@ -163,6 +163,13 @@ function LabView({ nodes, edges, labName, simState, live, onSelect }: InspectorP
   );
 }
 
+/** The Internet cloud's ISP addresses (devices/cloud.py DEFAULT_PORTS). */
+const CLOUD_PORTS = [
+  { port: "eth0", address: "203.0.113.1/24" },
+  { port: "eth1", address: "198.51.100.1/24" },
+  { port: "eth2", address: "192.0.2.1/24" },
+];
+
 function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, onOpenConsole, onEditNode }: InspectorProps & { node: DeviceNode }) {
   const running = simState === "running";
   const now = running ? live?.devices[node.id] : undefined;
@@ -172,7 +179,10 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
   const states = useDeviceStates([node.id], sessionId, running, refreshKey);
   const used = useMemo(() => usedPorts(node.id, nodes, edges), [node.id, nodes, edges]);
   const ports = cablePorts(node);
-  const showAll = node.data.model !== "host";
+  // The Internet cloud: an ISP address on every port, no console.
+  const isCloud = node.data.catalogId === "internet-cloud";
+  const ispPorts = now?.cloud?.ports ?? CLOUD_PORTS;
+  const showAll = node.data.model !== "host" || isCloud;
   const listed = showAll ? ports : ports.slice(0, 1);
 
   return (
@@ -180,10 +190,21 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
       <Header title={String(now?.hostname || node.data.hostname)}
         subtitle={now?.booting ? `${modelName(node)} · booting` : modelName(node)} />
       <div className="flex gap-2 border-b border-overlay px-4 py-2.5">
-        <ActionButton onClick={() => onOpenConsole(node.id)} icon={Terminal}>Console</ActionButton>
+        {isCloud
+          ? <ActionButton onClick={() => onOpenConsole(node.id)} icon={Globe}>What it offers</ActionButton>
+          : <ActionButton onClick={() => onOpenConsole(node.id)} icon={Terminal}>Console</ActionButton>}
         <ActionButton onClick={() => onEditNode(node)} icon={Pencil}>Edit</ActionButton>
       </div>
-      {ip && (
+      {isCloud && (
+        <Section title="ISP addresses">
+          {ispPorts.map((p) => (
+            <p key={p.port} className="font-mono text-xs">
+              <span className="text-fg-muted">{p.port}</span> {p.address}
+            </p>
+          ))}
+        </Section>
+      )}
+      {ip && !isCloud && (
         <Section title={now?.dhcp ? "Addressing · from DHCP" : "Addressing"}>
           <p className="font-mono text-xs">{ip}</p>
           {gateway && <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {gateway}</p>}

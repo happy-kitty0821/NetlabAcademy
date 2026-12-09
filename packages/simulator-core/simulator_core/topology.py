@@ -337,6 +337,9 @@ class Device:
     # A host that is a CUCM appliance (l3/cucm.py): a call server for IP
     # phones, configured from the web app's CUCM Administration panel.
     is_cucm: bool = False
+    # A host that is the Internet cloud (devices/cloud.py): an ISP and the
+    # hosts beyond it, never the real Internet.
+    is_cloud: bool = False
     # Hardware platform from the device catalog ("C9500"); see platforms.py.
     platform: Optional[str] = None
 
