@@ -1,0 +1,152 @@
+/* Landing page. Everything that moves by itself stops under
+   [data-motion="off"] (reduced motion, or the page's Pause button), and
+   nothing is hidden until an animation has run. */
+
+.land-display {
+  font-family: var(--font-display), var(--font-sans);
+  font-weight: 800;
+  font-stretch: 125%;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+/* The headline opens out from condensed to wide. */
+@keyframes landStretch { from { font-stretch: 62%; } to { font-stretch: 125%; } }
+.land-stretch { animation: landStretch 0.9s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
+
+/* "cable." is two halves of the same word; they slip apart when one is cut. */
+.land-slice { position: relative; display: inline-block; }
+.land-slice > [aria-hidden] { display: block; transition: transform 0.45s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.land-slice > [aria-hidden]:nth-child(2) { clip-path: polygon(-5% -20%, 105% -20%, 105% 39.5%, -5% 67.5%); }
+.land-slice > [aria-hidden]:nth-child(3) { position: absolute; inset: 0; clip-path: polygon(-5% 66%, 105% 38%, 105% 130%, -5% 130%); }
+.land-slice.is-cut > [aria-hidden]:nth-child(2) { transform: translate(-0.03em, -0.05em) rotate(-2.5deg); }
+.land-slice.is-cut > [aria-hidden]:nth-child(3) { transform: translate(0.1em, 0.1em) rotate(2deg); }
+
+.land-link { transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1), background-color 0.18s; }
+.land-link:hover { transform: translateY(-2px); }
+.land-link:active { transform: none; }
+
+/* ── Hero network ─────────────────────────────────────────────────── */
+
+.land-cable-edge { fill: none; stroke: var(--rack-ink); stroke-width: 14; stroke-linecap: round; stroke-linejoin: round; }
+.land-cable-core { fill: none; stroke: var(--text-inverse); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; transition: stroke 0.3s; }
+.land-cable-core.is-used { stroke: var(--accent-primary); }
+.land-device-name { font: 700 17px var(--font-mono); fill: var(--rack-ink); }
+.land-packet circle { fill: var(--text-inverse); stroke: var(--rack-ink); stroke-width: 5; }
+.land-packet[data-back="true"] circle { fill: var(--led-green); }
+.land-snip { translate: -50% -50%; transition: scale 0.18s cubic-bezier(0.2, 0, 0, 1), background-color 0.2s; }
+.land-snip:hover { scale: 1.12; }
+.land-snip:hover svg { rotate: -18deg; }
+.land-snip svg { transition: rotate 0.18s; }
+
+@keyframes landLog { from { transform: translateY(100%); opacity: 0.3; } to { transform: none; opacity: 1; } }
+.land-log { animation: landLog 0.16s ease-out; }
+
+/* ── One ping ─────────────────────────────────────────────────────── */
+
+.land-trunk { height: 18px; translate: 0 -50%; background: var(--cable-yellow); border-block: 4px solid var(--rack-ink); }
+.land-stop { transition: scale 0.3s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.land-stop.is-on { scale: 1.12; }
+
+/* The frame: addresses, payload, and a tag that pushes in between them. */
+.land-frame {
+  display: flex; height: 40px; translate: -50% -50%;
+  border: 4px solid var(--rack-ink); border-radius: 6px; overflow: hidden; background: var(--text-inverse);
+}
+.land-frame span { width: 24px; background: var(--accent-primary); }
+.land-frame span:last-child { background: var(--text-inverse); }
+.land-frame i { width: 0; background: var(--status-error); transition: width 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.land-frame.is-tagged i { width: 18px; }
+.land-frame.is-back span:first-child { background: var(--status-success); }
+
+@media (max-width: 639px) {
+  .land-frame { height: 30px; border-width: 3px; }
+  .land-frame span { width: 13px; }
+  .land-frame.is-tagged i { width: 10px; }
+}
+.land-field {
+  flex: var(--grow) 1 auto; min-width: 0; overflow: hidden; padding: 0.6rem 0.75rem;
+  box-shadow: 0 0 0 1px var(--rack-ink);
+  transition: flex-grow 0.4s cubic-bezier(0.2, 0, 0, 1), padding 0.4s, background-color 0.3s;
+}
+.land-field.is-changed { background: var(--cable-yellow); }
+.land-field.is-changed p:first-child { color: var(--rack-ink); }
+.land-field p:last-child { min-height: 1.6em; }
+@media (min-width: 1024px) {
+  .land-field { flex-basis: 0; }
+  .land-field[data-empty] { flex-grow: 0.0001; padding-inline: 0; box-shadow: none; }
+  .land-field[data-empty] p { opacity: 0; }
+}
+@media (max-width: 1023px) {
+  .land-field { flex: 1 1 33%; padding: 0.4rem 0.6rem; }
+  .land-field:nth-child(-n + 2) { flex-basis: 50%; }
+  .land-field[data-empty] { opacity: 0.35; }
+}
+@keyframes landFlap { from { transform: rotateX(-90deg); } to { transform: none; } }
+.land-flap { display: inline-block; transform-origin: 50% 0; animation: landFlap 0.26s ease-out backwards; }
+@keyframes landSwap { from { transform: translateY(14px); opacity: 0.2; } to { transform: none; opacity: 1; } }
+.land-swap { animation: landSwap 0.32s cubic-bezier(0.2, 0, 0, 1); }
+
+/* A short window (a phone on its side): the scene matters more than its title. */
+@media (max-height: 600px) {
+  .land-journey h2 { font-size: 1.25rem; }
+  .land-journey > div { gap: 0.4rem; padding-block: 0.4rem; }
+  .land-scene { height: 5.5rem; }
+  .land-stop { width: 3rem; height: 3rem; }
+  .land-scene p { font-size: 0.75rem; }
+  .land-scene p span { display: none; }
+  .land-field { padding-block: 0.15rem; }
+  .land-story { min-height: 4.5rem; margin-top: 0.4rem; }
+  .land-story p { font-size: 0.95rem; line-height: 1.35; }
+}
+
+/* ── Consoles ─────────────────────────────────────────────────────── */
+
+.land-topic { font-stretch: 75%; letter-spacing: -0.01em; word-spacing: 0.06em; transition: font-stretch 0.45s cubic-bezier(0.2, 0.9, 0.2, 1), color 0.2s; }
+.land-topic.is-on { font-stretch: 118%; }
+@keyframes landBlink { 50% { opacity: 0; } }
+.land-caret { display: inline-block; width: 0.6em; height: 1.1em; vertical-align: text-bottom; background: var(--cable-console); animation: landBlink 1s steps(1) infinite; }
+.land-led { width: 8px; height: 8px; border-radius: 2px; background: var(--led-green); animation: landBlink 0.7s steps(1) infinite; }
+
+/* ── Rack ─────────────────────────────────────────────────────────── */
+
+.land-bay { border-inline: 14px solid var(--rack-ink); background: var(--surface-border); }
+.land-unit + .land-unit .land-bay { border-top: 4px solid var(--surface-base); }
+.land-panel { transition: transform 0.75s cubic-bezier(0.16, 1, 0.3, 1); }
+.land-panel-name { font: 600 17px var(--font-sans); fill: var(--text-inverse); }
+.land-panel-small { font: 600 11px var(--font-mono); fill: var(--phone-screen-muted); }
+.land-port-led { fill: var(--led-green); }
+.land-port-led.is-dark { fill: var(--rack-edge); }
+[data-motion="on"] .land-unit:not(.is-in) .land-panel { transform: translateX(34%); }
+[data-motion="on"] .land-bay { overflow: hidden; }
+@keyframes landBoot { 0%, 40% { fill: var(--rack-edge); } 41%, 99% { fill: var(--led-amber); } }
+@keyframes landActivity { 0% { opacity: 1; } 50% { opacity: 0.25; } 62% { opacity: 1; } 74% { opacity: 0.25; } 86%, 100% { opacity: 1; } }
+[data-motion="on"] .land-unit.is-in .land-port-led:not(.is-dark) {
+  animation: landBoot var(--boot, 900ms) steps(1) 0.4s backwards;
+}
+[data-motion="on"] .land-unit.is-in.is-live .land-port-led.is-busy {
+  animation: landBoot var(--boot, 900ms) steps(1) 0.4s backwards, landActivity var(--beat, 2s) steps(1) 2s infinite;
+}
+[data-motion="on"] .land-unit.is-in .land-port-led.is-power { animation: landBoot 1.4s steps(1) 0.2s backwards; }
+
+/* ── Classroom ────────────────────────────────────────────────────── */
+
+.land-check > * { transition: opacity 0.2s; }
+.land-check:not(.is-done) > * { opacity: 0.6; }
+@keyframes landSpin { to { rotate: 1turn; } }
+.land-check.is-running > span:first-child { border-color: var(--rack-ink) var(--rack-ink) var(--surface-border); animation: landSpin 0.7s linear infinite; }
+@keyframes landStamp { from { scale: 1.9; } to { scale: 1; } }
+.land-check.is-done > span:first-child { animation: landStamp 0.24s cubic-bezier(0.2, 0, 0, 1); }
+
+/* ── Plug ─────────────────────────────────────────────────────────── */
+
+.land-port-name { font: 700 34px var(--font-mono); fill: var(--text-inverse); }
+.land-link-led { fill: var(--rack-ink); stroke: var(--rack-edge); stroke-width: 5; }
+.land-link-led.is-up { fill: var(--led-green); }
+.land-link-led.is-activity.is-up { fill: var(--led-amber); animation: landActivity 0.9s steps(1) infinite; }
+
+[data-motion="off"] :is(.land-stretch, .land-log, .land-flap, .land-swap, .land-caret, .land-led, .land-check > span, .land-link-led) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .land-stretch, .land-log, .land-flap, .land-swap, .land-caret, .land-led, .land-link-led { animation: none; }
+  .land-slice > [aria-hidden], .land-panel, .land-topic, .land-stop, .land-field, .land-link, .land-snip { transition: none; }
+}

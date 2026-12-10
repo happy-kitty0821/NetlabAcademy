@@ -53,6 +53,17 @@
   --phone-screen-warn:   #d29922;
   --phone-screen-danger: #f85149;
 
+  /* Landing page: the colours of the hardware. Yellow Ethernet patch leads,
+     the light-blue console cable, black rack gear. */
+  --cable-yellow:      #ffcd1c;
+  --cable-yellow-deep: #dba400;
+  --cable-console:     #7cc8f0;
+  --rack-ink:          #14171c;
+  --rack-steel:        #2b3038;
+  --rack-edge:         #4a515c;
+  --led-green:         #3fdc6a;
+  --led-amber:         #ffab2e;
+
   /* Typography */
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
@@ -76,6 +87,12 @@
   --color-warn:          var(--status-warning);
   --color-danger:        var(--status-error);
   --color-terminal:      #010409;
+  --color-cable:         var(--cable-yellow);
+  --color-cable-deep:    var(--cable-yellow-deep);
+  --color-console:       var(--cable-console);
+  --color-ink:           var(--rack-ink);
+  --color-steel:         var(--rack-steel);
+  --color-edge:          var(--rack-edge);
   --color-screen:        var(--phone-screen);
   --color-screen-raised: var(--phone-screen-raised);
   --color-screen-line:   var(--phone-screen-line);
