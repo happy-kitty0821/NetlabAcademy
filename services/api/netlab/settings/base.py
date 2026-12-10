@@ -49,6 +49,7 @@ THIRD_PARTY_APPS = [
 LOCAL_APPS = [
     "apps.accounts",
     "apps.courses",
+    "apps.exams",
     "apps.labs",
     "apps.notifications",
     "apps.mailer",

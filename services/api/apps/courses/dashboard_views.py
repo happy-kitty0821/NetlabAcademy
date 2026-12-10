@@ -6,6 +6,7 @@ GET /api/v1/courses/dashboard/ — what needs your attention, in one request.
     courses        your active courses (taught or enrolled in)
     todo           students: published work not yet turned in, soonest due first
                    (overdue work is "missing" and comes first)
+    exams          students: exams under way, open or opening later
     recent_grades  students: work returned to you, newest first
     to_review      instructors: assignments with turned-in work waiting, oldest first
     upcoming       instructors: your assignments due next, with how many turned in
@@ -27,6 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import AccountStatus, Role, User
+from apps.exams.reports import student_exams
 
 from .assignment_serializers import submission_state
 from .models import (
@@ -103,6 +105,7 @@ def _student_blocks(user, now) -> dict:
     return {
         "todo": todo[:TODO_LIMIT],
         "todo_count": len(todo),
+        "exams": student_exams(user, enrolled, LIST_LIMIT),
         "recent_grades": [
             {
                 **_assignment_ref(s.assignment), "grade": s.grade,
@@ -185,7 +188,7 @@ class DashboardView(APIView):
         data = {
             "role": user.role,
             "courses": _courses(user),
-            "todo": [], "todo_count": 0, "recent_grades": [],
+            "todo": [], "todo_count": 0, "exams": [], "recent_grades": [],
             "to_review": [], "to_review_count": 0, "upcoming": [],
             "stats": None,
         }

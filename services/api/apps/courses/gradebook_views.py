@@ -8,6 +8,9 @@ work stands (the same states the assignment page uses, extensions
 included), the grade, and the automatic checks' score.  Each row totals the
 graded work; each column averages it.  The web app builds the CSV export
 from this.
+
+Graded exams are columns too, after the assignments, with ``type`` "exam".
+They grade themselves, so they never wait for the instructor.
 """
 
 from __future__ import annotations
@@ -16,6 +19,9 @@ from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from apps.exams.models import Exam
+from apps.exams.reports import gradebook_exams
 
 from .assignment_serializers import submission_state
 from .assignment_views import _ordered
@@ -52,8 +58,9 @@ class GradebookView(APIView):
         }
         extended = extension_dates([a.pk for a in assignments])
         now = timezone.now()
+        exams, exam_cells = gradebook_exams(course, students)
 
-        columns = {a.pk: {"graded": 0, "grade_sum": 0, "to_grade": 0, "missing": 0} for a in assignments}
+        columns = {a.pk: {"graded": 0, "grade_sum": 0, "to_grade": 0, "missing": 0} for a in [*assignments, *exams]}
         rows = []
         for student in students:
             cells = {}
@@ -85,6 +92,17 @@ class GradebookView(APIView):
                 if state == "missing":
                     missing += 1
                     col["missing"] += 1
+            for exam in exams:
+                cell = cells[str(exam.pk)] = exam_cells[(exam.pk, student.pk)]
+                col = columns[exam.pk]
+                if cell["grade"] is not None:
+                    earned = round(earned + cell["grade"], 1)
+                    possible += exam.points
+                    col["graded"] += 1
+                    col["grade_sum"] += cell["grade"]
+                if cell["state"] == "missing":
+                    missing += 1
+                    col["missing"] += 1
             rows.append({
                 "student": PersonSerializer(student).data,
                 "cells": cells,
@@ -99,17 +117,18 @@ class GradebookView(APIView):
             "assignments": [
                 {
                     "id": str(a.pk),
+                    "type": "exam" if isinstance(a, Exam) else "assignment",
                     "title": a.title,
                     "points": a.points,
-                    "due_at": a.due_at,
-                    "has_checks": bool(a.checks),
+                    "due_at": a.closes_at if isinstance(a, Exam) else a.due_at,
+                    "has_checks": not isinstance(a, Exam) and bool(a.checks),
                     "graded": columns[a.pk]["graded"],
                     "to_grade": columns[a.pk]["to_grade"],
                     "missing": columns[a.pk]["missing"],
                     "average": (round(columns[a.pk]["grade_sum"] / columns[a.pk]["graded"], 1)
                                 if columns[a.pk]["graded"] else None),
                 }
-                for a in assignments
+                for a in [*assignments, *exams]
             ],
             "students": rows,
         })

@@ -1,0 +1,448 @@
+/**
+ * Question bank and exams client for /api/v1/exams/.
+ *
+ * Instructors write questions in the bank and set exams from them; students
+ * take the exams.  The server decides everything that matters: the deadline,
+ * the score, and when correct answers are shown.
+ */
+
+import { apiFetch } from "./api";
+import type { CoursePerson } from "./courses-api";
+import type { PaginatedResponse } from "@/types/api";
+
+// ── Question bank ────────────────────────────────────────────────────────────
+
+export type QuestionKind = "single" | "multiple" | "true_false";
+export type QuestionStatus = "draft" | "published" | "archived";
+export type Difficulty = "easy" | "medium" | "hard";
+
+export const KIND_LABEL: Record<QuestionKind, string> = {
+  single: "Single answer",
+  multiple: "Multiple select",
+  true_false: "True or false",
+};
+export const DIFFICULTY_LABEL: Record<Difficulty, string> = { easy: "Easy", medium: "Medium", hard: "Hard" };
+
+export interface Blueprint {
+  id: string;
+  name: string;
+  domains: { id: string; name: string; weight: number | null }[];
+}
+
+export interface AnswerOption { id?: string; text: string; correct: boolean }
+
+/** What a question asks, with its answers: instructors only. */
+export interface QuestionContent {
+  kind: QuestionKind;
+  prompt: string;
+  /** Console output or a configuration shown with the question. */
+  exhibit: string;
+  options: AnswerOption[];
+  explanation: string;
+  /** False keeps the options in the order they were written. */
+  shuffle: boolean;
+}
+
+export interface QuestionTags {
+  track: string;
+  domain: string;
+  topic: string;
+  difficulty: Difficulty;
+}
+
+export interface Question extends QuestionContent, QuestionTags {
+  id: string;
+  version: number;
+  author: CoursePerson | null;
+  status: QuestionStatus;
+  /** Other instructors can see, use and copy it. */
+  shared: boolean;
+  can_edit: boolean;
+  exam_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type QuestionInput = QuestionContent & QuestionTags & { status: QuestionStatus; shared: boolean };
+
+export interface QuestionFilters {
+  search?: string;
+  status?: string;
+  kind?: string;
+  difficulty?: string;
+  track?: string;
+  domain?: string;
+  topic?: string;
+  owner?: string;
+  /** "1": only published questions, the ones an exam can use. */
+  usable?: string;
+  page?: number;
+  page_size?: number;
+}
+
+let blueprints: Promise<Blueprint[]> | null = null;
+
+/** The certifications and their domains (they only change with a release). */
+export function getBlueprints(): Promise<Blueprint[]> {
+  blueprints ??= apiFetch<Blueprint[]>("/exams/blueprints/").catch((err) => {
+    blueprints = null;
+    throw err;
+  });
+  return blueprints;
+}
+
+export function listQuestions(filters: QuestionFilters = {}): Promise<PaginatedResponse<Question>> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, String(value));
+  return apiFetch(`/exams/questions/?${params}`);
+}
+
+export function listTopics(): Promise<{ topic: string; questions: number }[]> {
+  return apiFetch("/exams/questions/topics/");
+}
+
+export function createQuestion(data: QuestionInput): Promise<Question> {
+  return apiFetch("/exams/questions/", { method: "POST", body: JSON.stringify(data) });
+}
+
+export function updateQuestion(id: string, data: Partial<QuestionInput>): Promise<Question> {
+  return apiFetch(`/exams/questions/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+}
+
+export function duplicateQuestion(id: string): Promise<Question> {
+  return apiFetch(`/exams/questions/${id}/duplicate/`, { method: "POST" });
+}
+
+export type BulkAction = "publish" | "draft" | "archive" | "share" | "unshare" | "delete";
+
+export function bulkQuestions(ids: string[], action: BulkAction): Promise<{ updated: number; skipped: number }> {
+  return apiFetch("/exams/questions/bulk/", { method: "POST", body: JSON.stringify({ ids, action }) });
+}
+
+export interface QuestionImportResult {
+  committed: boolean;
+  counts: { add: number; skip: number; error: number };
+  rows: { row: number; prompt: string; kind: QuestionKind | null; action: "add" | "skip" | "error"; error: string }[];
+}
+
+export function importQuestions(
+  file: File,
+  options: { commit: boolean; publish: boolean; shared: boolean },
+): Promise<QuestionImportResult> {
+  const body = new FormData();
+  body.append("file", file);
+  for (const [key, value] of Object.entries(options)) body.append(key, String(value));
+  return apiFetch("/exams/questions/import/", { method: "POST", body });
+}
+
+// ── Exams ────────────────────────────────────────────────────────────────────
+
+export type Feedback = "each" | "submit" | "close" | "score";
+export type ScorePolicy = "best" | "latest";
+
+export const FEEDBACK_LABEL: Record<Feedback, string> = {
+  each: "After each question",
+  submit: "When they submit",
+  close: "When the exam closes",
+  score: "Never (score and topics only)",
+};
+
+export interface AttemptSummary {
+  id: string;
+  number: number;
+  status: "in_progress" | "submitted";
+  started_at: string;
+  deadline: string | null;
+  submitted_at: string | null;
+  /** The server closed it when the time ran out. */
+  timed_out: boolean;
+  earned: number | null;
+  possible: number | null;
+  percent: number | null;
+  /** null when the exam has no pass mark. */
+  passed: boolean | null;
+}
+
+/** An exam's rules for the signed-in student, and how they did. */
+export interface MyExam {
+  state: "upcoming" | "open" | "closed";
+  closes_at: string | null;
+  time_limit: number | null;
+  max_attempts: number | null;
+  attempts_left: number | null;
+  can_start: boolean;
+  open_attempt_id: string | null;
+  attempts: AttemptSummary[];
+  /** The attempt the result comes from. */
+  counting_id: string | null;
+  percent: number | null;
+  grade: number | null;
+  passed: boolean | null;
+}
+
+export interface ExamSettings {
+  title: string;
+  instructions: string;
+  opens_at: string | null;
+  closes_at: string | null;
+  /** Minutes. */
+  time_limit: number | null;
+  max_attempts: number | null;
+  score_policy: ScorePolicy;
+  /** Ask each student this many, drawn at random; null asks all. */
+  draw_count: number | null;
+  shuffle_questions: boolean;
+  shuffle_options: boolean;
+  partial_credit: boolean;
+  feedback: Feedback;
+  graded: boolean;
+  points: number;
+  pass_percent: number | null;
+}
+
+export interface Exam extends ExamSettings {
+  id: string;
+  course_id: string;
+  course_name: string;
+  status: "draft" | "published";
+  published_at: string | null;
+  can_manage: boolean;
+  /** How many questions each student gets. */
+  question_count: number;
+  /** Managers: how many the exam has to draw from. */
+  bank_count: number | null;
+  counts: { students: number; submitted: number; in_progress: number; average: number | null } | null;
+  /** Students only. */
+  mine: MyExam | null;
+}
+
+export interface ExamQuestion extends QuestionContent, QuestionTags {
+  id: number;
+  question_id: string;
+  version: number;
+  position: number;
+  points: number;
+  /** Doesn't count any more. */
+  excluded: boolean;
+  /** The bank has a newer version. */
+  outdated: boolean;
+}
+
+export function listExams(courseId: string): Promise<Exam[]> {
+  return apiFetch(`/exams/courses/${courseId}/`);
+}
+
+export function getExam(id: string): Promise<Exam> {
+  return apiFetch(`/exams/${id}/`);
+}
+
+export function createExam(courseId: string, data: Partial<ExamSettings>): Promise<Exam> {
+  return apiFetch(`/exams/courses/${courseId}/`, { method: "POST", body: JSON.stringify(data) });
+}
+
+export function updateExam(id: string, data: Partial<ExamSettings & { status: Exam["status"] }>): Promise<Exam> {
+  return apiFetch(`/exams/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+}
+
+export function deleteExam(id: string): Promise<void> {
+  return apiFetch(`/exams/${id}/`, { method: "DELETE" });
+}
+
+export function duplicateExam(id: string): Promise<Exam> {
+  return apiFetch(`/exams/${id}/duplicate/`, { method: "POST", body: "{}" });
+}
+
+export function getExamQuestions(id: string): Promise<ExamQuestion[]> {
+  return apiFetch(`/exams/${id}/questions/`);
+}
+
+export function setExamQuestions(
+  id: string,
+  questions: { question_id: string; points: number; latest?: boolean }[],
+): Promise<ExamQuestion[]> {
+  return apiFetch(`/exams/${id}/questions/`, { method: "PUT", body: JSON.stringify({ questions }) });
+}
+
+/** Stop (or start again) counting a question; every attempt is scored again. */
+export function excludeQuestion(examId: string, itemId: number, excluded: boolean): Promise<{ rescored: number }> {
+  return apiFetch(`/exams/${examId}/questions/${itemId}/exclude/`, {
+    method: "POST",
+    body: JSON.stringify({ excluded }),
+  });
+}
+
+// ── Results (managers) ───────────────────────────────────────────────────────
+
+export interface Allowance { extra_minutes: number; extra_attempts: number; closes_at: string | null }
+
+export interface TopicResult { topic: string; earned: number; possible: number; questions: number; percent: number }
+
+export interface StudentResult {
+  student: CoursePerson;
+  state: "not_started" | "in_progress" | "submitted" | "missing";
+  attempts: (AttemptSummary & { times_opened: number; times_left: number })[];
+  counting_id: string | null;
+  percent: number | null;
+  grade: number | null;
+  passed: boolean | null;
+  allowance: Allowance | null;
+}
+
+export interface QuestionResult extends ExamQuestion {
+  asked: number;
+  skipped: number;
+  right: number;
+  percent: number | null;
+  /** How many students chose each option, by its id. */
+  picks: Record<string, number>;
+}
+
+export interface ExamResults {
+  summary: {
+    students: number;
+    submitted: number;
+    average: number | null;
+    median: number | null;
+    highest: number | null;
+    lowest: number | null;
+    passed: number | null;
+    /** Students scoring 0–9 %, 10–19 % … 90–100 %. */
+    buckets: number[];
+  };
+  students: StudentResult[];
+  questions: QuestionResult[];
+  topics: TopicResult[];
+}
+
+export function getResults(id: string): Promise<ExamResults> {
+  return apiFetch(`/exams/${id}/results/`);
+}
+
+export function setAllowance(examId: string, studentId: string, data: Allowance): Promise<Allowance> {
+  return apiFetch(`/exams/${examId}/allowances/${studentId}/`, { method: "PUT", body: JSON.stringify(data) });
+}
+
+export function removeAllowance(examId: string, studentId: string): Promise<void> {
+  return apiFetch(`/exams/${examId}/allowances/${studentId}/`, { method: "DELETE" });
+}
+
+// ── Taking an exam ───────────────────────────────────────────────────────────
+
+export interface AttemptItem {
+  position: number;
+  kind: QuestionKind;
+  prompt: string;
+  exhibit: string;
+  options: { id: string; text: string }[];
+  /** How many options to choose. */
+  choose: number;
+  points: number;
+  answer: string[];
+  flagged: boolean;
+  checked: boolean;
+  /** Only once the exam's feedback setting allows it. */
+  result: {
+    correct: string[];
+    /** 0 to 1. */
+    credit: number | null;
+    explanation: string;
+    topic: string;
+    domain: string;
+    excluded: boolean;
+  } | null;
+}
+
+export interface Attempt extends AttemptSummary {
+  exam: {
+    id: string;
+    title: string;
+    course_id: string;
+    course_name: string;
+    feedback: Feedback;
+    closes_at: string | null;
+    pass_percent: number | null;
+    partial_credit: boolean;
+  };
+  student: CoursePerson;
+  is_mine: boolean;
+  seconds_left: number | null;
+  released: boolean;
+  question_count: number;
+  items: AttemptItem[];
+  topics: TopicResult[];
+}
+
+export function startExam(id: string): Promise<{ id: string }> {
+  return apiFetch(`/exams/${id}/start/`, { method: "POST" });
+}
+
+export function getAttempt(id: string): Promise<Attempt> {
+  return apiFetch(`/exams/attempts/${id}/`);
+}
+
+export function saveItem(
+  attemptId: string,
+  position: number,
+  data: { answer?: string[]; flagged?: boolean },
+): Promise<{ position: number; answer: string[]; flagged: boolean }> {
+  return apiFetch(`/exams/attempts/${attemptId}/items/${position}/`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+    // Finishes even if the student closes the tab right after answering.
+    keepalive: true,
+  });
+}
+
+export function checkItem(attemptId: string, position: number): Promise<AttemptItem> {
+  return apiFetch(`/exams/attempts/${attemptId}/items/${position}/check/`, { method: "POST" });
+}
+
+export function submitAttempt(id: string): Promise<Attempt> {
+  return apiFetch(`/exams/attempts/${id}/submit/`, { method: "POST" });
+}
+
+export function reportLeft(id: string): Promise<void> {
+  return apiFetch(`/exams/attempts/${id}/left/`, { method: "POST", keepalive: true });
+}
+
+// ── Words and links ──────────────────────────────────────────────────────────
+
+export const examHref = (courseId: string, examId: string) => `/courses/${courseId}/exams/${examId}`;
+export const attemptHref = (courseId: string, examId: string, attemptId: string) =>
+  `${examHref(courseId, examId)}/attempts/${attemptId}`;
+
+/** A Markdown question as one plain line, for lists. */
+export const plainText = (markdown: string) =>
+  markdown.replace(/^\s*(#{1,6}|>|```.*)\s*/gm, "").replace(/\*\*|`/g, "").trim();
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** 90 → "1 h 30 min". */
+export function minutesText(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h ? `${h} h` : "", m ? `${m} min` : ""].filter(Boolean).join(" ");
+}
+
+/** How long an attempt took. */
+export function tookText(a: AttemptSummary): string {
+  if (!a.submitted_at) return "";
+  const seconds = Math.max(0, Math.round((Date.parse(a.submitted_at) - Date.parse(a.started_at)) / 1000));
+  return seconds < 60 ? `${seconds} s` : minutesText(Math.round(seconds / 60));
+}
+
+/** 3725 → "1:02:05", 65 → "1:05". */
+export function clockText(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = String(seconds % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+/** Green from 80 %, amber from 50 %, red below (as in the gradebook). */
+export function scoreTone(percent: number | null): { text: string; bg: string; bar: string } {
+  if (percent === null) return { text: "text-fg-subtle", bg: "bg-overlay", bar: "bg-line" };
+  if (percent >= 80) return { text: "text-ok", bg: "bg-ok/10", bar: "bg-ok" };
+  if (percent >= 50) return { text: "text-warn", bg: "bg-warn/10", bar: "bg-warn" };
+  return { text: "text-danger", bg: "bg-danger/10", bar: "bg-danger" };
+}
