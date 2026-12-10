@@ -74,8 +74,9 @@ export interface DeviceNodeData extends Record<string, unknown> {
   /**
    * What the device kept from the last run (read on Stop and Save, sent on
    * Start): a router's or switch's startup-config ("write memory"), a
-   * switch's VLANs, a router's configuration register, a server's services,
-   * the Internet cloud's addresses and hosts.
+   * switch's VLANs and VTP settings, a router's configuration register, a
+   * server's services, a CUCM's configuration, the Internet cloud's addresses
+   * and hosts.
    * Wipe clears it.
    */
   config?: DeviceSavedState;
@@ -85,7 +86,10 @@ export interface DeviceSavedState {
   startup_config?: string | null;
   config_register?: number;
   vlans?: { id: number; name: string; shutdown: boolean; suspended: boolean }[];
+  /** VTP lives in vlan.dat: a server's or client's is not in the startup-config. */
+  vtp?: Record<string, unknown>;
   services?: Record<string, unknown>;
+  cucm?: Record<string, unknown>;
   cloud?: CloudConfig;
 }
 
