@@ -324,11 +324,14 @@ export default function WorkspacePage() {
     if (!currentLab || !assignment || currentLab.readOnly) return;
     const ok = await confirm({
       title: `Turn in ${assignment.title}?`,
-      message: dirty
-        ? "Your changes are saved first. Then your instructor sees the lab as it is, and it's locked until you unsubmit it or it's returned."
-        : "Your instructor sees the lab as it is now. It's locked until you unsubmit it or it's returned.",
+      message: (dirty
+        ? "Your changes are saved first. Then your instructor sees the lab as it is, and it's locked until "
+        : "Your instructor sees the lab as it is now. It's locked until ") +
+        (assignment.turn_ins_left === 1
+          ? "it's returned. This is your last turn-in, so you can't unsubmit it."
+          : "you unsubmit it or it's returned."),
       confirmLabel: dirty ? "Save and turn in" : "Turn in",
-      tone: "accent",
+      tone: assignment.turn_ins_left === 1 ? "warning" : "accent",
       from: { label: currentLab.name, icon: Network },
       to: { label: assignment.course_name, icon: Send },
       log: `%ASSIGN-5-TURNED_IN: ${assignment.title}`,
@@ -793,7 +796,7 @@ export default function WorkspacePage() {
           href: assignmentHref(currentLab.assignment.course_id, currentLab.assignment.id),
           locked: currentLab.assignment.locked,
           returned: currentLab.assignment.status === "returned",
-          canTurnIn: Boolean(currentLab.isOwner && !currentLab.assignment.locked),
+          canTurnIn: Boolean(currentLab.isOwner && !currentLab.assignment.locked && !currentLab.assignment.turn_in_block),
         } : null}
         onTurnIn={() => void handleTurnIn()}
         onSave={handleSave} onSaveAs={() => setSaveDialog("saveAs")}

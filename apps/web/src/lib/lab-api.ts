@@ -49,6 +49,9 @@ export interface LabAssignment {
   status: "in_progress" | "submitted" | "returned";
   /** Turned in: it can't be saved over until it's unsubmitted or returned. */
   locked: boolean;
+  /** One lab only (not lists): why it can't be turned in, and turn-ins left (null: no limit). */
+  turn_in_block?: "closed" | "limit" | null;
+  turn_ins_left?: number | null;
 }
 
 export interface LabSummary extends LabMeta {

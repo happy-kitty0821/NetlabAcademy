@@ -196,6 +196,17 @@ class LabSerializer(_LabMetaMixin, serializers.ModelSerializer):
 
     parent_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
 
+    def get_assignment(self, obj: Lab):
+        """As in lists, plus whether the student can turn it in (again) from the workspace."""
+        data = super().get_assignment(obj)
+        if data is not None:
+            from apps.courses.models import turn_in_block  # apps.courses imports apps.labs
+
+            sub = assignment_submission(obj)
+            data["turn_in_block"] = turn_in_block(sub.assignment, sub)
+            data["turn_ins_left"] = sub.turn_ins_left
+        return data
+
     class Meta:
         model = Lab
         fields = [

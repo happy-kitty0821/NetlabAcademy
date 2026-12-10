@@ -17,6 +17,7 @@ from .assignment_views import (
     AssignmentSubmitView,
     AssignmentUnsubmitView,
     ExtensionView,
+    GradeMissingView,
     SubmissionCheckView,
     SubmissionListView,
     SubmissionReturnView,
@@ -70,6 +71,8 @@ urlpatterns = [
         SubmissionCheckView.as_view(),
         name="submission-check",
     ),
+    path("assignments/<uuid:assignment_id>/grade-missing/", GradeMissingView.as_view(),
+         name="assignment-grade-missing"),
     path(
         "assignments/<uuid:assignment_id>/duplicate/",
         AssignmentDuplicateView.as_view(),
