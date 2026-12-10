@@ -365,3 +365,30 @@ def test_dns_and_syslog_packets_survive_the_trace(lab):
     text = json.dumps(data)
     assert '"payload_type": "dns"' in text and '"payload_type": "syslog"' in text
     assert trace_to_json(trace_from_json(data)) == data
+
+
+# ---------------------------------------------------------------------------
+# Routers and switches as clients
+# ---------------------------------------------------------------------------
+
+def test_a_switch_and_a_router_look_names_up_with_the_server(lab):
+    sim, s = lab
+    _configure(sim, "srv1", dns=[{"name": "files.lab.local", "address": "192.168.10.100"}])
+    _cfg(s["sw1"], "interface vlan 1", "ip address 192.168.10.2 255.255.255.0", "no shutdown", "exit",
+         "ip default-gateway 192.168.10.1")
+    for dev in ("sw1", "r1"):
+        _cfg(s[dev], "ip name-server 10.0.0.100", "ip domain-name lab.local")
+        out = s[dev].execute("ping files")
+        assert 'Translating "files"...domain server (10.0.0.100) [OK]' in out
+        assert "Echos to 192.168.10.100" in out and "!" in out
+        assert "files.lab.local" in s[dev].execute("show hosts")
+    assert "router interfaces only" in _cfg(s["sw1"], "interface vlan 1", "ip address dhcp")[1]
+
+
+def test_a_router_port_leases_from_the_server_through_a_switch(lab):
+    sim, s = lab
+    _cfg(s["r1"], "interface g0/0", "ip address dhcp")
+    _configure(sim, "srv2", dhcp=[_pool()])
+    sim.advance_time(1)
+    out = s["r1"].execute("show ip interface brief")
+    assert "192.168.10.11" in out and "DHCP" in out

@@ -66,6 +66,9 @@ class Interface:
     oper_state: InterfaceState = InterfaceState.UP
     ip_config: Optional[IPv4Interface] = None
     default_gateway: Optional[str] = None  # dotted-decimal IPv4 string
+    # "ip address dhcp" on a router: ip_config is the address leased so far
+    # (l3/dhcp_client.py).
+    ip_dhcp: bool = False
     # A PC's DNS server (static setting; DHCP can supply one too).
     dns_server: Optional[str] = None
     # LLDP per interface ("no lldp transmit" / "no lldp receive"); LLDP

@@ -7,7 +7,8 @@ an ISP and the hosts beyond it.  Nothing leaves the simulator.
 Each port is a customer link of its own subnet, with the ISP's address on
 it (eth0 203.0.113.1/24, eth1 198.51.100.1/24, eth2 192.0.2.1/24 unless the
 lab gives others).  A customer router uses the ISP address as its default
-route and an address of the subnet on its outside port.
+route and an address of the subnet on its outside port, or takes both from
+the ISP's DHCP server (``ip address dhcp``).  A port can be a /31 link.
 
 What the cloud does with a packet that reaches one of its ports:
 
@@ -44,10 +45,11 @@ from simulator_core.addresses import BROADCAST_MAC, ZERO_MAC, IPv4Interface, MAC
 from simulator_core.devices.host import Host
 from simulator_core.events import FrameArrival, FrameDropped, FrameTransmit
 from simulator_core.frames import (
-    ARPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet,
+    LIMITED_BROADCAST, ARPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet,
 )
 from simulator_core.exceptions import ConfigurationError
 from simulator_core.l3 import traceroute
+from simulator_core.l3.dhcp import DHCPServer, addresses_in_use
 from simulator_core.l3.server import _NAME_RE
 from simulator_core.types import InterfaceState
 
@@ -137,8 +139,8 @@ def _parse_port(name: str, text: str) -> Optional[IPv4Interface]:
     except (ConfigurationError, ValueError):
         raise ValueError(f"{name}: {text!r} is not a host address with a prefix length "
                          "(e.g. 203.0.113.1/24).") from None
-    if not 8 <= cfg.prefix_length <= 30:
-        raise ValueError(f"{name}: use a prefix length from /8 to /30, so a router fits "
+    if not 8 <= cfg.prefix_length <= 31:
+        raise ValueError(f"{name}: use a prefix length from /8 to /31, so a router fits "
                          "on the link.")
     why = _not_public(cfg.network)
     if why:
@@ -183,6 +185,9 @@ class InternetCloud(Host):
             if iface.ip_config is None and name in DEFAULT_PORTS:
                 iface.set_ip(DEFAULT_PORTS[name])
             iface.default_gateway = None
+        # The ISP's DHCP server, for customers with "ip address dhcp".
+        self.isp_dhcp = DHCPServer()
+        self._serve_ports({n: i.ip_config for n, i in device.interfaces.items()})
 
     # -- configuration -------------------------------------------------------
 
@@ -230,6 +235,7 @@ class InternetCloud(Host):
                                      f"({cfg.network}): Internet hosts are beyond the ISP.")
 
         self.hosts = hosts
+        self._serve_ports(ports)
         changed = [n for n, c in ports.items() if c != interfaces[n].ip_config]
         if not changed:
             return
@@ -242,6 +248,24 @@ class InternetCloud(Host):
                 for name in changed:
                     interfaces[name].admin_state = state
                 self._sim.refresh_interface_states()
+
+    def _serve_ports(self, ports: dict[str, Optional[IPv4Interface]]) -> None:
+        """
+        One DHCP pool per addressed port: its subnet, the ISP address as
+        default router and the Internet's first two DNS servers.
+        """
+        dhcp = self.isp_dhcp
+        dhcp.excluded = []
+        for name, cfg in ports.items():
+            old = dhcp.pools.get(name)
+            if old is not None and (cfg is None or old.network != cfg.network):
+                dhcp.remove_pool(name)
+            if cfg is None:
+                continue
+            pool = dhcp.pool(name)
+            pool.network, pool.default_routers = cfg.network, [cfg.address]
+            pool.dns_servers = [a for a, h in self.hosts.items() if h.dns][:2]
+            dhcp.exclude(cfg.address, cfg.address)
 
     def resolve(self, name: str) -> Optional[IPv4Address]:
         """The address of the first host called *name* (or www.*name*)."""
@@ -285,6 +309,9 @@ class InternetCloud(Host):
         if frame.ethertype == EthernetFrame.ETHERTYPE_ARP:
             self._arp(event, iface, frame.payload)
         elif frame.ethertype == EthernetFrame.ETHERTYPE_IPV4:
+            if frame.payload.dhcp is not None:
+                self._isp_dhcp(event, iface, frame.payload)
+                return
             if frame.dst_mac != iface.mac:
                 return
             self._ipv4(event, iface, frame.payload)
@@ -302,8 +329,23 @@ class InternetCloud(Host):
                 self._send_frame(self._device.interfaces[port], arp.sender_mac, pkt,
                                  EthernetFrame.ETHERTYPE_IPV4, self._sim.clock + 1)
 
+    def _isp_dhcp(self, event: FrameArrival, iface, pkt: IPv4Packet) -> None:
+        """Answer a customer's DHCP client on this port."""
+        msg, own = pkt.dhcp, iface.ip_config.address
+        if not msg.from_client or int(msg.giaddr) or pkt.dst not in (LIMITED_BROADCAST, own):
+            return
+        # No console to clear conflicts with: look for free addresses afresh.
+        self.isp_dhcp.clear_conflicts()
+        reply = self.isp_dhcp.handle(msg, own, own, {own},
+                                     addresses_in_use(self._sim, msg.client_mac), self._sim.lab_time)
+        if reply is not None:
+            self._send_frame(iface, BROADCAST_MAC,
+                             IPv4Packet(src=own, dst=LIMITED_BROADCAST,
+                                        protocol=IPv4Packet.PROTOCOL_UDP, ttl=64, payload=reply),
+                             EthernetFrame.ETHERTYPE_IPV4, event.time + 1)
+
     def _ipv4(self, event: FrameArrival, iface, pkt: IPv4Packet) -> None:
-        if pkt.dhcp is not None or pkt.ospf is not None:
+        if pkt.ospf is not None:
             return
         own = iface.ip_config.address
         back = (iface, event.frame.src_mac)

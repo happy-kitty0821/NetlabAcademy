@@ -181,7 +181,9 @@ class IPv4Interface:
 
     @property
     def broadcast(self) -> IPv4Address:
-        """The broadcast address of this interface's network."""
+        """The broadcast address of this interface's network (a /31 has none of its own)."""
+        if self.prefix_length == 31:
+            return IPv4Address("255.255.255.255")
         return self.network.broadcast_address
 
     @property
@@ -193,9 +195,10 @@ class IPv4Interface:
     def is_host_address(self) -> bool:
         """
         True iff the address is neither the network address nor the broadcast address
-        of its prefix.  A /32 address is always a host address (no broadcast concept).
+        of its prefix.  A /32 address is always a host address (no broadcast concept),
+        and so are both addresses of a /31 point-to-point link (RFC 3021).
         """
-        if self.prefix_length == 32:
+        if self.prefix_length >= 31:
             return True
         net = IPv4Network(f"{self.address}/{self.prefix_length}", strict=False)
         return (

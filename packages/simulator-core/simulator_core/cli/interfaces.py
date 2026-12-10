@@ -9,6 +9,7 @@ import re
 from ipaddress import IPv4Address, IPv4Network
 from typing import Optional
 
+from simulator_core.addresses import IPv4Interface
 from simulator_core.topology import Interface
 from simulator_core.types import InterfaceState
 from simulator_core.cli.engine import CLIMode, _invalid, _invalid_at
@@ -29,6 +30,12 @@ from simulator_core.cli.helpers import (
     _switch_port_status,
     _virtual_iface_mac,
 )
+
+
+_SUBIF_NEEDS_VLAN = (
+    "% Configuring IP routing on a LAN subinterface is only allowed if that\n"
+    "subinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,\n"
+    "or ISL vLAN.")
 
 
 class InterfaceCommands:
@@ -188,6 +195,33 @@ class InterfaceCommands:
         self.current_iface = iface_name
         return ""
 
+    def _cmd_ip_address_dhcp(self, tokens: list[str]) -> str:
+        # ip address dhcp: the DHCP client (l3/dhcp_client.py) asks within a second.
+        iface = self._get_current_iface()
+        router = self._get_router()
+        if iface is None:
+            return "% No interface selected."
+        if len(tokens) > 3:
+            return _invalid_at(" ".join(tokens[:4]), tokens[3])
+        if router is None:
+            return "% ip address dhcp is supported on router interfaces only in this simulator."
+        if iface.is_loopback:
+            return _invalid_at(" ".join(tokens[:3]), tokens[2])
+        if iface.is_subinterface and iface.dot1q_vlan is None:
+            return _SUBIF_NEEDS_VLAN
+        if not iface.ip_dhcp:
+            router.dhcp_clients.start(iface.name)
+            self._refresh_l3()
+        return ""
+
+    def _stop_dhcp_client(self, iface) -> None:
+        """*iface* gets a static address or none: give its lease back."""
+        if iface.ip_dhcp:
+            clients = self._get_router().dhcp_clients
+            if clients.release(iface.name):
+                self.simulation.run()
+            clients.stop(iface.name)
+
     def _cmd_ip_address(self, tokens: list[str]) -> str:
         # tokens: ['ip', 'address', '<ip>', '<mask>']
         if len(tokens) < 4:
@@ -217,15 +251,17 @@ class InterfaceCommands:
             from simulator_core.cli.dhcp import L2_LINK
             return L2_LINK      # "no switchport" first makes it a routed port
         if iface is not None and iface.is_subinterface and iface.dot1q_vlan is None:
-            return ("% Configuring IP routing on a LAN subinterface is only allowed if that\n"
-                    "subinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,\n"
-                    "or ISL vLAN.")
+            return _SUBIF_NEEDS_VLAN
         if iface:
             try:
-                iface.set_ip(cidr)
+                address = IPv4Interface.parse(cidr)
             except Exception as exc:
                 return f"% {exc}"
+            self._stop_dhcp_client(iface)
+            iface.ip_config = address
         self._refresh_l3()
+        if prefix == 31 and iface is not None and not iface.is_loopback:
+            return "% Warning: use /31 mask on non point-to-point interface cautiously"
         return ""
 
     def _cmd_encapsulation_dot1q(self, tokens: list[str]) -> str:
@@ -277,6 +313,7 @@ class InterfaceCommands:
     def _cmd_no_ip_address(self, tokens: list[str]) -> str:
         iface = self._get_current_iface()
         if iface:
+            self._stop_dhcp_client(iface)
             iface.ip_config = None
         self._refresh_l3()
         return ""
@@ -456,7 +493,7 @@ class InterfaceCommands:
         for name in _display_order(device):
             iface = device.interfaces[name]
             ip     = str(iface.ip_config.address) if iface.ip_config else "unassigned"
-            method = "manual" if iface.ip_config else "unset"
+            method = "DHCP" if iface.ip_dhcp else "manual" if iface.ip_config else "unset"
             status, proto = _status_words(iface)
             lines.append(
                 f"{_long_name(name):<22} {ip:<15} YES {method:<6} {status:<21} {proto}"
@@ -480,13 +517,15 @@ class InterfaceCommands:
             net = iface.ip_config.network
             lines.append(f"  Internet address is {iface.ip_config.address}/{iface.ip_config.prefix_length}")
             lines.append(f"  Broadcast address is {iface.ip_config.broadcast}")
-            lines.append(f"  Address determined by manual")
+            lines.append(f"  Address determined by {'DHCP' if iface.ip_dhcp else 'manual'}")
             lines.append(f"  MTU is 1500 bytes")
             lines.append(f"  Helper address is not set")
             lines.append(f"  Directed broadcast forwarding is disabled")
             outgoing, inbound = self._acl_iface_summary(iface_name)
             lines.append(f"  {outgoing}")
             lines.append(f"  {inbound}")
+        elif iface.ip_dhcp:
+            lines.append("  Internet address will be negotiated using DHCP")
         else:
             lines.append("  Internet protocol processing disabled")
         lines.append(f"  ICMP redirects are always sent")
@@ -543,6 +582,8 @@ class InterfaceCommands:
             lines.append(f"  Description: {desc}")
         if iface.ip_config:
             lines.append(f"  Internet address is {iface.ip_config.address}/{iface.ip_config.prefix_length}")
+        elif iface.ip_dhcp:
+            lines.append("  Internet address will be negotiated using DHCP")
         bw = speed_kbps if speed_kbps else 8000000
         lines.append(f"  MTU 1500 bytes, BW {bw} Kbit/sec, DLY 100 usec,")
         lines.append(f"     reliability 255/255, txload 1/255, rxload 1/255")

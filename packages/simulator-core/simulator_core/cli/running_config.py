@@ -129,7 +129,9 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=No
     is_switchport = device.model == DeviceModel.SWITCH and iface.is_physical_switchport
     if iface.is_routed_port:
         lines.append(" no switchport")
-    if iface.ip_config:
+    if iface.ip_dhcp:
+        lines.append(" ip address dhcp")
+    elif iface.ip_config:
         mask = IPv4Network(f"0.0.0.0/{iface.ip_config.prefix_length}").netmask
         lines.append(f" ip address {iface.ip_config.address} {mask}")
     elif not is_switchport and device.model != DeviceModel.HOST:

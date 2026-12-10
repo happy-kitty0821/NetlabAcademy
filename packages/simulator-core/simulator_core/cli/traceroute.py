@@ -38,9 +38,11 @@ class TracerouteCommands:
             args = args[1:]
         if not args:
             return "% Incomplete command."
-        dst = _parse_ipv4(args[0])
+        dst, translated = _parse_ipv4(args[0]), ""
         if dst is None:
-            return "% Unrecognized host or address, or protocol not running."
+            translated, dst = self._ios_resolve(args[0])
+        if dst is None:
+            return f"{translated}% Unrecognized host or address, or protocol not running."
         probes, ttl_min, ttl_max = traceroute.DEFAULT_PROBES, 1, traceroute.DEFAULT_MAX_TTL
         rest = args[1:]
         typed = " ".join(tokens[:len(tokens) - len(rest)])
@@ -74,8 +76,9 @@ class TracerouteCommands:
         tracer = self._tracer()
         if tracer is None or not hasattr(tracer, "trace_send"):
             return "% traceroute is not supported on this device type."
-        return traceroute.ios_traceroute(self.simulation, tracer.trace, tracer.trace_send,
-                                         dst, probes=probes, ttl_min=ttl_min, ttl_max=ttl_max)
+        return translated + traceroute.ios_traceroute(
+            self.simulation, tracer.trace, tracer.trace_send,
+            dst, probes=probes, ttl_min=ttl_min, ttl_max=ttl_max)
 
     def _cmd_tracert(self, tokens: list[str]) -> str:
         usage = ("\nUsage: tracert [-d] [-h maximum_hops] [-w timeout] target_name\n\n"

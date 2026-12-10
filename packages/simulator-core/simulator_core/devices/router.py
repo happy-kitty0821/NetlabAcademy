@@ -13,7 +13,8 @@ Responsibilities:
 - 802.1Q subinterfaces (router-on-a-stick): ``Gi0/0.10`` with
   ``encapsulation dot1Q 10`` sends and receives VLAN-10-tagged frames on
   its physical parent; a ``native`` subinterface uses untagged frames.
-- DHCP server (ip dhcp pool) and relay agent (ip helper-address).
+- DHCP server (ip dhcp pool) and relay agent (ip helper-address); DHCP
+  client (ip address dhcp, l3/dhcp_client.py).
 - Call server for IP phones (telephony-service, l3/telephony.py).
 - CLI: ip route, show ip route.
 
@@ -47,8 +48,9 @@ from simulator_core.frames import (
     ICMPMessage,
     IPv4Packet,
 )
-from simulator_core.l3 import traceroute
+from simulator_core.l3 import dns_client, traceroute
 from simulator_core.l3.dhcp import DHCPServer
+from simulator_core.l3.dhcp_client import RouterDHCPClients
 from simulator_core.l3.telephony import TelephonyService
 from simulator_core.l3.routing import RoutingTable, RouteSource
 from simulator_core.topology import Device
@@ -114,6 +116,8 @@ class Router:
 
         # DHCP server ("ip dhcp pool ...") and relay ("ip helper-address").
         self.dhcp = DHCPServer()
+        # DHCP client of each interface with "ip address dhcp".
+        self.dhcp_clients = RouterDHCPClients(self)
         # Call server for IP phones ("telephony-service", Cisco CME).
         self.telephony = TelephonyService(self)
 
@@ -158,10 +162,13 @@ class Router:
         ``shutdown`` and ``no shutdown``), otherwise the routing table goes
         stale.
         """
-        # Remove all existing connected routes
+        # An interface that went down gives up its DHCP address.
+        self.dhcp_clients.drop_down_interfaces()
+
+        # Remove all existing connected routes, and default routes from DHCP
         self._routing_table._routes = [
             r for r in self._routing_table._routes
-            if r.source != RouteSource.CONNECTED
+            if r.source not in (RouteSource.CONNECTED, RouteSource.DHCP)
         ]
 
         # IOS installs a connected route only while the interface is
@@ -172,6 +179,7 @@ class Router:
                     and iface.oper_state == InterfaceState.UP):
                 net = iface.ip_config.network
                 self._routing_table.add_connected_route(net, name)
+        self._routing_table._routes += self.dhcp_clients.default_routes()
 
         self._routing_table.resolve_static_routes()
 
@@ -377,7 +385,8 @@ class Router:
         own_ips = self._own_ips()
         if pkt.dst == LIMITED_BROADCAST or pkt.dst in own_ips:
             if pkt.dhcp is not None:
-                self._handle_dhcp(event, pkt, pkt.dhcp)
+                if not self.dhcp_clients.receive(event, pkt.dhcp):
+                    self._handle_dhcp(event, pkt, pkt.dhcp)
                 return
         if pkt.dst == LIMITED_BROADCAST:
             return  # a limited broadcast is never routed
@@ -399,6 +408,9 @@ class Router:
                 elif pkt.udp_probe is not None:
                     # No service on a traceroute port: the trace has arrived.
                     self._send_routed(traceroute.port_unreachable(pkt))
+                elif pkt.dns is not None:
+                    # The answer to "ping <name>" (cli/names.py).
+                    dns_client.resolver(self).receive(pkt.dns)
                 elif pkt.voice is not None:
                     self.telephony.receive(pkt)
                 elif pkt.sip is not None:

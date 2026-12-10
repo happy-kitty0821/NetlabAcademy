@@ -7,6 +7,8 @@ Route sources:
   - CONNECTED: automatically created when an interface has an IP address.
   - STATIC:    manually added via CLI `ip route` command.
   - OSPF:      installed by the OSPF process (l3/ospf.py) after each SPF run.
+  - DHCP:      the default route an interface's DHCP lease brings
+               (l3/dhcp_client.py); any other default route replaces it.
 
 Route selection: longest-prefix match wins. Ties broken by lower metric.
 
@@ -25,6 +27,7 @@ class RouteSource(Enum):
     CONNECTED = auto()
     STATIC   = auto()
     OSPF     = auto()
+    DHCP     = auto()
 
 
 @dataclass
@@ -187,8 +190,11 @@ class RoutingTable:
     @property
     def routes(self) -> list[RouteEntry]:
         """Installed (active) routes, sorted by prefix length (longest first)."""
+        # A default route from DHCP (distance 254) gives way to any other.
+        better = {r.network for r in self._routes if r.active and r.source != RouteSource.DHCP}
         return sorted(
-            (r for r in self._routes if r.active),
+            (r for r in self._routes if r.active
+             and not (r.source == RouteSource.DHCP and r.network in better)),
             key=lambda r: (-r.prefix_length, r.metric),
         )
 

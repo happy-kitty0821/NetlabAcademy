@@ -1221,7 +1221,8 @@ def _install(owner, proc: Process, routes: dict, now: float) -> None:
            if r.source == RouteSource.OSPF and r.ospf_process == proc.pid}
     rt._routes = [r for r in rt._routes
                   if not (r.source == RouteSource.OSPF and r.ospf_process == proc.pid)]
-    taken = {r.network for r in rt._routes if r.active and r.source != RouteSource.OSPF}
+    taken = {r.network for r in rt._routes if r.active
+             and r.source not in (RouteSource.OSPF, RouteSource.DHCP)}
     taken |= {r.network for r in rt._routes if r.source == RouteSource.OSPF}
     for prefix in sorted(routes, key=lambda p: (int(p.network_address), p.prefixlen)):
         info = routes[prefix]

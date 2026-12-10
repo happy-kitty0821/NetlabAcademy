@@ -1540,6 +1540,14 @@ class Switch(L3Switching):
         if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet)
                 and frame.payload.dst == own_ip
+                and frame.payload.dns is not None):
+            # The answer to "ping <name>" (cli/names.py).
+            from simulator_core.l3 import dns_client
+            dns_client.resolver(self).receive(frame.payload.dns)
+            return True
+        if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet)
+                and frame.payload.dst == own_ip
                 and frame.payload.protocol == IPv4Packet.PROTOCOL_ICMP
                 and frame.payload.payload.is_error):
             self.trace.on_icmp(frame.payload, time)

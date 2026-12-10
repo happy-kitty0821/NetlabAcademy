@@ -173,7 +173,8 @@ class DHCPServer:
         """May *ip* be given to *mac*?"""
         if pool.network is None or ip not in pool.network:
             return False
-        if ip in (pool.network.network_address, pool.network.broadcast_address):
+        if (pool.network.prefixlen < 31         # both addresses of a /31 are hosts
+                and ip in (pool.network.network_address, pool.network.broadcast_address)):
             return False
         if self.is_excluded(ip) or ip in self.conflicts:
             return False
