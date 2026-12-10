@@ -203,7 +203,7 @@ def hosts(*addresses, name=""):
     (port("203.0.113.0/24"), "not a host address"),
     (port("203.0.113.1"), "not a host address"),
     (port("20.0.0.1/99"), "not a host address"),
-    (port("20.0.0.1/32"), "/8 to /30"),
+    (port("20.0.0.1/32"), "/8 to /31"),
     (port("198.51.100.9/25"), "overlap"),
     (port("8.8.8.1/24"), "inside the subnet of eth0"),
     (port("20.0.0.1/24", "eth9"), "no port eth9"),

@@ -114,3 +114,20 @@ class InternetCloudInLabTests(TestCase):
         url = f"{self.base}/devices/inet/cloud/"
         self.assertEqual(other.get(url).status_code, 404)
         self.assertEqual(other.put(url, {"hosts": []}, format="json").status_code, 404)
+
+    def test_the_router_gets_its_address_from_the_isp_and_follows_a_31(self):
+        for command in ["", "enable", "configure terminal", "interface gi0/1", "ip address dhcp",
+                        "no shutdown", "end"]:
+            self.cli("r1", command)
+        session = adapter.get_session(self.sid)
+        session.simulation.advance_time(1)
+        self.assertIn("203.0.113.2     YES DHCP", self.cli("r1", "show ip interface brief"))
+        self.assertIn("!!!!", self.cli("r1", "ping www.cisco.com"))
+        self.assertIn("Name servers are 8.8.8.8", self.cli("r1", "show hosts"))
+        body = self.client.get(f"{self.base}/devices/inet/cloud/").json()
+        body["ports"][0]["address"] = "100.20.30.0/31"
+        res = self.client.put(f"{self.base}/devices/inet/cloud/", body, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        session.simulation.advance_time(1)
+        self.assertIn("100.20.30.1", self.cli("r1", "show ip interface brief"))
+        self.assertIn("!", self.cli("r1", "ping 8.8.8.8"))

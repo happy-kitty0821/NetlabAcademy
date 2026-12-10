@@ -265,13 +265,16 @@ class RoutingCommands:
         if address is not None:
             target = str(address)
         else:
-            if not self._is_host():
-                return "% Unrecognized host or address, or protocol not running."
-            # A PC resolves a name with its DNS server first.
-            lookup, address = self._resolve(target)
+            if self._is_host():
+                # A PC resolves a name with its DNS server first.
+                lookup, address = self._resolve(target)
+                translated = f'Translating "{target}"...domain server ({lookup.server}) [OK]\n'
+                if address is None:
+                    translated = ""
+            else:
+                translated, address = self._ios_resolve(target)
             if address is None:
-                return "% Unrecognized host or address, or protocol not running."
-            translated = f'Translating "{target}"...domain server ({lookup.server}) [OK]\n'
+                return f"{translated}% Unrecognized host or address, or protocol not running."
             target = str(address)
 
         from simulator_core.exceptions import ConfigurationError
@@ -374,6 +377,8 @@ class RoutingCommands:
                 else:
                     desc = f"[1/0] via {r.next_hop}"
                 entries.append((r.network, code, desc))
+            elif r.source == RouteSource.DHCP:
+                entries.append((r.network, "S*", f"[{r.metric}/0] via {r.next_hop}"))
         entries += self._ospf_route_entries(rt)
 
         if args:
@@ -501,7 +506,7 @@ class RoutingCommands:
             via = (f"  * {route.next_hop}" if route.next_hop is not None
                    else f"  * directly connected, via {_long_name(route.outgoing_interface)}")
             lines += [
-                '  Known via "static", distance 1, metric 0',
+                f'  Known via "static", distance {254 if route.source == RouteSource.DHCP else 1}, metric 0',
                 "  Routing Descriptor Blocks:",
                 via,
                 "      Route metric is 0, traffic share count is 1",

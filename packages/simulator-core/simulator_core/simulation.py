@@ -255,6 +255,7 @@ class Simulation:
         self.run_cdp()
         self._log_native_vlan_mismatches()     # repeated with each CDP advertisement
         self.run_lldp()
+        self.run_dhcp_clients()
         self.run_phones()
         self.run_ospf()
         self.deliver_syslog()
@@ -1980,6 +1981,18 @@ class Simulation:
         """The IP phones (devices/phone.py), by device id."""
         from simulator_core.devices.phone import Phone
         return {i: h for i, h in self._hosts.items() if isinstance(h, Phone)}
+
+    def run_dhcp_clients(self) -> None:
+        """
+        Router interfaces with ``ip address dhcp`` on lab time: ask for an
+        address when one is due and extend leases (l3/dhcp_client.py).
+        """
+        clients = [r.dhcp_clients for i, r in sorted(self._routers.items())
+                   if i not in self._offline]
+        if any([c.tick(self._lab_time) for c in clients]):
+            self.run()
+        if any([c.settle(self._lab_time) for c in clients]):
+            self.refresh_interface_states()
 
     def run_phones(self) -> None:
         """

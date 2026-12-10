@@ -36,6 +36,7 @@ from simulator_core.cli.lldp import (
     no_lldp_global_tree,
     show_lldp_tree,
 )
+from simulator_core.cli.names import name_global_cmds, show_hosts_cmd
 from simulator_core.cli.stp import _stp_global_vlan_tree, _stp_iface_vlan_tree
 from simulator_core.cli.span import monitor_global_tree, no_monitor_global_tree, show_monitor_tree
 from simulator_core.cli.storm_control import show_storm_control_tree, storm_control_iface_tree
@@ -101,6 +102,11 @@ class CommandTrees:
         return tree
 
     def _priv_tree_base(self) -> list[Cmd]:
+        def to_running() -> list[Cmd]:
+            return [Cmd("running-config", "Update (merge with) current system configuration",
+                        handler=lambda s, t: s._cmd_copy(t)),
+                    Cmd("system:running-config", "Update (merge with) current system configuration",
+                        handler=lambda s, t: s._cmd_copy(t))]
         return [
             Cmd("configure", "Enter configuration mode",
                 children=[
@@ -157,8 +163,16 @@ class CommandTrees:
                 # 'write' alone defaults to 'write memory'
                 handler=lambda s, t: s._save_startup_config()),
             Cmd("copy",      "Copy from one file to another",
-                args_hint="running-config startup-config | startup-config running-config",
-                handler=lambda s, t: s._cmd_copy(t)),
+                children=[
+                    Cmd("running-config", "Copy from current system configuration",
+                        children=[
+                            Cmd("startup-config", "Copy to startup configuration",
+                                handler=lambda s, t: s._cmd_copy(t)),
+                        ]),
+                    Cmd("startup-config", "Copy from startup configuration", children=to_running()),
+                    Cmd("flash:", "Copy from flash: file system",
+                        arg=lambda t: True, children=to_running()),
+                ]),
             Cmd("erase",     "Erase a filesystem",
                 children=[
                     Cmd("startup-config", "Erase the startup configuration",
@@ -361,6 +375,7 @@ class CommandTrees:
                                 handler=lambda s, t: s._cmd_ip_routing(t, False)),
                             Cmd("default-gateway", "Remove default gateway",
                                 handler=lambda s, t: s._cmd_no_ip_default_gateway(t)),
+                            *name_global_cmds(negate=True),
                             Cmd("domain-lookup", "Disable DNS lookups",
                                 handler=lambda s, t: s._cmd_no_ip_domain_lookup(t)),
                             _ip_dhcp_global_tree(negate=True),
@@ -403,6 +418,7 @@ class CommandTrees:
                     Cmd("default-gateway", "Specify default gateway (for L2 switches)",
                         args_hint="<ip-address>",
                         handler=lambda s, t: s._cmd_ip_default_gateway(t)),
+                    *name_global_cmds(negate=False),
                     Cmd("domain-lookup", "Enable DNS lookups",
                         handler=lambda s, t: s._cmd_ip_domain_lookup(t)),
                     Cmd("domain-name", "Define the default domain name",
@@ -474,8 +490,15 @@ class CommandTrees:
             Cmd("ip",          "Interface IP commands",
                 children=[
                     Cmd("address",   "Set the IP address of an interface",
-                        args_hint="<ip-address> <subnet-mask>",
-                        handler=lambda s, t: s._cmd_ip_address(t)),
+                        children=[
+                            Cmd("dhcp", "IP Address negotiated via DHCP",
+                                handler=lambda s, t: s._cmd_ip_address_dhcp(t)),
+                            Cmd("A.B.C.D", "IP address", arg=lambda t: t[:1].isdigit(),
+                                children=[
+                                    Cmd("A.B.C.D", "IP subnet mask", arg=lambda t: True,
+                                        handler=lambda s, t: s._cmd_ip_address(t)),
+                                ]),
+                        ]),
                     _helper_cmd(negate=False),
                     _iface_dhcp_tree(negate=False),
                     _iface_arp_tree(negate=False),
@@ -798,6 +821,7 @@ class CommandTrees:
                     _show_ip_dhcp_tree(),
                     _show_source_tree(),
                 ]),
+            show_hosts_cmd(),
             Cmd("arp",         "ARP table",
                 handler=lambda s, t: s._cmd_show_arp(t)),
             Cmd("mac",         "MAC forwarding table commands",

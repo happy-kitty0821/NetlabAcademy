@@ -214,6 +214,10 @@ class L3Switching:
             from simulator_core.l3.traceroute import port_unreachable
             self._mgmt_send(port_unreachable(pkt))
             return
+        if pkt.dns is not None:
+            from simulator_core.l3 import dns_client
+            dns_client.resolver(self).receive(pkt.dns)
+            return
         icmp = pkt.icmp
         if icmp is None:
             return

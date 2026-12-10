@@ -62,7 +62,7 @@ export function CloudPanel({ sessionId, deviceId }: { sessionId: string; deviceI
       const moved = config.ports.filter((p, i) => p.address !== saved.ports[i]?.address).map((p) => p.port);
       show(config);
       setMessage({ ok: true, text: moved.length
-        ? `Saved. ${moved.join(", ")} went down and up with the new address: change the address and default route of the router there too.`
+        ? `Saved. ${moved.join(", ")} went down and up with the new address. A router there with ip address dhcp follows by itself; otherwise change its address and default route too.`
         : "Saved. The Internet uses the new hosts now." });
     } catch (err) {
       setMessage({ ok: false,
@@ -99,8 +99,10 @@ export function CloudPanel({ sessionId, deviceId }: { sessionId: string; deviceI
           <section>
             <h3 className={HEADING}>ISP ports</h3>
             <p className="mb-2 text-fg-muted">
-              Give the router on a port another address of its subnet and a default route to the
-              ISP address. Leave a port empty to turn it off.
+              The router on a port gets its address and default route with{" "}
+              <code className="font-mono">ip address dhcp</code>, or give it another address of the
+              subnet and a default route to the ISP address. Subnets from /8 to /31 work. Leave a port
+              empty to turn it off.
             </p>
             <table className="w-full max-w-xs border-separate border-spacing-y-1">
               <tbody>

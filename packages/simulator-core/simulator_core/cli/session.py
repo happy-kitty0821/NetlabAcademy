@@ -43,6 +43,7 @@ from simulator_core.cli.engine import (
 from simulator_core.cli.etherchannel import EtherChannelCommands
 from simulator_core.cli.interfaces import InterfaceCommands
 from simulator_core.cli.lldp import LldpCommands
+from simulator_core.cli.names import NameCommands
 from simulator_core.cli.ospf import OspfCommands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
@@ -120,6 +121,7 @@ class CLISession(
     OspfCommands,
     AclCommands,
     NatCommands,
+    NameCommands,
 ):
     """
     Active terminal session on one simulated device.

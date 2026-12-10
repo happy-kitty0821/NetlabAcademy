@@ -169,7 +169,11 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
 
 
 def renew_dhcp_clients(sim: "Simulation", device_ids: list[str]) -> None:
-    """PCs that used DHCP ask for an address again (``ipconfig /renew``)."""
+    """
+    Routers with ``ip address dhcp``, then PCs that used DHCP
+    (``ipconfig /renew``), ask for an address again.
+    """
+    sim.run_dhcp_clients()
     for device_id in device_ids:
         sim.get_host(device_id).dhcp_renew()
         sim.run()
@@ -239,6 +243,8 @@ def _failure(output: str) -> Optional[str]:
     """IOS's error message in a command's output, if it failed."""
     for line in (output or "").splitlines():
         stripped = line.strip()
+        if stripped.startswith(("% Warning", "%Warning")):
+            return None         # the command took effect
         if stripped.startswith("%") or stripped.startswith("ERROR"):
             return stripped
     return None

@@ -55,6 +55,7 @@ def _reset_learned(proto) -> None:
     """
     Empty what a device learns while it runs, so a reload starts clean:
     MAC / ARP tables, CDP neighbours, DHCP server leases and counters,
+    addresses leased by ``ip address dhcp``, names learned from DNS,
     DHCP snooping bindings (``ip source binding`` entries are
     configuration and stay), DAI statistics, rate-limit windows and
     dynamically learned port-security addresses (sticky and configured
@@ -78,6 +79,10 @@ def _reset_learned(proto) -> None:
         for counters in (dhcp.received, dhcp.sent):
             for key in counters:
                 counters[key] = 0
+    clients = getattr(proto, "dhcp_clients", None)
+    if clients is not None:
+        clients.clear_runtime()
+    proto.__dict__.pop("name_resolver", None)
     telephony = getattr(proto, "telephony", None)
     if telephony is not None:
         telephony.clear_runtime()

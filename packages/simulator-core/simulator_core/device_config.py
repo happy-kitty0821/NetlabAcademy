@@ -291,6 +291,9 @@ class DeviceConfig:
     service_timestamps_debug: bool = True
     no_ip_domain_lookup: bool = False
     ip_domain_name: str = ""
+    # "ip host <name> <address> ...": name -> addresses.
+    ip_hosts: dict[str, list[str]] = field(default_factory=dict)
+    name_servers: list[str] = field(default_factory=list)    # "ip name-server"
     ip_default_gateway: str = ""    # L2 switch management default gateway
     ip_routing: bool = False        # multilayer switch: "ip routing" (routers always route)
     hostname_override: str = ""    # set by 'hostname' command
@@ -396,6 +399,10 @@ class DeviceConfig:
             lines.append("no ip domain-lookup")
         if self.ip_domain_name:
             lines.append(f"ip domain-name {self.ip_domain_name}")
+        for name, addresses in self.ip_hosts.items():
+            lines.append(f"ip host {name} {' '.join(addresses)}")
+        if self.name_servers:
+            lines.append(f"ip name-server {' '.join(self.name_servers)}")
         if self.ip_routing:
             lines.append("ip routing")
         if self.ip_default_gateway:
