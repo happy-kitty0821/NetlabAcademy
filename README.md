@@ -83,6 +83,7 @@ routers and PCs from an IOS-style console, all in the browser.
 - **Exams** in a course: a timed exam, a practice test or a study quiz with feedback after each question. Opening and closing times, time limit, attempts, pass mark, shuffled questions and options, a random draw per student that keeps the mix of topics, partial credit, and when students see the answers (after each question, when they submit, once the exam has closed for everyone, or never). The server keeps the time; answers are saved as they are chosen and sent again if the connection drops
 - **Exam results**: score spread, topics, what students chose on each question, every attempt and a CSV export. A bad question can stop counting, which scores everyone again; a student can be given extra time, attempts or a later closing. Graded exams are columns in the gradebook
 - Labs dashboard and sample labs
+- **Landing page** (`/`): an OSPF network whose cables visitors can cut, one ping followed header by header, console sessions and a question to try. Paths, headers and console output are recorded from the simulator; `python apps/web/scripts/record_landing.py` records them again. Motion stops with the Pause button or the system's reduced-motion setting
 
 ---
 
