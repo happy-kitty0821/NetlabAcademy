@@ -242,7 +242,7 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
   // A server opens on its Services, a CUCM on CUCM Administration, an IP
   // phone on its keypad and screen; the console stays mounted (scrollback).
   const isServer = node.data.catalogId === "cisco-server";
-  // The Internet cloud has no console: it shows what it offers instead.
+  // The Internet cloud has no console: it shows its addresses and hosts instead.
   const isCloud = node.data.catalogId === "internet-cloud";
   const isCucm = node.data.catalogId === "cisco-cucm";
   const isPhone = node.data.catalogId === "ip-phone";
@@ -250,7 +250,7 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
     isServer ? "services" : isCucm ? "admin" : isPhone ? "phone" : "console");
   const showConsole = view === "console";
   if (isCloud) {
-    return <div className="min-h-0 flex-1"><CloudPanel cloud={live?.devices[node.id]?.cloud} /></div>;
+    return <div className="min-h-0 flex-1"><CloudPanel sessionId={sessionId} deviceId={node.id} /></div>;
   }
   return (
     <>

@@ -681,8 +681,10 @@ export default function WorkspacePage() {
     setConfigNode(null);
     if (!running || !sessionId) return;
     const node = nodes.find((n) => n.id === id);
-    // An IP phone's address comes from DHCP: only its hostname is edited.
-    const isHost = node?.data.model === "host" && node.data.catalogId !== "ip-phone";
+    // An IP phone's address comes from DHCP and the Internet cloud has its
+    // own panel: only their hostname is edited.
+    const isHost = node?.data.model === "host" && node.data.catalogId !== "ip-phone"
+      && node.data.catalogId !== "internet-cloud";
     try {
       const res = await updateLiveDevice(sessionId, id, {
         hostname: patch.hostname,

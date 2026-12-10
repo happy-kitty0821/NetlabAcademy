@@ -14,10 +14,11 @@ What the cloud does with a packet that reaches one of its ports:
 * For the ISP address itself: ping replies, traceroute ends there.
 * For a subnet of another port: routed to it (one ISP router hop), so two
   sites on the cloud can reach each other's public addresses.
-* For a well-known Internet host (``INTERNET_HOSTS``: public DNS resolvers,
-  www.example.com, www.cisco.com...): the host answers pings and
-  traceroute probes; the resolvers answer DNS queries for the names in
-  ``INTERNET_NAMES``.  The path to them is the ISP's address, then an ISP
+* For an Internet host (``INTERNET_HOSTS`` unless the lab gives others:
+  public DNS resolvers, www.example.com, www.cisco.com...): the host
+  answers pings and traceroute probes; the hosts marked as DNS servers
+  answer queries for every host's name ("www.example.com" also answers as
+  "example.com").  The path to them is the ISP's address, then an ISP
   core router (``CORE``), then the host, each costing a hop of TTL, so
   traceroute shows three hops.
 * From a private source address (RFC 1918, shared 100.64/10, link-local):
@@ -27,22 +28,28 @@ What the cloud does with a packet that reaches one of its ports:
 
 Answers from beyond the ISP take ``LATENCY`` extra ticks, so Internet
 round trips look longer than LAN ones.  The cloud runs no CDP (an ISP
-doesn't with its customers) and has no console.
+doesn't with its customers) and has no console: ``configure`` takes the
+ISP addresses and the hosts from its panel in the web app, and ``config``
+is what the lab keeps (startup.py).
 """
 
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from simulator_core.addresses import BROADCAST_MAC, ZERO_MAC, MACAddress
+from simulator_core.addresses import BROADCAST_MAC, ZERO_MAC, IPv4Interface, MACAddress
 from simulator_core.devices.host import Host
 from simulator_core.events import FrameArrival, FrameDropped, FrameTransmit
 from simulator_core.frames import (
     ARPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet,
 )
+from simulator_core.exceptions import ConfigurationError
 from simulator_core.l3 import traceroute
+from simulator_core.l3.server import _NAME_RE
+from simulator_core.types import InterfaceState
 
 if TYPE_CHECKING:
     from simulator_core.simulation import Simulation
@@ -61,7 +68,10 @@ CORE = IPv4Address("100.64.0.1")
 #: Extra ticks an answer from beyond the ISP takes.
 LATENCY = 10
 
-#: Hosts on the Internet that answer: address -> name.
+#: Most hosts a lab can put on the Internet.
+MAX_HOSTS = 100
+
+#: Hosts on the Internet unless the lab gives others: address -> name.
 INTERNET_HOSTS: dict[IPv4Address, str] = {
     IPv4Address("8.8.8.8"): "dns.google",
     IPv4Address("8.8.4.4"): "dns.google",
@@ -75,24 +85,8 @@ INTERNET_HOSTS: dict[IPv4Address, str] = {
     IPv4Address("185.199.108.153"): "www.netlab.academy",
 }
 
-#: Public DNS resolvers: they answer queries for INTERNET_NAMES.
+#: Which of INTERNET_HOSTS are DNS servers.
 RESOLVERS = {IPv4Address(a) for a in ("8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9")}
-
-#: Names the resolvers know.
-INTERNET_NAMES: dict[str, IPv4Address] = {
-    "dns.google": IPv4Address("8.8.8.8"),
-    "one.one.one.one": IPv4Address("1.1.1.1"),
-    "dns9.quad9.net": IPv4Address("9.9.9.9"),
-    "example.com": IPv4Address("93.184.215.14"),
-    "www.example.com": IPv4Address("93.184.215.14"),
-    "cisco.com": IPv4Address("72.163.4.185"),
-    "www.cisco.com": IPv4Address("72.163.4.185"),
-    "google.com": IPv4Address("142.250.80.46"),
-    "www.google.com": IPv4Address("142.250.80.46"),
-    "github.com": IPv4Address("140.82.112.3"),
-    "www.netlab.academy": IPv4Address("185.199.108.153"),
-    "netlab.academy": IPv4Address("185.199.108.153"),
-}
 
 #: Source addresses the Internet can't route replies back to.
 _NOT_ROUTED = tuple(IPv4Network(n) for n in (
@@ -109,6 +103,73 @@ def is_private(addr: IPv4Address) -> bool:
     return any(addr in n for n in _NOT_ROUTED)
 
 
+@dataclass(frozen=True)
+class InternetHost:
+    """A host beyond the ISP: its name ("" for none), and if it answers DNS."""
+    name: str
+    dns: bool = False
+
+
+def default_hosts() -> dict[IPv4Address, InternetHost]:
+    return {a: InternetHost(n, a in RESOLVERS) for a, n in INTERNET_HOSTS.items()}
+
+
+def _not_public(net: IPv4Network) -> Optional[str]:
+    """Why *net* can't be on the Internet, or None."""
+    if any(net.overlaps(n) for n in _NOT_ROUTED):
+        return "is a private or reserved address: use a public one"
+    if int(net.broadcast_address) >= int(IPv4Address("224.0.0.0")):
+        return "is a multicast or reserved address: use a public one"
+    return None
+
+
+def _items(value: Any, field: str) -> list[dict]:
+    if not isinstance(value, list) or not all(isinstance(i, dict) for i in value):
+        raise ValueError(f"{field}: expected a list of objects.")
+    return value
+
+
+def _parse_port(name: str, text: str) -> Optional[IPv4Interface]:
+    if not text:
+        return None
+    try:
+        cfg = IPv4Interface.parse(text)
+    except (ConfigurationError, ValueError):
+        raise ValueError(f"{name}: {text!r} is not a host address with a prefix length "
+                         "(e.g. 203.0.113.1/24).") from None
+    if not 8 <= cfg.prefix_length <= 30:
+        raise ValueError(f"{name}: use a prefix length from /8 to /30, so a router fits "
+                         "on the link.")
+    why = _not_public(cfg.network)
+    if why:
+        raise ValueError(f"{name}: {text} {why}.")
+    return cfg
+
+
+def _parse_hosts(items: list[dict]) -> dict[IPv4Address, InternetHost]:
+    if len(items) > MAX_HOSTS:
+        raise ValueError(f"At most {MAX_HOSTS} Internet hosts.")
+    hosts: dict[IPv4Address, InternetHost] = {}
+    for item in items:
+        text = str(item.get("address") or "").strip()
+        name = str(item.get("name") or "").strip().rstrip(".").lower()
+        try:
+            addr = IPv4Address(text)
+        except ValueError:
+            raise ValueError(f"Host {name or '(no name)'}: {text or '(empty)'} is not an "
+                             "IPv4 address.") from None
+        why = _not_public(IPv4Network(addr))
+        if why:
+            raise ValueError(f"Host {addr} {why}.")
+        if addr in hosts:
+            raise ValueError(f"Host {addr}: the address is used twice.")
+        if name and not _NAME_RE.match(name):
+            raise ValueError(f"Host {addr}: {name!r} is not a valid host name (letters, digits "
+                             "and '-', separated by dots).")
+        hosts[addr] = InternetHost(name, item.get("dns") is True)
+    return hosts
+
+
 class InternetCloud(Host):
     """Protocol logic for the Internet cloud (see the module docstring)."""
 
@@ -117,10 +178,79 @@ class InternetCloud(Host):
         self.dhcp_enabled = False
         # Packets for another port waiting for ARP: address -> [(packet, port)]
         self._waiting: dict = {}
+        self.hosts = default_hosts()
         for name, iface in device.interfaces.items():
             if iface.ip_config is None and name in DEFAULT_PORTS:
                 iface.set_ip(DEFAULT_PORTS[name])
             iface.default_gateway = None
+
+    # -- configuration -------------------------------------------------------
+
+    def config(self) -> dict[str, Any]:
+        """The ISP address of every port ("" for none) and the Internet's hosts."""
+        return {
+            "ports": [{"port": n, "address": str(i.ip_config) if i.ip_config else ""}
+                      for n, i in sorted(self._device.interfaces.items())],
+            "hosts": [{"address": str(a), "name": h.name, "dns": h.dns}
+                      for a, h in self.hosts.items()],
+        }
+
+    def configure(self, data: dict[str, Any], bounce: bool = False) -> None:
+        """
+        Replace the configuration with *data* (see ``config``; a missing
+        list, or a port not listed, stays as it is).  Raises ValueError,
+        naming the field, when a value is invalid; nothing changes then.
+
+        With *bounce* (a running lab), the ports whose address changed go
+        down and up, as when an ISP re-provisions a link: the customer's
+        router forgets the old ISP address instead of reaching it from its
+        ARP cache.
+        """
+        interfaces = self._device.interfaces
+        ports = {n: i.ip_config for n, i in sorted(interfaces.items())}
+        if data.get("ports") is not None:
+            for item in _items(data["ports"], "ports"):
+                name = str(item.get("port") or "")
+                if name not in ports:
+                    raise ValueError(f"The Internet cloud has no port {name or '(empty)'}.")
+                ports[name] = _parse_port(name, str(item.get("address") or "").strip())
+        hosts = self.hosts
+        if data.get("hosts") is not None:
+            hosts = _parse_hosts(_items(data["hosts"], "hosts"))
+
+        used = [(n, c) for n, c in ports.items() if c is not None]
+        for i, (name, cfg) in enumerate(used):
+            for other, cfg2 in used[i + 1:]:
+                if cfg.network.overlaps(cfg2.network):
+                    raise ValueError(f"{name} ({cfg}) and {other} ({cfg2}) overlap: each port "
+                                     "needs a subnet of its own.")
+            for addr in hosts:
+                if addr in cfg.network:
+                    raise ValueError(f"Host {addr} is inside the subnet of {name} "
+                                     f"({cfg.network}): Internet hosts are beyond the ISP.")
+
+        self.hosts = hosts
+        changed = [n for n, c in ports.items() if c != interfaces[n].ip_config]
+        if not changed:
+            return
+        for name in changed:
+            interfaces[name].ip_config = ports[name]
+        self._arp_cache.clear()
+        self._waiting.clear()
+        if bounce:
+            for state in (InterfaceState.DOWN, InterfaceState.UP):
+                for name in changed:
+                    interfaces[name].admin_state = state
+                self._sim.refresh_interface_states()
+
+    def resolve(self, name: str) -> Optional[IPv4Address]:
+        """The address of the first host called *name* (or www.*name*)."""
+        name = name.lower().rstrip(".")
+        for wanted in (name, f"www.{name}"):
+            for addr, host in self.hosts.items():
+                if host.name and host.name == wanted:
+                    return addr
+        return None
 
     # -- addresses -----------------------------------------------------------
 
@@ -215,7 +345,7 @@ class InternetCloud(Host):
             self._error(pkt, ICMPMessage.TIME_EXCEEDED, 0, CORE, back, 1 + LATENCY // 2)
             drop(DROP_TTL)
             return
-        if pkt.dst not in INTERNET_HOSTS:
+        if pkt.dst not in self.hosts:
             drop(DROP_NO_HOST.format(dst=pkt.dst))
             return
         self._answer_as(pkt, pkt.dst, back, delay=LATENCY)
@@ -234,9 +364,9 @@ class InternetCloud(Host):
         elif pkt.udp_probe is not None:
             self._error(pkt, ICMPMessage.DEST_UNREACHABLE, ICMPMessage.PORT_UNREACHABLE,
                         me, back, delay)
-        elif pkt.dns is not None and not pkt.dns.is_response and me in RESOLVERS:
-            name = pkt.dns.name.lower().rstrip(".")
-            answer = INTERNET_NAMES.get(name)
+        elif (pkt.dns is not None and not pkt.dns.is_response
+              and me in self.hosts and self.hosts[me].dns):
+            answer = self.resolve(pkt.dns.name)
             msg = DNSMessage(ident=pkt.dns.ident, name=pkt.dns.name, is_response=True,
                              answer=answer, rcode="NOERROR" if answer else "NXDOMAIN")
             self._reply(IPv4Packet(src=me, dst=pkt.src, protocol=IPv4Packet.PROTOCOL_UDP,
@@ -270,12 +400,3 @@ class InternetCloud(Host):
         self._sim.schedule(FrameTransmit(time=max(time, self._sim.clock + 1),
                                          seq=self._sim.next_seq(), device_id=self.device_id,
                                          interface_name=iface.name, frame=frame))
-
-    # -- what the lab shows ----------------------------------------------------
-
-    def summary(self) -> dict:
-        return {
-            "ports": [{"port": n, "address": str(c)} for n, c in self.ports()],
-            "hosts": [{"address": str(a), "name": n} for a, n in INTERNET_HOSTS.items()],
-            "resolvers": sorted(str(a) for a in RESOLVERS),
-        }

@@ -323,11 +323,11 @@ export function CucmNode({ id, data, selected }: NodeProps<DeviceNode>) {
   return <DeviceNodeView kind="cucm" {...common} {...sub} />;
 }
 
-/** The Internet cloud: how many ISP ports it has. */
+/** The Internet cloud: how many ISP ports it has in use. */
 export function CloudNode({ id, data, selected }: NodeProps<DeviceNode>) {
   const { live, common } = useTile(id, data, "Internet", selected);
-  const ports = live?.cloud?.ports.length;
-  return <DeviceNodeView kind="cloud" {...common} sub={ports ? `ISP · ${ports} ports` : "ISP"} />;
+  const ports = live?.cloud?.ports.filter((p) => p.address).length;
+  return <DeviceNodeView kind="cloud" {...common} sub={ports ? `ISP · ${ports} port${ports === 1 ? "" : "s"}` : "ISP"} />;
 }
 
 /** An IP phone: its address and voice VLAN while the lab runs. */

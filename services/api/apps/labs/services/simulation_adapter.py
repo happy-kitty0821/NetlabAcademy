@@ -868,6 +868,30 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
 
 
 # ---------------------------------------------------------------------------
+# The Internet cloud: its ISP addresses and the hosts beyond it
+# ---------------------------------------------------------------------------
+
+def _cloud(session: SimulationSession, device_id: str):
+    device = session.simulation.topology.devices.get(device_id)
+    if device is None or not getattr(device, "is_cloud", False):
+        raise KeyError(f"Device {device_id!r} is not an Internet cloud.")
+    return session.simulation.get_host(device_id)
+
+
+def get_cloud(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    return _cloud(session, device_id).config()
+
+
+def configure_cloud(session: SimulationSession, device_id: str,
+                    data: dict[str, Any]) -> dict[str, Any]:
+    """Save the panel's form (ValueError names a bad field)."""
+    cloud = _cloud(session, device_id)
+    cloud.configure(data, bounce=True)
+    session.simulation.run()
+    return cloud.config()
+
+
+# ---------------------------------------------------------------------------
 # CUCM: the CUCM Administration panel
 # ---------------------------------------------------------------------------
 
@@ -1031,7 +1055,7 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
             if getattr(device, "is_phone", False):
                 entry["phone"] = _phone_live(sim.get_host(dev_id))
             if getattr(device, "is_cloud", False):
-                entry["cloud"] = sim.get_host(dev_id).summary()
+                entry["cloud"] = {"ports": sim.get_host(dev_id).config()["ports"]}
             cm = sim.get_host(dev_id).call_manager
             if cm is not None:
                 entry["cucm"] = {"registered": cm.tel.registered_count(),
@@ -1088,8 +1112,8 @@ def update_live_device(session: SimulationSession, device_id: str,
             raise ValueError("An IP phone takes its address by DHCP, in the voice VLAN "
                              "its switch port gives it.")
         if getattr(device, "is_cloud", False):
-            raise ValueError("The Internet cloud's ISP addresses are fixed: 203.0.113.1/24 on "
-                             "eth0, 198.51.100.1/24 on eth1 and 192.0.2.1/24 on eth2.")
+            raise ValueError("The Internet cloud has an ISP address on every port: set them "
+                             "in its own panel.")
         if not isinstance(addressing, dict):
             raise ValueError("addressing must be an object.")
         host = sim.get_host(device_id)

@@ -3,7 +3,7 @@ apps.labs.tests.test_internet_cloud_api
 ---------------------------------------
 The Internet cloud in a running lab: a PC behind a NAT router reaches the
 Internet hosts and names, the live state lists the cloud's ISP ports and
-hosts, and the cloud has no console and no editable addressing.
+hosts, its panel sets both (kept when the lab stops), and it has no console.
 
     PC1 192.168.1.10 ── Gi0/0 R1 Gi0/1 203.0.113.2 ── eth0 INTERNET
 """
@@ -66,11 +66,51 @@ class InternetCloudInLabTests(TestCase):
         self.assertIn("72.163.4.185", self.cli("pc1", "nslookup www.cisco.com"))
         self.assertIn("icmp 203.0.113.2:", self.cli("r1", "show ip nat translations"))
 
-    def test_live_state_lists_ports_and_hosts(self):
+    def test_live_state_lists_the_isp_ports(self):
         live = self.client.get(f"{self.base}/live/").json()["devices"]["inet"]
         ports = {p["port"]: p["address"] for p in live["cloud"]["ports"]}
         self.assertEqual(ports["eth0"], "203.0.113.1/24")
-        self.assertIn({"address": "8.8.8.8", "name": "dns.google"}, live["cloud"]["hosts"])
 
     def test_no_console(self):
         self.assertIn("has no console", self.cli("inet", "ipconfig"))
+
+    def test_the_panel_sets_ports_and_hosts_and_the_lab_keeps_them(self):
+        url = f"{self.base}/devices/inet/cloud/"
+        body = self.client.get(url).json()
+        self.assertIn({"address": "8.8.8.8", "name": "dns.google", "dns": True}, body["hosts"])
+        body["ports"][0]["address"] = "100.20.30.1/30"
+        body["hosts"] = [{"address": "198.18.5.10", "name": "www.mycompany.com", "dns": True}]
+        res = self.client.put(url, body, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json(), body)
+        live = self.client.get(f"{self.base}/live/").json()["devices"]["inet"]
+        self.assertEqual(live["cloud"]["ports"], body["ports"])
+
+        kept = self.client.get(f"{self.base}/configs/").json()["devices"]["inet"]
+        self.assertEqual(kept["cloud"], body)
+        nodes = [n | {"config": {"cloud": kept["cloud"]}} if n["id"] == "inet" else n
+                 for n in TOPOLOGY["nodes"]]
+        res = self.client.post("/api/v1/labs/simulations/", TOPOLOGY | {"nodes": nodes}, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        sid = res.json()["id"]
+        self.addCleanup(adapter.delete_session, sid)
+        again = self.client.get(f"/api/v1/labs/simulations/{sid}/devices/inet/cloud/").json()
+        self.assertEqual(again, body)
+
+    def test_the_panel_refuses_bad_values_and_other_devices(self):
+        url = f"{self.base}/devices/inet/cloud/"
+        res = self.client.put(url, {"hosts": [{"address": "10.0.0.1", "name": "x"}]}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("private", res.json()["error"]["message"])
+        self.assertEqual(self.client.put(url, [1], format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, {}, format="json").status_code, 405)
+        self.assertEqual(self.client.get(f"{self.base}/devices/pc1/cloud/").status_code, 404)
+        self.assertEqual(self.client.get(f"{self.base}/devices/r1/cloud/").status_code, 404)
+
+    def test_someone_else_cannot_read_or_change_it(self):
+        other = APIClient()
+        other.force_authenticate(user=User.objects.create_user(
+            email="other-cloud@example.com", password="Str0ng-Lab-Passw0rd!"))
+        url = f"{self.base}/devices/inet/cloud/"
+        self.assertEqual(other.get(url).status_code, 404)
+        self.assertEqual(other.put(url, {"hosts": []}, format="json").status_code, 404)

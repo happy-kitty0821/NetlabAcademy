@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import random
 
+import pytest
+
 from simulator_core.addresses import MACAddress
 from simulator_core.devices.cloud import LATENCY, InternetCloud
 from simulator_core.simulation import Simulation
+from simulator_core.startup import apply_lab_state, lab_state
 from simulator_core.topology import Device, Interface, Link, Topology
 from simulator_core.types import DeviceModel
 
@@ -75,7 +78,7 @@ def test_the_cloud_is_its_own_device_with_isp_addresses():
     sim = lab()
     cloud = sim._hosts["inet"]
     assert isinstance(cloud, InternetCloud)
-    ports = {p["port"]: p["address"] for p in cloud.summary()["ports"]}
+    ports = {p["port"]: p["address"] for p in cloud.config()["ports"]}
     assert ports == {"eth0": "203.0.113.1/24", "eth1": "198.51.100.1/24", "eth2": "192.0.2.1/24"}
 
 
@@ -135,3 +138,89 @@ def test_two_sites_reach_each_other_through_the_cloud():
     assert ok(ping(sim, "pc2", "203.0.113.10"))
     assert ok(ping(sim, "r2", "203.0.113.2"))
 
+
+# -- the lab's own addresses and hosts ------------------------------------------
+
+OWN = {"ports": [{"port": "eth0", "address": "100.20.30.1/30"}],
+       "hosts": [{"address": "198.18.5.10", "name": "www.mycompany.com", "dns": False},
+                 {"address": "198.18.5.53", "name": "", "dns": True}]}
+
+
+def test_the_lab_can_give_its_own_hosts():
+    sim = lab(*PAT, pc_dns="198.18.5.53")
+    sim._hosts["inet"].configure({"hosts": OWN["hosts"]})
+    assert ok(ping(sim, "pc1", "198.18.5.10"))
+    assert ok(ping(sim, "pc1", "www.mycompany.com"))
+    assert "198.18.5.10" in cli(sim, "pc1").execute("nslookup mycompany.com")
+    # The built-in hosts are gone, and a host that isn't a DNS server doesn't resolve.
+    assert not ok(ping(sim, "pc1", "8.8.8.8"))
+    out = cli(sim, "pc1").execute("nslookup www.mycompany.com 198.18.5.10")
+    assert "Address:  198.18.5.10\n\nName:" not in out
+
+
+def test_changing_an_isp_address_cuts_off_the_old_one():
+    sim = lab()
+    assert ok(ping(sim, "r1", "8.8.8.8"))          # the ISP is in R1's ARP cache
+    sim._hosts["inet"].configure(OWN | {"hosts": None}, bounce=True)
+    sim.run()
+    assert not ok(ping(sim, "r1", "8.8.8.8"))
+    conf(sim, "r1", "interface gi0/1", "ip address 100.20.30.2 255.255.255.252", "exit",
+         "no ip route 0.0.0.0 0.0.0.0 203.0.113.1", "ip route 0.0.0.0 0.0.0.0 100.20.30.1")
+    assert ok(ping(sim, "r1", "100.20.30.1"))
+    assert ok(ping(sim, "r1", "8.8.8.8"))
+    assert ok(ping(sim, "r2", "8.8.8.8"))          # the other port didn't change
+    assert ok(ping(sim, "r2", "100.20.30.2"))
+
+
+def test_the_configuration_is_kept_with_the_lab():
+    sim = lab()
+    sim._hosts["inet"].configure(OWN | {"ports": OWN["ports"] + [{"port": "eth2", "address": ""}]})
+    kept = lab_state(sim, "inet")
+    again = lab()
+    assert apply_lab_state(again, "inet", kept) == []
+    assert lab_state(again, "inet") == kept
+    ports = {p["port"]: p["address"] for p in kept["cloud"]["ports"]}
+    assert ports == {"eth0": "100.20.30.1/30", "eth1": "198.51.100.1/24", "eth2": ""}
+    # A lab saved before the cloud could be configured keeps the defaults.
+    old = lab()
+    default = lab_state(old, "inet")
+    assert apply_lab_state(old, "inet", {}) == [] and lab_state(old, "inet") == default
+    assert apply_lab_state(old, "inet", {"cloud": {"hosts": [{"address": "10.0.0.1"}]}})
+
+
+def port(address, name="eth0"):
+    return {"ports": [{"port": name, "address": address}]}
+
+
+def hosts(*addresses, name=""):
+    return {"hosts": [{"address": a, "name": name} for a in addresses]}
+
+
+@pytest.mark.parametrize("data, why", [
+    (port("192.168.1.1/24"), "private"),
+    (port("100.64.9.1/24"), "private"),
+    (port("224.1.1.1/24"), "multicast"),
+    (port("203.0.113.0/24"), "not a host address"),
+    (port("203.0.113.1"), "not a host address"),
+    (port("20.0.0.1/99"), "not a host address"),
+    (port("20.0.0.1/32"), "/8 to /30"),
+    (port("198.51.100.9/25"), "overlap"),
+    (port("8.8.8.1/24"), "inside the subnet of eth0"),
+    (port("20.0.0.1/24", "eth9"), "no port eth9"),
+    (hosts("10.1.1.1"), "private"),
+    (hosts("239.1.1.1"), "multicast"),
+    (hosts("nonsense"), "not an IPv4 address"),
+    (hosts(""), "not an IPv4 address"),
+    (hosts("20.0.0.1", "20.0.0.1"), "used twice"),
+    (hosts("203.0.113.50"), "inside the subnet of eth0"),
+    (hosts("20.0.0.1", name="bad name!"), "not a valid host name"),
+    (hosts(*(f"20.0.0.{n}" for n in range(1, 102))), "At most 100"),
+    ({"hosts": "x"}, "expected a list"),
+    ({"ports": ["x"]}, "expected a list"),
+])
+def test_a_bad_value_is_refused_and_changes_nothing(data, why):
+    cloud = lab()._hosts["inet"]
+    before = cloud.config()
+    with pytest.raises(ValueError, match=why):
+        cloud.configure(data)
+    assert cloud.config() == before

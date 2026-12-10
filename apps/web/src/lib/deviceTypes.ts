@@ -74,7 +74,8 @@ export interface DeviceNodeData extends Record<string, unknown> {
   /**
    * What the device kept from the last run (read on Stop and Save, sent on
    * Start): a router's or switch's startup-config ("write memory"), a
-   * switch's VLANs, a router's configuration register, a server's services.
+   * switch's VLANs, a router's configuration register, a server's services,
+   * the Internet cloud's addresses and hosts.
    * Wipe clears it.
    */
   config?: DeviceSavedState;
@@ -85,6 +86,20 @@ export interface DeviceSavedState {
   config_register?: number;
   vlans?: { id: number; name: string; shutdown: boolean; suspended: boolean }[];
   services?: Record<string, unknown>;
+  cloud?: CloudConfig;
+}
+
+/** A host on the simulated Internet; ``dns``: it answers DNS queries too. */
+export interface CloudHost {
+  address: string;
+  name: string;
+  dns: boolean;
+}
+
+/** The Internet cloud: the ISP address of each port ("" for none) and the hosts beyond it. */
+export interface CloudConfig {
+  ports: { port: string; address: string }[];
+  hosts: CloudHost[];
 }
 
 export type DeviceNode = Node<DeviceNodeData>;

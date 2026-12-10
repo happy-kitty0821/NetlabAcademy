@@ -163,7 +163,7 @@ function LabView({ nodes, edges, labName, simState, live, onSelect }: InspectorP
   );
 }
 
-/** The Internet cloud's ISP addresses (devices/cloud.py DEFAULT_PORTS). */
+/** The Internet cloud's ISP addresses unless the lab gives others (devices/cloud.py DEFAULT_PORTS). */
 const CLOUD_PORTS = [
   { port: "eth0", address: "203.0.113.1/24" },
   { port: "eth1", address: "198.51.100.1/24" },
@@ -181,7 +181,7 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
   const ports = cablePorts(node);
   // The Internet cloud: an ISP address on every port, no console.
   const isCloud = node.data.catalogId === "internet-cloud";
-  const ispPorts = now?.cloud?.ports ?? CLOUD_PORTS;
+  const ispPorts = now?.cloud?.ports ?? node.data.config?.cloud?.ports ?? CLOUD_PORTS;
   const showAll = node.data.model !== "host" || isCloud;
   const listed = showAll ? ports : ports.slice(0, 1);
 
@@ -191,7 +191,7 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
         subtitle={now?.booting ? `${modelName(node)} · booting` : modelName(node)} />
       <div className="flex gap-2 border-b border-overlay px-4 py-2.5">
         {isCloud
-          ? <ActionButton onClick={() => onOpenConsole(node.id)} icon={Globe}>What it offers</ActionButton>
+          ? <ActionButton onClick={() => onOpenConsole(node.id)} icon={Globe}>ISP and hosts</ActionButton>
           : <ActionButton onClick={() => onOpenConsole(node.id)} icon={Terminal}>Console</ActionButton>}
         <ActionButton onClick={() => onEditNode(node)} icon={Pencil}>Edit</ActionButton>
       </div>
@@ -199,7 +199,7 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
         <Section title="ISP addresses">
           {ispPorts.map((p) => (
             <p key={p.port} className="font-mono text-xs">
-              <span className="text-fg-muted">{p.port}</span> {p.address}
+              <span className="text-fg-muted">{p.port}</span> {p.address || "off"}
             </p>
           ))}
         </Section>
