@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-70.3k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-70.6k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -239,9 +239,9 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 274 | 50,091 | 10,113 | 9,439 | `██████████████░░░░░░` 71.3% |
-| TSX | 92 | 16,043 | 917 | 1,393 | `█████░░░░░░░░░░░░░░░` 22.8% |
-| TypeScript | 24 | 2,597 | 560 | 371 | `█░░░░░░░░░░░░░░░░░░░` 3.7% |
+| Python | 274 | 50,325 | 10,145 | 9,486 | `██████████████░░░░░░` 71.2% |
+| TSX | 92 | 16,142 | 921 | 1,401 | `█████░░░░░░░░░░░░░░░` 22.9% |
+| TypeScript | 24 | 2,612 | 565 | 376 | `█░░░░░░░░░░░░░░░░░░░` 3.7% |
 | Markdown | 5 | 1,077 | 0 | 311 | `░░░░░░░░░░░░░░░░░░░░` 1.5% |
 | CSS | 1 | 278 | 45 | 46 | `░░░░░░░░░░░░░░░░░░░░` 0.4% |
 | HTML | 7 | 64 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
@@ -250,8 +250,8 @@ locally.
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **410** | **70,293** | **11,638** | **11,579** | |
-<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-09.</sub>
+| **Total** | **410** | **70,641** | **11,679** | **11,639** | |
+<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-10.</sub>
 <!-- LOC:END -->
 
 ---
