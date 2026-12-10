@@ -97,8 +97,8 @@ const CAPABILITIES: Record<string, { supported: string[]; planned: string[] }> =
   },
   "internet-cloud": {
     supported: [
-      "ISP gateway on each port: 203.0.113.1/24 (eth0), 198.51.100.1/24 (eth1), 192.0.2.1/24 (eth2)",
-      "Well-known hosts answer ping (8.8.8.8, 1.1.1.1, 9.9.9.9, www.example.com, www.cisco.com...)",
+      "ISP gateway on each port, with an address you can set (203.0.113.1/24, 198.51.100.1/24 and 192.0.2.1/24 at first)",
+      "Internet hosts you can set answer ping (8.8.8.8, 1.1.1.1, www.example.com, www.cisco.com... at first)",
       "Public DNS resolvers answer names of those hosts", "Traceroute through the ISP edge and core",
       "Drops private source addresses: the lab needs NAT", "Routes between sites on different ports",
     ],

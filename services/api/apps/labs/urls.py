@@ -23,6 +23,7 @@ from .views import (
     SimulationLiveStateView,
     SimulationConfigsView,
     SimulationServerServicesView,
+    SimulationCloudView,
     SimulationCucmView,
     SimulationPhoneView,
     SimulationListCreateView,
@@ -86,6 +87,11 @@ urlpatterns = [
         "simulations/<str:session_id>/devices/<str:device_id>/cucm/",
         SimulationCucmView.as_view(),
         name="sim-cucm",
+    ),
+    path(
+        "simulations/<str:session_id>/devices/<str:device_id>/cloud/",
+        SimulationCloudView.as_view(),
+        name="sim-cloud",
     ),
     path(
         "simulations/<str:session_id>/devices/<str:device_id>/phone/",

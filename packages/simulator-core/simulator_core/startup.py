@@ -10,6 +10,7 @@ A lab document can carry, per device, what survives a power-off:
   ``flash:vlan.dat``: VLANs are saved as soon as they are made, not by
   ``write memory``);
 - the Server appliance: its DHCP, DNS and syslog settings;
+- the Internet cloud: its ISP addresses and the hosts beyond it;
 - PCs: their address, gateway and DNS server, or that they use DHCP.
 
 ``lab_state`` reads that from a running simulation; ``apply_lab_state``
@@ -69,6 +70,8 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
         # An IP phone keeps nothing: it asks for an address by DHCP each run.
         return {"ip": None, "gateway": None, "dns": None, "dhcp": True}
     host = sim.get_host(device_id)
+    if getattr(device, "is_cloud", False):
+        return {"ip": None, "gateway": None, "dns": None, "dhcp": False, "cloud": host.config()}
     iface = host._primary_interface()
     state["ip"] = str(iface.ip_config) if iface.ip_config is not None else None
     state["gateway"] = iface.default_gateway
@@ -156,6 +159,12 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
                 host.call_manager.configure(cucm)
             except ValueError as exc:
                 errors.append(f"cucm: {exc}")
+    cloud = state.get("cloud")
+    if isinstance(cloud, dict) and getattr(device, "is_cloud", False):
+        try:
+            sim.get_host(device_id).configure(cloud)
+        except ValueError as exc:
+            errors.append(f"cloud: {exc}")
     return errors
 
 

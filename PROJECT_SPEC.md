@@ -530,7 +530,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | 4 Services and security | AAA client (TACACS+, RADIUS), SSH | Planned (Stage D) |
 | | SFTP and SCP | Planned (Stage D) |
 | | NAT and PAT | Done |
-| | Internet cloud (simulated ISP, public hosts and DNS, private sources dropped) | Done |
+| | Internet cloud (simulated ISP, public hosts and DNS, addresses set per lab, private sources dropped) | Done |
 | | IPv4 ACLs | Done |
 | | DNS records (A, AAAA, CNAME, MX, NS, PTR) | Planned (DNS server host) |
 | | IPsec VPN | Concept |

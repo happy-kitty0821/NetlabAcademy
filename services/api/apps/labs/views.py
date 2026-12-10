@@ -376,6 +376,30 @@ class SimulationCucmView(SimulationServerServicesView):
                          lambda s: adapter.cucm_action(s, device_id, request.data))
 
 
+class SimulationCloudView(SimulationServerServicesView):
+    """
+    The Internet cloud's panel.
+
+      GET  /api/v1/labs/simulations/<id>/devices/<device_id>/cloud/
+           {"ports": [{"port", "address"}], "hosts": [{"address", "name", "dns"}]}
+      PUT  same URL and body: replaces it; 400 names a bad field
+    """
+
+    http_method_names = ["get", "put", "head", "options"]
+
+    def get(self, request, session_id: str, device_id: str):
+        return self._run(session_id, device_id, lambda s: adapter.get_cloud(s, device_id))
+
+    def put(self, request, session_id: str, device_id: str):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"error": {"code": "invalid", "message": "Expected a JSON object."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return self._run(session_id, device_id,
+                         lambda s: adapter.configure_cloud(s, device_id, request.data))
+
+
 class SimulationPhoneView(APIView):
     """
     POST /api/v1/labs/simulations/<id>/devices/<device_id>/phone/

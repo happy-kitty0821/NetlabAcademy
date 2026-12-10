@@ -5,7 +5,8 @@
  * device keeps and stores it in the node's data; Start sends it back.
  * Routers and switches keep their startup-config (what "write memory"
  * saved), plus a switch's VLANs and a router's configuration register; a
- * server keeps its services; a PC keeps its address, or that it used DHCP.
+ * server keeps its services; the Internet cloud keeps its ISP addresses and
+ * hosts; a PC keeps its address, or that it used DHCP.
  * Wipe resets the devices to factory settings.
  */
 
@@ -28,6 +29,7 @@ export function withKeptState(data: DeviceNodeData, kept: DeviceKeptState): Devi
   next.ip = kept.dhcp ? undefined : (kept.ip ?? undefined);
   next.gateway = kept.dhcp ? undefined : (kept.gateway ?? undefined);
   if (kept.services) next.config = { services: kept.services };
+  if (kept.cloud) next.config = { cloud: kept.cloud };
   return next;
 }
 

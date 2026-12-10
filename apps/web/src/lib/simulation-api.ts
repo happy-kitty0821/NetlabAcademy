@@ -3,7 +3,7 @@
  */
 
 import { apiFetch, apiStream } from "./api";
-import type { DeviceSavedState } from "./deviceTypes";
+import type { CloudConfig, DeviceSavedState } from "./deviceTypes";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -322,6 +322,21 @@ export async function resetCucmPhones(sessionId: string, deviceId: string, mac?:
   });
 }
 
+// ── The Internet cloud ────────────────────────────────────────────────────────
+
+function cloudUrl(sessionId: string, deviceId: string): string {
+  return `/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/cloud/`;
+}
+
+export async function getCloud(sessionId: string, deviceId: string): Promise<CloudConfig> {
+  return apiFetch<CloudConfig>(cloudUrl(sessionId, deviceId));
+}
+
+/** Replace the cloud's ISP addresses and hosts; rejects with the reason when a field is invalid. */
+export async function saveCloud(sessionId: string, deviceId: string, config: CloudConfig): Promise<CloudConfig> {
+  return apiFetch<CloudConfig>(cloudUrl(sessionId, deviceId), { method: "PUT", body: JSON.stringify(config) });
+}
+
 // ── Live state (what the canvas shows while the lab runs) ─────────────────────
 
 /**
@@ -345,15 +360,8 @@ export interface LiveDevice {
   phone?: PhoneScreen;
   /** A CUCM: phones registered, phones in its database, calls up now. */
   cucm?: { registered: number; phones: number; calls: number };
-  /** The Internet cloud: its ISP ports, the hosts that answer and the DNS resolvers. */
-  cloud?: CloudSummary;
-}
-
-/** What the Internet cloud offers a lab (nothing leaves the simulator). */
-export interface CloudSummary {
-  ports: { port: string; address: string }[];
-  hosts: { address: string; name: string }[];
-  resolvers: string[];
+  /** The Internet cloud: the ISP address of each port. */
+  cloud?: Pick<CloudConfig, "ports">;
 }
 
 /**
