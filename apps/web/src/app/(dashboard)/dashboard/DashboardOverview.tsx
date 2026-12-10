@@ -3,8 +3,8 @@
 /**
  * The dashboard: what needs your attention next, by role.
  *
- * - Students: work to do (missing first, then soonest due), recent grades,
- *   their courses.
+ * - Students: work to do (missing first, then soonest due), exams to take,
+ *   recent grades, their courses.
  * - Instructors: turned-in work waiting for review, assignments due next,
  *   their courses.
  * - Admins: platform numbers with links to act on them (and the instructor
@@ -16,7 +16,7 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Award, BookOpen, CalendarClock, ChevronRight, ClipboardList, FlaskConical,
+  AlertTriangle, Award, BookOpen, CalendarClock, ChevronRight, ClipboardList, FileQuestion, FlaskConical,
   Inbox, Plus, Shapes, UserCog, Users, type LucideIcon,
 } from "lucide-react";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
@@ -24,7 +24,8 @@ import { StateChip } from "@/components/courses/assignments/StateChip";
 import { useAuth } from "@/lib/auth-context";
 import { assignmentHref, dueRelative, formatDue } from "@/lib/assignments-api";
 import { courseHue } from "@/lib/courses-api";
-import { getDashboard, type Dashboard, type ReviewItem } from "@/lib/dashboard-api";
+import { getDashboard, type Dashboard, type ExamItem, type ReviewItem } from "@/lib/dashboard-api";
+import { examHref, minutesText, plural } from "@/lib/exams-api";
 import { listLabs, type LabSummary } from "@/lib/lab-api";
 import { useNotifications } from "@/lib/notifications-context";
 import { timeAgo } from "@/lib/notifications-api";
@@ -64,6 +65,7 @@ export function DashboardOverview() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
           {role === "student" && <TodoCard data={data} />}
+          {role === "student" && !!data?.exams.length && <ExamsCard exams={data.exams} />}
           {role === "instructor" && <ReviewCard data={data} />}
           {role === "instructor" && <UpcomingCard data={data} />}
           {role === "admin" && <AdminCard data={data} />}
@@ -235,6 +237,40 @@ function TodoCard({ data }: { data: Dashboard | null }) {
           ))}
         </ul>
       )}
+    </Section>
+  );
+}
+
+function ExamsCard({ exams }: { exams: ExamItem[] }) {
+  const chip = {
+    in_progress: ["In progress", "border-accent/25 bg-accent-subtle text-accent"],
+    open: ["Open", "border-ok/25 bg-ok/10 text-ok"],
+    upcoming: ["Not open yet", "border-line bg-overlay text-fg-muted"],
+  } as const;
+  return (
+    <Section title="Exams" icon={FileQuestion}>
+      <ul className="divide-y divide-line">
+        {exams.map((e) => {
+          const [label, tone] = chip[e.state];
+          return (
+            <Row key={e.id} href={examHref(e.course.id, e.id)}>
+              <div className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-fg group-hover:text-accent">{e.title}</span>
+                <span className="text-[11px] text-fg-muted">
+                  {[
+                    e.course.name,
+                    plural(e.question_count, "question"),
+                    e.time_limit && minutesText(e.time_limit),
+                    e.state === "upcoming" ? `opens ${dueRelative(e.opens_at)}` : e.closes_at && `closes ${dueRelative(e.closes_at)}`,
+                    e.graded ? `${e.points} pts` : "practice",
+                  ].filter(Boolean).join(" · ")}
+                </span>
+              </div>
+              <span className={"shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium " + tone}>{label}</span>
+            </Row>
+          );
+        })}
+      </ul>
     </Section>
   );
 }

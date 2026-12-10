@@ -79,6 +79,9 @@ routers and PCs from an IOS-style console, all in the browser.
 - **Automatic checks** on lab assignments, run on each student's saved lab after a minute of lab time: ping, PC address, DHCP lease, interface (status, access / trunk / routed, access VLAN, address), VLAN (name, access ports), route (connected / static / OSPF intra-area, inter-area or external, next hop), OSPF adjacency (FULL or 2WAY, on a port), OSPF interface (area, cost, DR / BDR / DROTHER role, passive, network type), OSPF router (router ID, ABR, ASBR), access list (the list applied to a port, in or out, permits or denies a ping, IP, or a TCP / UDP port between two addresses, so any equivalent list passes), NAT (a router translates an inside host on its way to an outside address, optionally to a given address or any address of a pool, or leaves it untranslated), CDP neighbour, spanning-tree root, running-config lines (anywhere or under a section such as `interface Gi0/1`) and show output (several lines, or regular expressions). Each check has points, an optional label, a hint shown when it fails and a group; an all-or-nothing group only scores when every check in it passes. Instructors can have checks suggested from a finished solution lab (passwords become patterns, so any password passes) and pick which to add
 - **Markdown** in assignment instructions and in grading feedback (headings, lists, task lists, tables, links and configuration blocks), written in an editor with Write / Preview tabs and a formatting toolbar. Raw HTML is never rendered
 - **Grading**: a class progress panel on each assignment, a queue that opens the oldest work waiting for a grade and goes on to the next one (Return & next, Skip), quick grades (the checks' suggestion, full marks, 0) and a gradebook with colour-coded grades, filters for work to grade and missing work, and pinned headers and totals
+- **Question bank** (`/questions`, instructors and administrators): single answer, multiple select and true/false questions with a console exhibit, an explanation, a topic, a difficulty and a certification domain (CCNA v2.0, ENCOR, SPCOR). Every edit of a published question is a new version, so exams already set keep the wording they had. Questions can be shared with other instructors and imported from CSV, with a preview of every row; a sample file has 35 original CCNA starter questions
+- **Exams** in a course: a timed exam, a practice test or a study quiz with feedback after each question. Opening and closing times, time limit, attempts, pass mark, shuffled questions and options, a random draw per student that keeps the mix of topics, partial credit, and when students see the answers (after each question, when they submit, once the exam has closed for everyone, or never). The server keeps the time; answers are saved as they are chosen and sent again if the connection drops
+- **Exam results**: score spread, topics, what students chose on each question, every attempt and a CSV export. A bad question can stop counting, which scores everyone again; a student can be given extra time, attempts or a later closing. Graded exams are columns in the gradebook
 - Labs dashboard and sample labs
 
 ---
@@ -91,7 +94,7 @@ flowchart LR
         WEB["<b>apps/web</b><br/>Next.js 15 · React 19<br/>React Flow canvas · xterm.js consoles"]
     end
     subgraph Server
-        API["<b>services/api</b><br/>Django 5.1 · DRF · SimpleJWT<br/>accounts · labs · courses"]
+        API["<b>services/api</b><br/>Django 5.1 · DRF · SimpleJWT<br/>accounts · labs · courses · exams"]
         SIM["<b>packages/simulator-core</b><br/>pure-Python network simulator"]
         DB[("SQLite (dev)<br/>PostgreSQL (prod)")]
     end
@@ -118,7 +121,8 @@ NetlabAcademy/
 │       └── apps/
 │           ├── accounts/       users, roles, JWT auth
 │           ├── labs/           saved labs + simulation sessions
-│           └── courses/        course content
+│           ├── courses/        course content
+│           └── exams/          question bank, exams and attempts
 ├── packages/
 │   └── simulator-core/         standalone network simulator (stdlib only)
 │       ├── simulator_core/
@@ -266,7 +270,8 @@ locally.
 | Users, roles and admin user management | Working |
 | Full role-based access control | In progress |
 | Courses, assignments, automatic checks and grading | Working |
-| Question bank and exam engine | Planned |
+| Question bank and exams (multiple choice, multiple select, true/false) | Working |
+| Other question types (matching, fill-in, subnetting, lab-based) | Planned |
 | CCNA 200-301 v2.0 coverage (IPv4 ACLs, NAT/PAT and an Internet cloud done; IPv6, HSRP/VRRP, AAA, wireless to come) | In progress |
 | CCNP Enterprise (ENCOR) coverage (EIGRP, BGP, VRF, QoS, NETCONF) | Planned |
 | CCNP Service Provider (SPCOR) coverage (IS-IS, MPLS, L3VPN, Segment Routing) | Planned |
@@ -277,7 +282,7 @@ The targets and the topic-by-topic coverage table are in [PROJECT_SPEC.md](PROJE
 
 ## Design principles
 
-- **Modular monolith.** One Django project with domain apps (`accounts`, `labs`, `courses`). No microservices without a measured need.
+- **Modular monolith.** One Django project with domain apps (`accounts`, `labs`, `courses`, `exams`). No microservices without a measured need.
 - **Independent simulator.** `packages/simulator-core` depends only on the Python standard library. It can be imported and tested without Django, a database or the frontend.
 - **IOS fidelity first.** Command syntax, `show` output, error messages and protocol behaviour follow real Cisco IOS, and are checked by tests.
 - **Deterministic.** A simulation with the same seed and the same commands produces the same trace, so labs can be replayed and graded.

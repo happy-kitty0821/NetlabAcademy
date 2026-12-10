@@ -835,7 +835,7 @@ Exit criteria: instructor publishes a lab; student receives an isolated instance
 
 ### Progress at Draft v2.0 (December 2026)
 
-Phases 0, 1, 3 and 4 are largely done: the simulator core, lab workspace, saved labs, RBAC, courses, assignments with automatic checks, grading and the gradebook. Phase 2's question bank and examination engine are not built yet. Phase 5 is partly done (see section 6.9).
+Phases 0, 1, 3 and 4 are largely done: the simulator core, lab workspace, saved labs, RBAC, courses, assignments with automatic checks, grading and the gradebook. Phase 2's question bank and examination engine work for question types 1 to 3 in section 4.3 (single answer, multiple select, true/false, each with a text exhibit, which also covers CLI output interpretation): versioned questions, CSV import, study / practice / exam modes, server-side timing, autosave, scoring, review, results and gradebook columns. Still to build from sections 4.3 and 4.4: the other question types, the reviewer step (status `review`), references to single blueprint topics (questions name a domain), media attachments, and manual grade changes with their audit trail. Phase 5 is partly done (see section 6.9).
 
 ### Phase 5 — CCNA 200-301 v2.0 completion
 

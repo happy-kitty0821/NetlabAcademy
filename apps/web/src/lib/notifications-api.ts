@@ -14,7 +14,10 @@ export type NotificationKind =
   | "work_turned_in"
   | "work_returned"
   | "extension_granted"
-  | "announcement";
+  | "announcement"
+  | "exam_published"
+  | "exam_submitted"
+  | "exam_allowance";
 
 export interface AppNotification {
   id: string;

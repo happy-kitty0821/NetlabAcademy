@@ -2,7 +2,7 @@
 
 /**
  * /courses/<id>/gradebook — every student against every published
- * assignment, for the course's instructor and administrators.
+ * assignment and graded exam, for the course's instructor and administrators.
  *
  * Each cell shows the grade (coloured by how good it is), or where the work
  * stands when there's no grade yet, and opens that assignment.  Totals
@@ -18,6 +18,7 @@ import {
   AlertTriangle, CalendarClock, ChevronRight, Download, Gauge, Inbox, Percent, RefreshCw, Search, Table2, Users,
 } from "lucide-react";
 import { assignmentHref, formatDue, formatWhen } from "@/lib/assignments-api";
+import { examHref, plural } from "@/lib/exams-api";
 import { downloadCsv, getGradebook, type Gradebook as Book, type GradebookCell, type GradebookColumn, type GradebookRow } from "@/lib/gradebook-api";
 import { errorText } from "@/lib/users-api";
 
@@ -47,6 +48,9 @@ function initials(name: string): string {
   const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "?") + (parts[1]?.[0] ?? "")).toUpperCase();
 }
+
+const columnHref = (courseId: string, c: GradebookColumn) =>
+  (c.type === "exam" ? examHref : assignmentHref)(courseId, c.id);
 
 const needsGrade = (r: GradebookRow) => Object.values(r.cells).some((c) => c.state === "submitted");
 
@@ -116,6 +120,7 @@ export function Gradebook() {
     );
   }
 
+  const exams = book.assignments.filter((a) => a.type === "exam").length;
   const toGrade = book.assignments.reduce((n, a) => n + a.to_grade, 0);
   const missing = book.assignments.reduce((n, a) => n + a.missing, 0);
   const graded = book.students.filter((r) => r.percent !== null);
@@ -153,8 +158,9 @@ export function Gradebook() {
             </p>
             <h1 className="truncate text-xl font-semibold text-fg sm:text-2xl">{book.course.name}</h1>
             <p className="text-xs text-fg-muted">
-              {book.students.length} student{book.students.length === 1 ? "" : "s"} · {book.assignments.length} published
-              assignment{book.assignments.length === 1 ? "" : "s"}
+              {book.students.length} student{book.students.length === 1 ? "" : "s"} ·{" "}
+              {plural(book.assignments.length - exams, "published assignment")}
+              {exams > 0 && ` · ${plural(exams, "graded exam")}`}
             </p>
           </div>
           <div className="flex gap-2">
@@ -219,7 +225,7 @@ export function Gradebook() {
         {book.students.length === 0 ? (
           <Empty title="No students yet" text="Students appear here once they join the course." />
         ) : book.assignments.length === 0 ? (
-          <Empty title="No published assignments" text="Publish an assignment and it gets a column here." />
+          <Empty title="Nothing to grade yet" text="Published assignments and graded exams get a column here." />
         ) : (
           <div className="max-h-[70vh] overflow-auto">
             <table className="w-full border-separate border-spacing-0 text-sm">
@@ -337,17 +343,18 @@ function ColumnHead({ courseId, column: a }: { courseId: string; column: Gradebo
   const avgPct = a.average !== null && a.points ? Math.round((a.average / a.points) * 100) : null;
   return (
     <th scope="col" className="sticky top-0 z-20 min-w-32 border-b border-l border-line bg-overlay px-3 py-2 font-normal">
-      <Link href={assignmentHref(courseId, a.id)} title={a.title}
+      <Link href={columnHref(courseId, a)} title={a.title}
         className="line-clamp-2 max-w-44 text-[13px] font-semibold leading-snug text-fg hover:text-accent">
         {a.title}
       </Link>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-fg-muted">
+        {a.type === "exam" && <span className="rounded bg-accent-subtle px-1 font-medium text-accent">Exam</span>}
         <span className="tabular-nums">/{a.points}</span>
         {a.average !== null && (
           <span className={"tabular-nums " + tone(avgPct).text} title={`${a.graded} graded`}>avg {a.average}</span>
         )}
         {a.due_at && (
-          <span className="inline-flex items-center gap-0.5" title={`Due ${formatDue(a.due_at)}`}>
+          <span className="inline-flex items-center gap-0.5" title={`${a.type === "exam" ? "Closes" : "Due"} ${formatDue(a.due_at)}`}>
             <CalendarClock size={10} aria-hidden="true" />
             {new Date(a.due_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
           </span>
@@ -399,7 +406,7 @@ function Cell({ courseId, column, cell, name }: {
     body = <span className="text-fg-subtle">—</span>;
   }
   return (
-    <Link href={assignmentHref(courseId, column.id)} data-ripple title={cellTitle(name, column, cell)}
+    <Link href={columnHref(courseId, column)} data-ripple title={cellTitle(name, column, cell)}
       className="flex min-h-14 flex-col justify-center gap-0.5 px-3 py-2 text-fg hover:bg-accent-subtle/40 focus-visible:bg-accent-subtle/60">
       <span className="flex items-center gap-1">{body}</span>
       <span className="flex items-center gap-1.5 text-[10px] leading-tight text-fg-subtle">
@@ -427,7 +434,7 @@ function Legend() {
       <span className={chip}><span className="font-semibold text-danger">MISSING</span> past due</span>
       <span className={chip}><span className="text-warn">Ext</span> extension</span>
       <span className={chip}><Gauge size={11} aria-hidden="true" /> checks score</span>
-      <span className="ml-1">Totals count graded work only. Select a cell to open the assignment.</span>
+      <span className="ml-1">Totals count graded work only. Select a cell to open the assignment or exam.</span>
     </div>
   );
 }

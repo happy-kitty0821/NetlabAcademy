@@ -20,6 +20,7 @@ import { NotificationsProvider } from "@/lib/notifications-context";
 const TITLES: Record<string, string> = {
   "/dashboard": "Overview",
   "/courses": "Courses",
+  "/questions": "Question bank",
   "/labs": "Labs",
   "/topology": "Topology Editor",
   "/admin/users": "User Management",

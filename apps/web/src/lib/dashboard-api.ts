@@ -23,6 +23,19 @@ export interface DashboardCourse extends CourseRef {
 
 export interface TodoItem extends AssignmentRef { state: SubmissionState }
 
+export interface ExamItem {
+  id: string;
+  title: string;
+  course: { id: string; name: string };
+  state: "in_progress" | "open" | "upcoming";
+  opens_at: string | null;
+  closes_at: string | null;
+  time_limit: number | null;
+  question_count: number;
+  graded: boolean;
+  points: number;
+}
+
 export interface GradeItem extends AssignmentRef {
   grade: number | null;
   returned_at: string;
@@ -57,6 +70,8 @@ export interface Dashboard {
   /** Students. */
   todo: TodoItem[];
   todo_count: number;
+  /** Students: exams under way, open or opening later. */
+  exams: ExamItem[];
   recent_grades: GradeItem[];
   /** Instructors (and admins who teach). */
   to_review: ReviewItem[];

@@ -27,6 +27,7 @@ import { CourseBanner } from "./CourseCard";
 import { CourseFormDialog } from "./CourseDialogs";
 import { Announcements } from "./Announcements";
 import { AssignmentsSection } from "./assignments/AssignmentsSection";
+import { ExamsSection } from "@/components/exams/ExamsSection";
 
 type Notice = { kind: "ok" | "error"; text: string } | null;
 
@@ -323,6 +324,7 @@ export function CourseDetail() {
                 <>
                   <Announcements course={course} />
                   <AssignmentsSection course={course} />
+                  <ExamsSection course={course} />
                 </>
               ) : (
                 <Roster course={course} onCountChange={(n) => setCourse((c) => (c ? { ...c, student_count: n } : c))} />
@@ -340,6 +342,7 @@ export function CourseDetail() {
         <div className="space-y-5">
           <Announcements course={course} />
           <AssignmentsSection course={course} />
+          <ExamsSection course={course} />
         </div>
       )}
 

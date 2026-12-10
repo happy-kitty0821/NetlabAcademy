@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  Activity, BookOpen, FlaskConical, GraduationCap, LayoutDashboard,
+  Activity, BookOpen, FileQuestion, FlaskConical, GraduationCap, LayoutDashboard,
   Mail, Network, Settings, SlidersHorizontal, Users, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { label: "Dashboard", href: "/dashboard",     icon: LayoutDashboard },
   { label: "Courses",   href: "/courses",        icon: BookOpen },
+  { label: "Question bank", href: "/questions",  icon: FileQuestion, roles: ["instructor", "admin"] },
   { label: "Labs",      href: "/labs",           icon: FlaskConical },
   { label: "Workspace", href: "/labs/workspace", icon: Network },
 ];
