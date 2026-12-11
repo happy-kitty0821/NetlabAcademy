@@ -37,6 +37,8 @@ interface InspectorProps {
   onOpenConsole: (deviceId: string) => void;
   onEditNode:    (node: DeviceNode) => void;
   onDeleteEdge:  (edgeId: string) => void;
+  /** Inside another side panel (with tabs): no frame or fixed width of its own. */
+  bare?:         boolean;
 }
 
 export function InspectorPanel(props: InspectorProps) {
@@ -44,11 +46,13 @@ export function InspectorPanel(props: InspectorProps) {
   const node = selection.kind === "node" ? nodes.find((n) => n.id === selection.id) : undefined;
   const edge = selection.kind === "edge" ? edges.find((e) => e.id === selection.id) : undefined;
 
+  const body = node ? <NodeView {...props} node={node} />
+    : edge ? <EdgeView {...props} edge={edge} />
+    : <LabView {...props} />;
+  if (props.bare) return <div className="flex flex-col text-fg">{body}</div>;
   return (
     <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-line bg-white text-fg">
-      {node ? <NodeView {...props} node={node} />
-        : edge ? <EdgeView {...props} edge={edge} />
-        : <LabView {...props} />}
+      {body}
     </aside>
   );
 }
