@@ -47,6 +47,7 @@ import { BottomPanel, type BottomTab } from "@/components/labs/workspace/BottomP
 import { LinkDialog }       from "@/components/labs/workspace/LinkDialog";
 import { LabRunningContext, LiveStateContext } from "@/components/labs/FlowNodes";
 import { SaveLabDialog }    from "@/components/labs/workspace/SaveLabDialog";
+import { AssignmentPanel }  from "@/components/labs/workspace/AssignmentPanel";
 import { useConfirm, type ConfirmOptions } from "@/components/ui/ConfirmDialog";
 import { FilePlus2, LayoutGrid, Network, Send } from "lucide-react";
 
@@ -394,6 +395,10 @@ export default function WorkspacePage() {
 
   // ── Selection, consoles, logs ──────────────────────────────────────────────
   const [selection,   setSelection]   = useState<Selection>({ kind: "lab" });
+  // An assignment lab's right-hand panel: the assignment, or the inspector.
+  const [sideTab, setSideTab] = useState<"assignment" | "inspector">("assignment");
+  // Picking a device or a cable shows it in the inspector.
+  useEffect(() => { if (selection.kind !== "lab") setSideTab("inspector"); }, [selection]);
   const [configNode,  setConfigNode]  = useState<DeviceNode | null>(null);
   const [consoles,    setConsoles]    = useState<string[]>([]);
   const [bottomTab,   setBottomTab]   = useState<BottomTab>("log");
@@ -783,6 +788,24 @@ export default function WorkspacePage() {
   const pendingSource = pendingLink ? nodes.find((n) => n.id === pendingLink.source) : undefined;
   const pendingTarget = pendingLink ? nodes.find((n) => n.id === pendingLink.target) : undefined;
 
+  const inspector = (bare: boolean) => (
+    <InspectorPanel
+      bare={bare}
+      selection={selection}
+      nodes={nodes}
+      edges={edges}
+      labName={currentLab?.name ?? null}
+      simState={simState}
+      sessionId={sessionId}
+      refreshKey={syslog.length + liveTick}
+      live={running ? live : null}
+      onSelect={setSelection}
+      onOpenConsole={openConsole}
+      onEditNode={(n) => setConfigNode(n)}
+      onDeleteEdge={(id) => void deleteEdge(id)}
+    />
+  );
+
   return (
     <div className="flex flex-col h-full bg-white overflow-hidden">
       <WorkspaceToolbar
@@ -872,20 +895,26 @@ export default function WorkspacePage() {
           )}
         </div>
 
-        <InspectorPanel
-          selection={selection}
-          nodes={nodes}
-          edges={edges}
-          labName={currentLab?.name ?? null}
-          simState={simState}
-          sessionId={sessionId}
-          refreshKey={syslog.length + liveTick}
-          live={running ? live : null}
-          onSelect={setSelection}
-          onOpenConsole={openConsole}
-          onEditNode={(n) => setConfigNode(n)}
-          onDeleteEdge={(id) => void deleteEdge(id)}
-        />
+        {currentLab?.assignment ? (
+          <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-white text-fg">
+            <div role="tablist" aria-label="Side panel" className="flex shrink-0 border-b border-line text-xs font-medium">
+              {(["assignment", "inspector"] as const).map((t) => (
+                <button key={t} role="tab" aria-selected={sideTab === t} onClick={() => setSideTab(t)} data-ripple
+                  className={"flex-1 border-b-2 px-3 py-2 " +
+                    (sideTab === t ? "border-accent text-accent" : "border-transparent text-fg-muted hover:text-fg")}>
+                  {t === "assignment" ? "Assignment" : "Lab"}
+                </button>
+              ))}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {sideTab === "assignment" ? (
+                <AssignmentPanel assignmentId={currentLab.assignment.id} labId={currentLab.id}
+                  isOwner={Boolean(currentLab.isOwner)} dirty={dirty}
+                  refreshKey={`${currentLab.assignment.status}:${currentLab.assignment.locked}`} />
+              ) : inspector(true)}
+            </div>
+          </aside>
+        ) : inspector(false)}
       </div>
 
       {/* Bottom pane — device consoles, lab log, packet trace (CML style) */}

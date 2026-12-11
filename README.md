@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-78.7k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-79.2k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -78,6 +78,7 @@ routers and PCs from an IOS-style console, all in the browser.
 - **Email users**: administrators write a plain-text message to chosen people (from the Users page), everyone, everyone with a role, or a course's students; only active accounts get it, the recipients are counted first, and replies go to the sender
 - Administrators can change another person's **sign-in email or password** (typed or generated; it signs them out everywhere), or email them a password reset link; the person is told by email, never with the password
 - **Automatic checks** on lab assignments, run on each student's saved lab after a minute of lab time: ping, PC address, DHCP lease, interface (status, access / trunk / routed, access VLAN, address), VLAN (name, access ports), route (connected / static / OSPF intra-area, inter-area or external, next hop), OSPF adjacency (FULL or 2WAY, on a port), OSPF interface (area, cost, DR / BDR / DROTHER role, passive, network type), OSPF router (router ID, ABR, ASBR), access list (the list applied to a port, in or out, permits or denies a ping, IP, or a TCP / UDP port between two addresses, so any equivalent list passes), NAT (a router translates an inside host on its way to an outside address, optionally to a given address or any address of a pool, or leaves it untranslated), CDP neighbour, spanning-tree root, running-config lines (anywhere or under a section such as `interface Gi0/1`) and show output (several lines, or regular expressions). Each check has points, an optional label, a hint shown when it fails and a group; an all-or-nothing group only scores when every check in it passes. Instructors can have checks suggested from a finished solution lab (passwords become patterns, so any password passes) and pick which to add
+- **The assignment beside the lab**: in the workspace, an assignment lab has an Assignment tab next to the lab inspector, with the instructions, due date, turn-ins left and the automatic checks (and Check my work when the instructor allows it)
 - **Markdown** in assignment instructions and in grading feedback (headings, lists, task lists, tables, links and configuration blocks), written in an editor with Write / Preview tabs and a formatting toolbar. Raw HTML is never rendered
 - **Grading**: a class progress panel on each assignment, a queue that opens the oldest work waiting for a grade and goes on to the next one (Return & next, Skip), quick grades (the checks' suggestion, full marks, 0) and a gradebook with colour-coded grades, filters for work to grade and missing work, and pinned headers and totals. Missing work can be graded too, one student at a time or a 0 for everyone who turned nothing in
 - **Late work and resubmissions**: each assignment either accepts late work (marked late) or closes at the due date, and lets students turn it in again as often as they like, up to a limit, or not at all. An extension reopens a closed assignment for one student, and the instructor can allow a student one more turn-in when grading
@@ -246,19 +247,19 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 298 | 53,767 | 10,627 | 10,189 | `██████████████░░░░░░` 68.4% |
-| TSX | 116 | 19,433 | 1,066 | 1,683 | `█████░░░░░░░░░░░░░░░` 24.7% |
-| TypeScript | 26 | 3,080 | 622 | 457 | `█░░░░░░░░░░░░░░░░░░░` 3.9% |
+| Python | 299 | 54,111 | 10,679 | 10,242 | `██████████████░░░░░░` 68.3% |
+| TSX | 116 | 19,616 | 1,069 | 1,686 | `█████░░░░░░░░░░░░░░░` 24.8% |
+| TypeScript | 26 | 3,102 | 632 | 461 | `█░░░░░░░░░░░░░░░░░░░` 3.9% |
 | Markdown | 5 | 1,077 | 0 | 311 | `░░░░░░░░░░░░░░░░░░░░` 1.4% |
-| JSON | 3 | 749 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 1.0% |
+| JSON | 3 | 749 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.9% |
 | CSS | 2 | 410 | 60 | 68 | `░░░░░░░░░░░░░░░░░░░░` 0.5% |
 | HTML | 7 | 64 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.1% |
 | YAML | 1 | 36 | 3 | 8 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **462** | **78,662** | **12,378** | **12,727** | |
-<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-10.</sub>
+| **Total** | **463** | **79,211** | **12,443** | **12,787** | |
+<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-11.</sub>
 <!-- LOC:END -->
 
 ---
