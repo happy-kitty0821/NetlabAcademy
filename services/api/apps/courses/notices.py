@@ -8,7 +8,7 @@ just say what happened.
     student joined with the code                      → the instructor (grouped)
     assignment published                              → the course's students
     work turned in                                    → the instructor (grouped per assignment)
-    work returned                                     → the student
+    work returned, or graded as missing               → the student
     due date extended for a student                   → that student
     announcement posted                               → the course's students
 """
@@ -94,10 +94,11 @@ def work_returned(submission, actor) -> None:
     assignment = submission.assignment
     grade = (f"Grade {submission.grade}/{assignment.points}"
              if submission.grade is not None else f"Feedback from {_name(actor)}")
+    missing = submission.submitted_at is None
     notify(
         [submission.student_id],
         kind=NotificationKind.WORK_RETURNED,
-        title=f"{assignment.title} was returned",
+        title=f"{assignment.title} was {'graded as missing' if missing else 'returned'}",
         body=f"{grade} · {assignment.course.name}",
         link=assignment_link(assignment),
         actor=actor,

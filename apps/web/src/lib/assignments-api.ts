@@ -301,6 +301,9 @@ export interface Submission {
   due_at: string | null;
   /** Set when an extension moved this student's due date. */
   extension_due_at: string | null;
+  /** How often it was turned in, and how many more times it can be (null: no limit). */
+  turn_ins: number;
+  turn_ins_left: number | null;
 }
 
 export interface AssignmentCounts {
@@ -319,6 +322,10 @@ export interface Assignment {
   starter_lab: { id: string; name: string } | null;
   starter_device_count: number;
   due_at: string | null;
+  /** Off: it closes at the due date, so nothing is started or turned in after it. */
+  accept_late: boolean;
+  /** Turn-ins allowed after the first one; null: no limit, 0: none. */
+  max_resubmits: number | null;
   points: number;
   checks: AssignmentCheck[];
   /** Students may run the checks before turning in ("Check my work"). */
@@ -343,6 +350,8 @@ export interface AssignmentInput {
   /** null: students start from an empty canvas. */
   starter_lab_id?: string | null;
   due_at?: string | null;
+  accept_late?: boolean;
+  max_resubmits?: number | null;
   points?: number;
   checks?: Omit<AssignmentCheck, "id">[] | AssignmentCheck[];
   checks_visible?: boolean;
@@ -432,12 +441,18 @@ export function listSubmissions(id: string): Promise<Submission[]> {
 export function returnSubmission(
   id: string,
   studentId: string,
-  data: { grade: number | null; feedback: string },
+  /** allow_resubmit: one more turn-in for a student who has none left. */
+  data: { grade: number | null; feedback: string; allow_resubmit?: boolean },
 ): Promise<Submission> {
   return apiFetch<Submission>(`/courses/assignments/${id}/submissions/${studentId}/return/`, {
     method: "POST",
     body: JSON.stringify(data),
   });
+}
+
+/** Give every student whose work is missing, and has no grade yet, a 0. */
+export function gradeMissing(id: string): Promise<{ graded: number }> {
+  return apiFetch<{ graded: number }>(`/courses/assignments/${id}/grade-missing/`, { method: "POST" });
 }
 
 /** Copy an assignment, as a draft, to this course or another one the caller teaches. */
@@ -470,6 +485,23 @@ export function removeExtension(id: string, studentId: string): Promise<Extensio
 /** When the signed-in user's work is due: their extension's date for a student. */
 export function dueFor(assignment: Assignment): string | null {
   return assignment.my_due_at ?? assignment.due_at;
+}
+
+/** Past ``due`` (the assignment's, or one student's) with late work refused. */
+export function isClosed(assignment: Assignment, due = dueFor(assignment), now = Date.now()): boolean {
+  return Boolean(!assignment.accept_late && due && new Date(due).getTime() < now);
+}
+
+/** Why the student can't turn their work in, or take it back, now. */
+export function turnInBlock(assignment: Assignment): "closed" | "limit" | null {
+  if (isClosed(assignment)) return "closed";
+  return assignment.my_submission?.turn_ins_left === 0 ? "limit" : null;
+}
+
+/** "No resubmissions", "2 resubmissions", "Unlimited resubmissions". */
+export function resubmitLabel(max: number | null): string {
+  if (max === null) return "Unlimited resubmissions";
+  return max === 0 ? "No resubmissions" : `${max} resubmission${max === 1 ? "" : "s"}`;
 }
 
 export function workspaceHref(labId: string): string {
@@ -549,5 +581,6 @@ export function submissionStateOf(assignment: Assignment, now = Date.now()): Sub
   if (sub && sub.status !== "in_progress") return sub.status as SubmissionState;
   const due = dueFor(assignment);
   if (due && new Date(due).getTime() < now) return "missing";
-  return sub ? "in_progress" : "not_started";
+  // With no lab, a graded row only holds the grade for missing work.
+  return sub && (sub.lab_id || !sub.returned_at) ? "in_progress" : "not_started";
 }

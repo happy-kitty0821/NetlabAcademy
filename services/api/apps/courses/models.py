@@ -18,6 +18,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 # No 0/O or 1/I/L, so a code read aloud or copied off a slide is unambiguous.
 JOIN_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -134,6 +135,12 @@ class Assignment(models.Model):
         "labs.Lab", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     starter_topology = models.JSONField(default=dict, blank=True)
     due_at = models.DateTimeField(null=True, blank=True)
+    # Off: the assignment closes at the due date (each student's own, with an
+    # extension), so nothing can be started, turned in or unsubmitted after it.
+    accept_late = models.BooleanField(default=True)
+    # How many times a student may turn the work in again after the first
+    # time.  Empty: as often as they like; 0: they turn it in once.
+    max_resubmits = models.PositiveSmallIntegerField(null=True, blank=True)
     points = models.PositiveIntegerField(default=100)
     # Automatic checks (apps.courses.checks): run on a student's saved lab
     # when they turn it in, and before that if ``checks_visible``.
@@ -183,7 +190,12 @@ class Submission(models.Model):
         max_length=12, choices=SubmissionStatus.choices, default=SubmissionStatus.IN_PROGRESS)
     started_at = models.DateTimeField(auto_now_add=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
-    # Set when the work is returned; shown to the student from then on.
+    # How often it was turned in, counted against the assignment's
+    # ``max_resubmits`` plus what the instructor allowed this student on top.
+    turn_ins = models.PositiveIntegerField(default=0)
+    extra_resubmits = models.PositiveSmallIntegerField(default=0)
+    # Set when the work is returned (or graded as missing, when it is past
+    # due and was never turned in); shown to the student from then on.
     grade = models.PositiveIntegerField(null=True, blank=True)
     feedback = models.TextField(blank=True, default="")
     returned_at = models.DateTimeField(null=True, blank=True)
@@ -226,6 +238,20 @@ class Submission(models.Model):
     def late(self) -> bool:
         due = self.due_at
         return bool(due and self.submitted_at and self.submitted_at > due)
+
+    @property
+    def turn_ins_left(self):
+        """How many more times the student may turn it in (None: no limit)."""
+        limit = self.assignment.max_resubmits
+        if limit is None:
+            return None
+        return max(0, 1 + limit + self.extra_resubmits - self.turn_ins)
+
+    @property
+    def never_started(self) -> bool:
+        """The row only holds a grade for missing work: the student has no lab."""
+        return (self.status == SubmissionStatus.IN_PROGRESS and self.lab_id is None
+                and self.returned_at is not None)
 
 
 class Extension(models.Model):
@@ -284,6 +310,17 @@ def student_due_at(assignment: Assignment, student_id):
     extended = Extension.objects.filter(
         assignment=assignment, student_id=student_id).values_list("due_at", flat=True).first()
     return effective_due_at(assignment, extended)
+
+
+def turn_in_block(assignment: Assignment, sub: Submission) -> str | None:
+    """
+    Why the student can't turn their work in (or take it back) now:
+    "closed" past the due date of an assignment that takes no late work,
+    "limit" when every turn-in is used, or None when they can.
+    """
+    if not assignment.accept_late and sub.due_at and sub.due_at < timezone.now():
+        return "closed"
+    return "limit" if sub.turn_ins_left == 0 else None
 
 
 # ── Announcements ─────────────────────────────────────────────────────────────

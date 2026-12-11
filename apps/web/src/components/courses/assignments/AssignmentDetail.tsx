@@ -9,7 +9,8 @@
  *
  * Instructors and admins: edit / publish / delete the assignment, how the
  * class is getting on, and every student's work, with a grading dialog to
- * grade it and hand it back (and go on to the next one to grade).
+ * grade it and hand it back (and go on to the next one to grade).  Missing
+ * work can be graded too, one by one or all at once with a 0.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -25,9 +26,9 @@ import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Markdown, MarkdownField } from "@/components/ui/Markdown";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import {
-  assignmentHref, checkMyWork, deleteAssignment, dueFor, dueRelative, formatDue, formatWhen, getAssignment, listSubmissions,
-  rerunChecks, returnSubmission, startAssignment, submissionStateOf, submitAssignment,
-  unsubmitAssignment, updateAssignment, workspaceHref,
+  assignmentHref, checkMyWork, deleteAssignment, dueFor, dueRelative, formatDue, formatWhen, getAssignment,
+  gradeMissing, isClosed, listSubmissions, rerunChecks, resubmitLabel, returnSubmission, startAssignment,
+  submissionStateOf, submitAssignment, turnInBlock, unsubmitAssignment, updateAssignment, workspaceHref,
   type Assignment, type Submission, type SubmissionState,
 } from "@/lib/assignments-api";
 import { getCourse, type Course } from "@/lib/courses-api";
@@ -263,14 +264,17 @@ export function AssignmentDetail() {
             value={due ? formatDue(due) : "No due date"}
             sub={due ? (
               <>
-                <span className={overdue ? "text-danger" : ""}>{overdue ? `Closed ${dueRelative(due)}` : dueRelative(due)}</span>
+                <span className={overdue ? "text-danger" : ""}>
+                  {overdue && !assignment.accept_late ? "Closed " : ""}{dueRelative(due)}
+                </span>
+                {assignment.accept_late ? " · late work accepted" : !overdue && " · then it closes"}
                 {extended && (
                   <span className="ml-1.5 rounded border border-warn/30 bg-warn/10 px-1 font-medium text-warn"
                     title={`Everyone else: ${formatDue(assignment.due_at)}`}>Extended</span>
                 )}
               </>
             ) : "Turn in any time"} />
-          <Fact icon={Trophy} label="Points" value={`${assignment.points}`} sub={manager ? "Total for the assignment" : "Graded by your instructor"} />
+          <Fact icon={Trophy} label="Points" value={`${assignment.points}`} sub={resubmitLabel(assignment.max_resubmits)} />
           <Fact icon={FlaskConical} label="Starting lab"
             value={assignment.starter_device_count ? (assignment.starter_lab?.name ?? "A lab") : "Empty canvas"}
             sub={assignment.starter_device_count ? `${assignment.starter_device_count} devices` : "Build from scratch"} />
@@ -366,7 +370,7 @@ function Fact({ icon: Icon, label, value, sub, tone }: {
       <div className="min-w-0">
         <dt className="text-[11px] font-medium text-fg-muted">{label}</dt>
         <dd className={"truncate text-sm font-semibold " + (tone ?? "text-fg")} title={value}>{value}</dd>
-        {sub && <dd className="truncate text-[11px] text-fg-muted">{sub}</dd>}
+        {sub && <dd className="text-[11px] leading-snug text-fg-muted">{sub}</dd>}
       </div>
     </div>
   );
@@ -437,6 +441,11 @@ function MyWork({ assignment, archived, onChange }: {
   const state = submissionStateOf(assignment);
   const hasLab = Boolean(sub?.lab_id);
   const pct = sub?.returned_at ? percentOf(sub.grade, assignment.points) : null;
+  const due = dueFor(assignment);
+  const block = turnInBlock(assignment);
+  const left = sub?.turn_ins_left ?? null;
+  // Graded as missing work without ever having had a lab.
+  const neverStarted = Boolean(sub && !hasLab && sub.returned_at && sub.status === "in_progress");
 
   async function run(action: () => Promise<Submission>, then?: (s: Submission) => void) {
     setBusy(true);
@@ -453,15 +462,18 @@ function MyWork({ assignment, archived, onChange }: {
   }
 
   async function turnIn() {
-    const due = dueFor(assignment);
     const late = Boolean(due && new Date(due).getTime() < Date.now());
+    const last = left === 1;
     const ok = await confirm({
       title: `Turn in ${assignment.title}?`,
-      message: late
-        ? "It's past the due date, so it will be marked late. Your lab is locked until you unsubmit it or your instructor returns it."
-        : "Your instructor will see your lab as it is now. It's locked until you unsubmit it or it's returned.",
+      message: (late
+        ? "It's past the due date, so it will be marked late. "
+        : "Your instructor will see your lab as it is now. ") +
+        (last
+          ? "This is your last turn-in: you can't unsubmit it or turn it in again."
+          : "Your lab is locked until you unsubmit it or your instructor returns it."),
       confirmLabel: "Turn in",
-      tone: late ? "warning" : "accent",
+      tone: late || last ? "warning" : "accent",
       from: { label: sub?.lab_name ?? "My lab", icon: FlaskConical },
       to: { label: "Instructor", icon: UserRound },
       log: `%ASSIGN-5-TURNED_IN: ${assignment.title}${late ? " (late)" : ""}`,
@@ -469,8 +481,31 @@ function MyWork({ assignment, archived, onChange }: {
     if (ok) await run(() => submitAssignment(assignment.id));
   }
 
+  async function unsubmit() {
+    const late = Boolean(due && new Date(due).getTime() < Date.now());
+    const warnings = [
+      late && (sub?.late
+        ? "Your work counts as missing until you turn it in again."
+        : "You turned this in on time. If you unsubmit it now it counts as missing, and turning it in again marks it late."),
+      !late && due && !assignment.accept_late &&
+        `Turn it in again before ${formatDue(due)}: the assignment closes then and doesn't take late work.`,
+      left !== null && `You can turn it in ${left === 1 ? "one more time" : `${left} more times`}.`,
+    ].filter(Boolean);
+    const ok = !warnings.length || await confirm({
+      title: `Unsubmit ${assignment.title}?`,
+      message: warnings.join(" "),
+      confirmLabel: "Unsubmit",
+      cancelLabel: "Keep it turned in",
+      tone: "warning",
+      from: { label: "Instructor", icon: UserRound },
+      to: { label: sub?.lab_name ?? "My lab", icon: FlaskConical },
+      log: `%ASSIGN-4-UNSUBMIT: ${assignment.title} taken back`,
+    });
+    if (ok) await run(() => unsubmitAssignment(assignment.id));
+  }
+
   const steps = [
-    { label: "Start", done: Boolean(sub) },
+    { label: "Start", done: Boolean(sub && !neverStarted) },
     { label: "Build", done: Boolean(sub && hasLab) },
     { label: "Turn in", done: state === "submitted" || state === "returned" },
     { label: "Graded", done: state === "returned" },
@@ -509,34 +544,53 @@ function MyWork({ assignment, archived, onChange }: {
         )}
 
         <div className="mt-4 space-y-1 text-[13px] leading-relaxed text-fg-muted">
-          {!sub && <p>Start the assignment to get your own copy of the lab to work in.</p>}
-          {sub && !hasLab && <p>Your lab for this assignment was deleted. Start again to get a fresh copy.</p>}
-          {sub && hasLab && state !== "submitted" && state !== "returned" && (
+          {sub?.returned_at && state === "missing" && sub.turn_ins === 0 && (
+            <p>You haven&apos;t turned this in, so it was graded as missing work.</p>
+          )}
+          {!block && !sub && <p>Start the assignment to get your own copy of the lab to work in.</p>}
+          {!block && sub && !hasLab && (
+            <p>{neverStarted ? "Start the assignment to get your own copy of the lab."
+              : "Your lab for this assignment was deleted. Start again to get a fresh copy."}</p>
+          )}
+          {!block && sub && hasLab && state !== "submitted" && state !== "returned" && (
             <p>Work in <span className="font-medium text-fg">{sub.lab_name}</span>, save it, then turn it in.</p>
           )}
           {state === "submitted" && sub && (
             <p>
               Turned in {formatWhen(sub.submitted_at)}{sub.late ? " (late)" : ""}. Your lab is locked while your
-              instructor reviews it. Unsubmit if you need to change something.
+              instructor reviews it.{!block && " Unsubmit if you need to change something."}
             </p>
           )}
           {state === "returned" && sub && (
-            <p>Returned {formatWhen(sub.returned_at)}. You can keep working and turn it in again.</p>
+            <p>Returned {formatWhen(sub.returned_at)}.{!block && " You can keep working and turn it in again."}</p>
+          )}
+          {!archived && block === "closed" && (
+            <p>
+              This assignment closed {formatDue(due)}
+              {state === "submitted" ? ", so your work stays turned in." : " and doesn't take late work."}
+            </p>
+          )}
+          {!archived && block === "limit" && (
+            <p>You&apos;ve used all your turn-ins. Ask your instructor if you need another one.</p>
+          )}
+          {!archived && !block && state === "missing" && <p>It&apos;s past the due date, so it will be marked late.</p>}
+          {!archived && !block && left !== null && sub!.turn_ins > 0 && (
+            <p>You can turn it in <span className="font-medium text-fg">{left === 1 ? "one more time" : `${left} more times`}</span>.</p>
           )}
           {archived && <p className="text-xs text-warn">This course is archived, so your work can&apos;t change.</p>}
         </div>
       </div>
 
-      {!archived && (
+      {!archived && (hasLab || !block) && (
         <div className="flex flex-col gap-2 border-t border-line bg-overlay/40 p-4">
           {(!sub || !hasLab) ? (
             <Button disabled={busy} loading={busy} className="w-full" data-ripple
               onClick={() => void run(() => startAssignment(assignment.id), (s) => s.lab_id && router.push(workspaceHref(s.lab_id)))}>
-              <Play size={14} aria-hidden="true" /> {sub ? "Start again" : "Start assignment"}
+              <Play size={14} aria-hidden="true" /> {sub && !neverStarted ? "Start again" : "Start assignment"}
             </Button>
           ) : (
             <>
-              {state !== "submitted" && (
+              {state !== "submitted" && !block && (
                 <Button disabled={busy} onClick={() => void turnIn()} className="w-full" data-ripple>
                   <Send size={14} aria-hidden="true" /> {state === "returned" ? "Turn in again" : "Turn in"}
                 </Button>
@@ -544,8 +598,8 @@ function MyWork({ assignment, archived, onChange }: {
               <Button as="a" variant="secondary" href={workspaceHref(sub.lab_id!)} className="w-full" data-ripple>
                 <ExternalLink size={14} aria-hidden="true" /> {sub.locked ? "View my lab" : "Open my lab"}
               </Button>
-              {state === "submitted" && (
-                <Button variant="ghost" disabled={busy} onClick={() => void run(() => unsubmitAssignment(assignment.id))}
+              {state === "submitted" && !block && (
+                <Button variant="ghost" disabled={busy} onClick={() => void unsubmit()}
                   className="w-full" data-ripple>
                   <Undo2 size={14} aria-hidden="true" /> Unsubmit
                 </Button>
@@ -631,6 +685,8 @@ const ROW_BTN =
   "inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg transition-colors hover:border-accent hover:bg-overlay";
 
 function Submissions({ assignment, onChanged }: { assignment: Assignment; onChanged: () => void }) {
+  const confirm = useConfirm();
+  const [zeroing, setZeroing] = useState(false);
   const [rows, setRows] = useState<Submission[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -658,6 +714,36 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
   const queue = (rows ?? []).filter((r) => r.state === "submitted")
     .sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""));
   const hasChecks = assignment.checks.length > 0;
+  const ungraded = assignment.status === "published"
+    ? (rows ?? []).filter((r) => r.state === "missing" && r.grade === null).length : 0;
+
+  async function zeroMissing() {
+    const who = `${ungraded} student${ungraded === 1 ? "" : "s"}`;
+    const ok = await confirm({
+      title: `Give ${who} a 0?`,
+      message: "Their work is missing and has no grade, so it doesn't count in their total yet. They're told about the grade. " +
+        (assignment.accept_late
+          ? "They can still turn it in late, and you can change the grade then."
+          : "You can change a grade later, or give someone an extension."),
+      confirmLabel: "Give a 0",
+      tone: "warning",
+      from: { label: "Missing work", icon: Inbox },
+      to: { label: "Gradebook", icon: Gauge },
+      details: [{ label: "Students", value: ungraded }, { label: "Grade", value: `0/${assignment.points}` }],
+      log: `%ASSIGN-4-MISSING: ${who} graded 0/${assignment.points}`,
+    });
+    if (!ok) return;
+    setZeroing(true);
+    try {
+      await gradeMissing(assignment.id);
+      await load();
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setZeroing(false);
+    }
+  }
 
   function replace(updated: Submission) {
     setRows((list) => (list ?? []).map((r) => (r.student.id === updated.student.id ? updated : r)));
@@ -667,12 +753,22 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
     <section className={CARD} aria-labelledby="subs-title">
       <div className="flex flex-col gap-3 border-b border-line p-4 sm:p-5">
         <SectionTitle icon={Users} id="subs-title"
-          aside={queue.length > 0 && (
-            <Button size="sm" onClick={() => setReviewing(queue[0])} data-ripple>
-              <CheckCircle2 size={13} aria-hidden="true" /> Start grading
-              <span className="rounded-full bg-white/20 px-1.5 text-[10px] tabular-nums">{queue.length}</span>
-            </Button>
-          )}>
+          aside={
+            <>
+              {ungraded > 0 && (
+                <Button size="sm" variant="secondary" disabled={zeroing} loading={zeroing} onClick={() => void zeroMissing()}
+                  title="Missing work doesn't count in a student's total until it has a grade" data-ripple>
+                  Give 0 to {ungraded} missing
+                </Button>
+              )}
+              {queue.length > 0 && (
+                <Button size="sm" onClick={() => setReviewing(queue[0])} data-ripple>
+                  <CheckCircle2 size={13} aria-hidden="true" /> Start grading
+                  <span className="rounded-full bg-white/20 px-1.5 text-[10px] tabular-nums">{queue.length}</span>
+                </Button>
+              )}
+            </>
+          }>
           Student work
         </SectionTitle>
         <div className="flex flex-col gap-2 md:flex-row md:items-center">
@@ -753,6 +849,12 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                     </td>
                     <td className="hidden py-3 pr-3 whitespace-nowrap text-xs text-fg-muted md:table-cell">
                       {formatWhen(r.submitted_at)}
+                      {(r.turn_ins > 1 || (r.turn_ins > 0 && r.turn_ins_left === 0)) && (
+                        <div className="text-[11px] text-fg-subtle">
+                          {r.turn_ins === 1 ? "Once" : `${r.turn_ins} times`}
+                          {r.turn_ins_left !== null && `, ${r.turn_ins_left || "none"} left`}
+                        </div>
+                      )}
                     </td>
                     {hasChecks && (
                       <td className="py-3 pr-3">
@@ -778,7 +880,7 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                     </td>
                     <td className="py-3 pr-4 sm:pr-5">
                       <div className="flex justify-end gap-1.5">
-                        {assignment.due_at && r.status !== "returned" && (
+                        {assignment.due_at && (r.status !== "returned" || !assignment.accept_late) && (
                           <button type="button" data-ripple onClick={() => setExtending(r)} className={ROW_BTN}
                             aria-label={`${r.extension_due_at ? "Change the extension for" : "Give more time to"} ${name}`}
                             title={r.extension_due_at ? "Change or remove this student's extension" : "Give this student more time"}>
@@ -792,13 +894,14 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                             <ExternalLink size={12} aria-hidden="true" /> <span className="hidden lg:inline">Lab</span>
                           </a>
                         )}
-                        {(r.status === "submitted" || r.status === "returned") && (
+                        {(r.status === "submitted" || r.status === "returned" ||
+                          (r.state === "missing" && assignment.status === "published")) && (
                           <button type="button" data-ripple onClick={() => setReviewing(r)}
                             className={r.status === "submitted"
                               ? "inline-flex items-center gap-1 rounded-md border border-accent bg-accent px-2.5 py-1 text-xs font-semibold text-white hover:bg-accent-strong"
                               : ROW_BTN}>
                             {r.status === "submitted" ? <CheckCircle2 size={12} aria-hidden="true" /> : <Pencil size={12} aria-hidden="true" />}
-                            {r.status === "submitted" ? "Grade" : "Regrade"}
+                            {r.status === "submitted" || r.grade === null ? "Grade" : "Regrade"}
                           </button>
                         )}
                       </div>
@@ -828,7 +931,7 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
 
       {reviewing && (
         <GradeDialog key={reviewing.student.id} assignment={assignment} submission={reviewing}
-          queue={queue.filter((r) => r.student.id !== reviewing.student.id)}
+          queue={reviewing.state === "missing" ? [] : queue.filter((r) => r.student.id !== reviewing.student.id)}
           onClose={() => setReviewing(null)}
           onChecked={(updated) => { replace(updated); setReviewing(updated); }}
           onReturned={(updated, next) => {
@@ -853,13 +956,16 @@ function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChe
   onChecked: (s: Submission) => void;
   onSkip: (next: Submission) => void;
 }) {
-  // Not graded yet: start from the grade the checks suggest.
+  const missing = submission.state === "missing";
+  const closed = isClosed(assignment, submission.due_at);
+  // Not graded yet: start from the grade the checks suggest, or 0 for missing work.
   const [grade, setGrade] = useState(
     submission.grade !== null ? String(submission.grade)
-      : submission.suggested_grade !== null ? String(submission.suggested_grade) : "");
+      : missing ? "0" : submission.suggested_grade !== null ? String(submission.suggested_grade) : "");
   const [checking, setChecking] = useState(false);
   const [feedback, setFeedback] = useState(submission.feedback);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [another, setAnother] = useState(false);
   const [busy, setBusy] = useState<"return" | "next" | null>(null);
   const name = submission.student.full_name || submission.student.email;
   const next = queue[0] ?? null;
@@ -881,6 +987,10 @@ function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChe
   }
 
   async function save(andNext: boolean) {
+    if (value === null && missing) {
+      setErrors({ grade: "Enter a grade for the missing work." });
+      return;
+    }
     if (value !== null && (!Number.isInteger(value) || value < 0 || value > assignment.points)) {
       setErrors({ grade: `Enter a whole number from 0 to ${assignment.points}, or leave it empty.` });
       return;
@@ -888,7 +998,9 @@ function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChe
     setBusy(andNext ? "next" : "return");
     setErrors({});
     try {
-      const updated = await returnSubmission(assignment.id, submission.student.id, { grade: value, feedback });
+      const updated = await returnSubmission(assignment.id, submission.student.id, {
+        grade: value, feedback, ...(another ? { allow_resubmit: true } : {}),
+      });
       onReturned(updated, andNext ? next : null);
     } catch (err) {
       const fields = fieldErrors(err);
@@ -917,7 +1029,7 @@ function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChe
           <button type="submit" disabled={busy !== null} data-ripple
             className={"rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60 " +
               (next ? "border-line bg-surface text-fg hover:bg-overlay" : "border-accent bg-accent text-white hover:bg-accent-strong")}>
-            {busy === "return" ? "Returning…" : "Return to student"}
+            {missing ? (busy ? "Saving…" : "Save grade") : busy === "return" ? "Returning…" : "Return to student"}
           </button>
           {next && (
             <button type="button" onClick={() => void save(true)} disabled={busy !== null} data-ripple
@@ -933,7 +1045,7 @@ function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChe
           <div className="truncate text-sm font-semibold text-fg">{name}</div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-fg-muted">
             <StateChip state={submission.state} late={submission.late} />
-            <span>Turned in {formatWhen(submission.submitted_at)}</span>
+            <span>{missing ? `Was due ${formatWhen(submission.due_at)}` : `Turned in ${formatWhen(submission.submitted_at)}`}</span>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -955,7 +1067,7 @@ function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChe
         <div className="min-w-0 space-y-2">
           <div className="flex items-center gap-2">
             <span className={LABEL + " flex-1"}>Automatic checks</span>
-            {assignment.checks.length > 0 && (
+            {assignment.checks.length > 0 && submission.lab_id && (
               <button type="button" onClick={() => void recheck()} disabled={checking} data-ripple
                 className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-fg hover:bg-overlay disabled:opacity-60">
                 <RefreshCw size={12} className={checking ? "animate-spin" : ""} aria-hidden="true" />
@@ -963,7 +1075,11 @@ function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChe
               </button>
             )}
           </div>
-          {assignment.checks.length === 0 ? (
+          {!submission.lab_id ? (
+            <p className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs text-fg-muted">
+              {missing ? "This student has no lab for this assignment." : "The student has deleted the lab since."}
+            </p>
+          ) : assignment.checks.length === 0 ? (
             <p className="rounded-lg border border-dashed border-line px-3 py-4 text-center text-xs text-fg-muted">
               This assignment has no automatic checks. Open the lab to look at the student&apos;s work.
             </p>
@@ -1011,8 +1127,27 @@ function GradeDialog({ assignment, submission, queue, onClose, onReturned, onChe
         value={feedback} onChange={setFeedback} rows={5} maxLength={5000}
         placeholder="What went well, what to fix. The student sees this with the grade."
         hint={<>Markdown works: lists, `code` and ``` configuration blocks.</>} />
+      {!missing && submission.turn_ins_left === 0 && (
+        <label className="flex items-start gap-2 text-xs text-fg">
+          <input type="checkbox" className="mt-0.5" checked={another} onChange={(e) => setAnother(e.target.checked)} />
+          <span>
+            Let {name} turn it in one more time
+            <span className="block text-[11px] text-fg-muted">
+              They&apos;ve used all their turn-ins ({submission.turn_ins}).
+            </span>
+          </span>
+        </label>
+      )}
       <p className="text-[11px] text-fg-muted">
-        Returning hands the lab back: {name} sees the grade and feedback and can keep working and turn it in again.
+        {missing
+          ? <>{name} sees the grade and feedback, and it counts in their total. {closed
+              ? "The assignment is closed for them; give an extension if you still want their work."
+              : "They can still turn it in late, and you can grade it again then."}</>
+          : closed
+            ? <>{name} sees the grade and feedback. The assignment is closed for them, so they need an extension to turn it in again.</>
+            : submission.turn_ins_left === 0 && !another
+              ? <>{name} sees the grade and feedback, but can&apos;t turn it in again.</>
+              : <>Returning hands the lab back: {name} sees the grade and feedback and can keep working and turn it in again.</>}
       </p>
       {errors.form && <p role="alert" className="text-xs text-danger">{errors.form}</p>}
     </DialogFrame>

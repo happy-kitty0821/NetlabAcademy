@@ -13,12 +13,17 @@ Assignments, mounted under /api/v1/courses/.
     POST   assignments/<id>/unsubmit/               student: take it back to keep working
     GET    assignments/<id>/submissions/            managers: every enrolled student's work
     POST   assignments/<id>/submissions/<user>/return/  managers: grade, feedback, hand back
+                                                    (or grade work that's missing)
+    POST   assignments/<id>/grade-missing/          managers: 0 for all missing work without a grade
     POST   assignments/<id>/duplicate/              managers: copy it (as a draft) to this or another course
     PUT    assignments/<id>/submissions/<user>/extension/  managers: a later due date for one student
     DELETE assignments/<id>/submissions/<user>/extension/  managers: take the extension back
 
 Students see published assignments of courses they're enrolled in; drafts
 and other courses' assignments are 404 for them.
+
+An assignment that takes no late work closes at the student's due date, and
+``max_resubmits`` limits how often they turn it in again (``turn_in_block``).
 """
 
 from __future__ import annotations
@@ -59,6 +64,8 @@ from .models import (
     effective_due_at,
     extension_dates,
     prime_due_dates,
+    student_due_at,
+    turn_in_block,
 )
 from .serializers import PersonSerializer, can_manage
 from .views import managed_course, visible_course
@@ -77,10 +84,12 @@ def _counts(course: Course, assignments) -> dict:
         for a in assignments
     }
     rows = Submission.objects.filter(assignment__in=list(counts)).values_list(
-        "assignment_id", "student_id", "status")
-    for assignment_id, student_id, sub_status in rows:
+        "assignment_id", "student_id", "status", "lab_id", "returned_at")
+    for assignment_id, student_id, sub_status, lab_id, returned_at in rows:
         if student_id not in enrolled:
             continue  # left the course
+        if sub_status == SubmissionStatus.IN_PROGRESS and lab_id is None and returned_at:
+            continue  # never started, only graded as missing
         c = counts[assignment_id]
         c["started"] += 1
         if sub_status == SubmissionStatus.SUBMITTED:
@@ -135,6 +144,12 @@ def student_assignment(user, assignment_id) -> Assignment:
     if assignment.course.status == CourseStatus.ARCHIVED:
         raise ValidationError({"detail": ["This course is archived, so its work can't change."]})
     return assignment
+
+
+def _refuse_if_blocked(assignment: Assignment, sub: Submission, closed: str, limit: str) -> None:
+    block = turn_in_block(assignment, sub)
+    if block:
+        raise ValidationError({"detail": [closed if block == "closed" else limit]})
 
 
 def _serialize(request, assignment: Assignment) -> dict:
@@ -227,6 +242,11 @@ class AssignmentStartView(APIView):
                 assignment=assignment, student=request.user)
             created = sub.lab_id is None
             if created:
+                sub.assignment = assignment
+                _refuse_if_blocked(
+                    assignment, sub,
+                    "This assignment closed at the due date, so it can't be started any more.",
+                    "You've turned this in as often as you can, so it can't be started again.")
                 sub.lab = Lab.objects.create(
                     owner=request.user,
                     name=f"{assignment.title} — {course.code or course.name}"[:200],
@@ -244,14 +264,24 @@ class AssignmentSubmitView(APIView):
 
     def post(self, request, assignment_id):
         assignment = student_assignment(request.user, assignment_id)
-        sub = Submission.objects.filter(assignment=assignment, student=request.user).first()
-        if sub is None or sub.lab_id is None:
-            raise ValidationError({"detail": ["Start the assignment and work on your lab first."]})
-        if sub.status != SubmissionStatus.SUBMITTED:
-            sub.status = SubmissionStatus.SUBMITTED
-            sub.submitted_at = timezone.now()
-            sub.save(update_fields=["status", "submitted_at"])
+        with transaction.atomic():
+            # Locked so a double click can't use up two turn-ins.
+            sub = Submission.objects.select_for_update().filter(
+                assignment=assignment, student=request.user).first()
+            if sub is None or sub.lab_id is None:
+                raise ValidationError({"detail": ["Start the assignment and work on your lab first."]})
             sub.assignment, sub.student = assignment, request.user
+            turned_in = sub.status != SubmissionStatus.SUBMITTED
+            if turned_in:
+                _refuse_if_blocked(
+                    assignment, sub,
+                    "This assignment closed at the due date and doesn't take late work.",
+                    "You've turned this in as often as you can. Ask your instructor if you need another try.")
+                sub.status = SubmissionStatus.SUBMITTED
+                sub.submitted_at = timezone.now()
+                sub.turn_ins += 1
+                sub.save(update_fields=["status", "submitted_at", "turn_ins"])
+        if turned_in:
             if assignment.checks:
                 run_submission_checks(sub, assignment)
             notices.work_turned_in(sub)
@@ -285,6 +315,12 @@ class AssignmentUnsubmitView(APIView):
         if sub is None:
             raise ValidationError({"detail": ["You haven't started this assignment."]})
         if sub.status == SubmissionStatus.SUBMITTED:
+            # Only take it back if it could be turned in again.
+            sub.assignment = assignment
+            _refuse_if_blocked(
+                assignment, sub,
+                "This assignment closed at the due date, so your work stays turned in.",
+                "You couldn't turn this in again, so your work stays turned in.")
             sub.status = SubmissionStatus.IN_PROGRESS
             sub.submitted_at = None
             sub.save(update_fields=["status", "submitted_at"])
@@ -325,6 +361,8 @@ class SubmissionListView(APIView):
                 "check_results": [], "check_score": None, "check_total": None,
                 "check_error": "", "checked_at": None, "suggested_grade": None,
                 "due_at": due, "extension_due_at": due if due != assignment.due_at else None,
+                "turn_ins": 0,
+                "turn_ins_left": None if assignment.max_resubmits is None else assignment.max_resubmits + 1,
             })
         return Response(rows)
 
@@ -375,28 +413,83 @@ class AssignmentCheckSuggestView(APIView):
 
 
 class SubmissionReturnView(APIView):
-    """Grade turned-in work and hand it back; the student can then see the grade."""
+    """
+    Grade turned-in work and hand it back; the student can then see the grade.
+
+    Missing work (past the student's due date, not turned in) can be graded
+    too.  It stays missing, and if late work is accepted the student can still
+    turn it in.
+    """
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request, assignment_id, student_id):
         assignment = managed_assignment(request.user, assignment_id)
-        sub = assignment.submissions.filter(student_id=student_id).first()
-        if sub is None or sub.status == SubmissionStatus.IN_PROGRESS:
-            raise ValidationError({"detail": ["Only work the student has turned in can be returned."]})
+        if not assignment.submissions.filter(student_id=student_id).exists() \
+                and not assignment.course.enrollments.filter(student_id=student_id).exists():
+            raise NotFound("That student isn't in this course.")
         body = GradeSerializer(data=request.data, context={"assignment": assignment})
         body.is_valid(raise_exception=True)
+        with transaction.atomic():
+            sub = self._grade(request, assignment, student_id, body)
+        notices.work_returned(sub, request.user)
+        return Response(_submission_data(request, sub))
+
+    @staticmethod
+    def _grade(request, assignment, student_id, body) -> Submission:
+        sub = assignment.submissions.select_for_update().filter(student_id=student_id).first()
+        missing = sub is None or sub.status == SubmissionStatus.IN_PROGRESS
+        if missing:
+            if (assignment.status != AssignmentStatus.PUBLISHED
+                    or submission_state(sub, assignment, None, student_due_at(assignment, student_id)) != "missing"):
+                raise ValidationError({"detail": [
+                    "Only work that's turned in, or missing after the due date, can be graded."]})
+            if body.validated_data.get("grade") is None:
+                raise ValidationError({"grade": ["Enter a grade for the missing work."]})
+            if sub is None:
+                sub = Submission(assignment=assignment, student_id=student_id)
         if "grade" in body.validated_data:
             sub.grade = body.validated_data["grade"]
         if "feedback" in body.validated_data:
             sub.feedback = body.validated_data["feedback"].strip()
-        sub.status = SubmissionStatus.RETURNED
+        sub.assignment = assignment
+        if body.validated_data["allow_resubmit"] and sub.turn_ins_left == 0:
+            # Counted from what they've used, so it's one more even if the limit was lowered.
+            sub.extra_resubmits = sub.turn_ins - assignment.max_resubmits
+        if not missing:
+            sub.status = SubmissionStatus.RETURNED
         sub.returned_at = timezone.now()
         sub.graded_by = request.user
         sub.save()
-        sub.assignment = assignment
-        notices.work_returned(sub, request.user)
-        return Response(_submission_data(request, sub))
+        return sub
+
+
+class GradeMissingView(APIView):
+    """Give every student whose work is missing, and has no grade yet, a 0."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, assignment_id):
+        assignment = managed_assignment(request.user, assignment_id)
+        if assignment.status != AssignmentStatus.PUBLISHED:
+            raise ValidationError({"detail": ["Publish the assignment first."]})
+        now = timezone.now()
+        extended = extension_dates([assignment.pk])
+        graded = []
+        with transaction.atomic():
+            subs = {s.student_id: s for s in assignment.submissions.select_for_update()}
+            for student_id in assignment.course.enrollments.values_list("student_id", flat=True):
+                due = effective_due_at(assignment, extended.get((assignment.pk, student_id)))
+                sub = subs.get(student_id) or Submission(assignment=assignment, student_id=student_id)
+                sub.assignment, sub._due_at = assignment, due
+                if sub.grade is not None or submission_state(sub, assignment, now, due) != "missing":
+                    continue
+                sub.grade, sub.returned_at, sub.graded_by = 0, now, request.user
+                sub.save()
+                graded.append(sub)
+        for sub in graded:
+            notices.work_returned(sub, request.user)
+        return Response({"graded": len(graded)})
 
 
 # ── Reuse and extensions ──────────────────────────────────────────────────────
@@ -404,7 +497,8 @@ class SubmissionReturnView(APIView):
 class AssignmentDuplicateView(APIView):
     """
     Copy an assignment, as a draft, to the same course or another course the
-    caller manages: instructions, starting lab, points, due date and checks.
+    caller manages: instructions, starting lab, points, due date, late work
+    and resubmission settings, and checks.
     Students' work is not copied.
 
     Body (all optional): ``course_id`` (default: the same course), ``title``
@@ -432,6 +526,8 @@ class AssignmentDuplicateView(APIView):
             starter_lab=source.starter_lab,
             starter_topology=copy.deepcopy(source.starter_topology),
             due_at=source.due_at,
+            accept_late=source.accept_late,
+            max_resubmits=source.max_resubmits,
             points=source.points,
             checks=copy.deepcopy(source.checks),
             checks_visible=source.checks_visible,

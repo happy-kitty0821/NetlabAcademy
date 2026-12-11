@@ -410,6 +410,7 @@ function Cell({ courseId, column, cell, name }: {
       className="flex min-h-14 flex-col justify-center gap-0.5 px-3 py-2 text-fg hover:bg-accent-subtle/40 focus-visible:bg-accent-subtle/60">
       <span className="flex items-center gap-1">{body}</span>
       <span className="flex items-center gap-1.5 text-[10px] leading-tight text-fg-subtle">
+        {cell.grade !== null && cell.state === "missing" && <span className="font-semibold uppercase text-danger">Missing</span>}
         {cell.late && cell.state !== "missing" && <span className="font-semibold uppercase text-danger">Late</span>}
         {cell.extended && <span className="inline-flex items-center gap-0.5 text-warn" title="Has an extension"><CalendarClock size={10} aria-hidden="true" />Ext</span>}
         {cell.check_total ? (
@@ -434,7 +435,7 @@ function Legend() {
       <span className={chip}><span className="font-semibold text-danger">MISSING</span> past due</span>
       <span className={chip}><span className="text-warn">Ext</span> extension</span>
       <span className={chip}><Gauge size={11} aria-hidden="true" /> checks score</span>
-      <span className="ml-1">Totals count graded work only. Select a cell to open the assignment or exam.</span>
+      <span className="ml-1">Totals count graded work only: missing work counts once you grade it. Select a cell to open the assignment or exam.</span>
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { CalendarClock, ChevronRight, ClipboardList, Plus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import type { Course } from "@/lib/courses-api";
 import {
-  assignmentHref, dueFor, dueRelative, formatDue, listAssignments, submissionStateOf, type Assignment,
+  assignmentHref, dueFor, dueRelative, formatDue, isClosed, listAssignments, submissionStateOf, type Assignment,
 } from "@/lib/assignments-api";
 import { errorText } from "@/lib/users-api";
 import { AssignmentFormDialog } from "./AssignmentFormDialog";
@@ -95,7 +95,7 @@ export function AssignmentsSection({ course }: { course: Course }) {
                   </div>
                   <div className="mt-0.5 flex items-center gap-1 text-[11px] text-fg-muted">
                     <CalendarClock size={11} aria-hidden="true" />
-                    {dueFor(a) ? <span title={formatDue(dueFor(a))}>Due {dueRelative(dueFor(a))}</span> : "No due date"}
+                    {dueFor(a) ? <span title={formatDue(dueFor(a))}>{isClosed(a) ? "Closed" : "Due"} {dueRelative(dueFor(a))}</span> : "No due date"}
                     <span aria-hidden="true">·</span>
                     {a.points} pts
                   </div>

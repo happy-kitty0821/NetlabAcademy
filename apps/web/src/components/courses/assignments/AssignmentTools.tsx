@@ -91,7 +91,8 @@ export function DuplicateDialog({ assignment, onClose, onCopied }: {
         {errors.title && <span role="alert" className="text-[11px] text-danger">{errors.title}</span>}
       </label>
       <ul className="space-y-0.5 rounded-lg bg-overlay px-3 py-2 text-xs text-fg-muted">
-        <li>Copies the instructions, starting lab, points{assignment.due_at ? ", due date" : ""}
+        <li>Copies the instructions, starting lab, points{assignment.due_at ? ", due date" : ""}, late work and
+          resubmission settings
           {checks ? ` and ${checks} automatic ${checks === 1 ? "check" : "checks"}` : ""}.</li>
         <li>The copy is a <strong className="text-fg">draft</strong>: students see it once you publish it.</li>
         <li>Students&apos; work and grades stay with this assignment.</li>
@@ -103,9 +104,9 @@ export function DuplicateDialog({ assignment, onClose, onCopied }: {
 
 // ── Extension ────────────────────────────────────────────────────────────────
 
-/** A day after ``iso``, as a datetime-local value. */
+/** A day after ``iso``, or after now if that's later, as a datetime-local value. */
 function dayAfter(iso: string): string {
-  return toLocalInput(new Date(new Date(iso).getTime() + 86_400_000).toISOString());
+  return toLocalInput(new Date(Math.max(new Date(iso).getTime(), Date.now()) + 86_400_000).toISOString());
 }
 
 export function ExtensionDialog({ assignment, row, onClose, onChanged }: {
@@ -168,7 +169,9 @@ export function ExtensionDialog({ assignment, row, onClose, onChanged }: {
           className={FIELD} aria-invalid={error ? true : undefined} />
       </label>
       <p className="text-[11px] text-fg-muted">
-        Until then their work isn&apos;t missing, and turning it in isn&apos;t late. They get a notification.
+        Until then their work isn&apos;t missing, and turning it in isn&apos;t late
+        {assignment.accept_late ? "" : ", and the assignment stays open for them"}. They get a notification.
+        {row.turn_ins_left === 0 && " They have no turn-ins left: allow another one when you grade their work."}
       </p>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     </DialogFrame>

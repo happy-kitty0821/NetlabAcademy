@@ -36,7 +36,7 @@ def submission_state(sub: Submission | None, assignment: Assignment, now=None, d
         due = sub.due_at if sub is not None else (due_at or assignment.due_at)
         if due and due < now:
             return "missing"
-        return "not_started" if sub is None else SubmissionStatus.IN_PROGRESS
+        return "not_started" if sub is None or sub.never_started else SubmissionStatus.IN_PROGRESS
     return sub.status
 
 
@@ -56,6 +56,7 @@ class SubmissionSerializer(serializers.ModelSerializer):
     suggested_grade = serializers.SerializerMethodField()
     due_at = serializers.DateTimeField(read_only=True)
     extension_due_at = serializers.SerializerMethodField()
+    turn_ins_left = serializers.IntegerField(read_only=True, allow_null=True)
 
     class Meta:
         model = Submission
@@ -63,7 +64,7 @@ class SubmissionSerializer(serializers.ModelSerializer):
             "id", "student", "status", "state", "lab_id", "lab_name", "locked", "late",
             "started_at", "submitted_at", "grade", "feedback", "returned_at",
             "check_results", "check_score", "check_total", "check_error", "checked_at",
-            "suggested_grade", "due_at", "extension_due_at",
+            "suggested_grade", "due_at", "extension_due_at", "turn_ins", "turn_ins_left",
         ]
         read_only_fields = fields
 
@@ -123,7 +124,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
         fields = [
             "id", "course_id", "course_name", "title", "instructions",
             "starter_lab", "starter_lab_id", "starter_device_count", "starter_devices",
-            "due_at", "points", "checks", "checks_visible", "status", "published_at",
+            "due_at", "accept_late", "max_resubmits", "points", "checks", "checks_visible", "status", "published_at",
             "counts", "my_submission", "my_due_at", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "published_at", "created_at", "updated_at"]
@@ -209,6 +210,11 @@ class AssignmentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Points must be between 1 and 1000.")
         return value
 
+    def validate_max_resubmits(self, value):
+        if value is not None and value > 100:
+            raise serializers.ValidationError("Allow up to 100 resubmissions, or don't set a limit.")
+        return value
+
     def validate_starter_lab_id(self, value):
         if value is None:
             return None
@@ -242,10 +248,14 @@ class AssignmentSerializer(serializers.ModelSerializer):
 
 
 class GradeSerializer(serializers.Serializer):
-    """Return a student's work: an optional grade (0–points) and feedback."""
+    """
+    Return a student's work: an optional grade (0–points) and feedback.
+    ``allow_resubmit`` gives a student who has no turn-ins left one more.
+    """
 
     grade = serializers.IntegerField(min_value=0, allow_null=True, required=False)
     feedback = serializers.CharField(allow_blank=True, required=False, max_length=5000)
+    allow_resubmit = serializers.BooleanField(required=False, default=False)
 
     def validate_grade(self, value):
         points = self.context["assignment"].points

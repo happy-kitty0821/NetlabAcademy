@@ -2,7 +2,8 @@
 
 /**
  * Set an assignment, or change one: title, instructions, the lab students
- * start from, due date and points.  "Save draft" keeps it hidden from
+ * start from, due date and points, and what happens after the due date and
+ * after turning in (late work, resubmissions).  "Save draft" keeps it hidden from
  * students; "Publish" shows it to them.
  */
 
@@ -31,6 +32,9 @@ export function AssignmentFormDialog({ courseId, assignment, onSaved, onClose }:
     starter: editing ? "keep" : "",
     due: toLocalInput(assignment?.due_at ?? null),
     points: String(assignment?.points ?? 100),
+    late: assignment && !assignment.accept_late ? "close" : "accept",
+    resubmits: !assignment || assignment.max_resubmits === null ? "any" : assignment.max_resubmits === 0 ? "none" : "limit",
+    limit: String(assignment?.max_resubmits || 1),
   });
   const [labs, setLabs] = useState<LabSummary[] | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -58,6 +62,11 @@ export function AssignmentFormDialog({ courseId, assignment, onSaved, onClose }:
       setErrors({ points: "Points must be a whole number from 1 to 1000." });
       return;
     }
+    const limit = Number(form.limit);
+    if (form.resubmits === "limit" && (!Number.isInteger(limit) || limit < 1 || limit > 100)) {
+      setErrors({ max_resubmits: "Enter a whole number from 1 to 100." });
+      return;
+    }
     setBusy(status ?? "save");
     setErrors({});
     setFormError(null);
@@ -66,6 +75,8 @@ export function AssignmentFormDialog({ courseId, assignment, onSaved, onClose }:
       instructions: form.instructions,
       due_at: fromLocalInput(form.due),
       points,
+      accept_late: form.late === "accept",
+      max_resubmits: form.resubmits === "any" ? null : form.resubmits === "none" ? 0 : limit,
     };
     if (form.starter !== "keep") data.starter_lab_id = form.starter || null;
     if (status) data.status = status;
@@ -164,6 +175,42 @@ export function AssignmentFormDialog({ courseId, assignment, onSaved, onClose }:
             className={FIELD} aria-invalid={errors.points ? true : undefined} />
           {errors.points && <span role="alert" className="text-[11px] text-danger">{errors.points}</span>}
         </label>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1">
+          <span className={LABEL}>After the due date</span>
+          <select value={form.late} onChange={set("late")} className={FIELD}>
+            <option value="accept">Accept late work, marked late</option>
+            <option value="close">Close the assignment</option>
+          </select>
+          <span className="text-[11px] text-fg-muted">
+            {!form.due ? "Applies once you set a due date."
+              : form.late === "close" ? "Nothing can be started, turned in or unsubmitted after it. Extensions still work."
+              : "Students can still start it and turn it in."}
+          </span>
+        </label>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="resubmits" className={LABEL}>Resubmissions</label>
+          <div className={form.resubmits === "limit" ? "grid grid-cols-[minmax(0,1fr)_5rem] gap-2" : ""}>
+            <select id="resubmits" value={form.resubmits} onChange={set("resubmits")} className={FIELD}>
+              <option value="any">As often as they like</option>
+              <option value="limit">Up to a limit</option>
+              <option value="none">Not allowed</option>
+            </select>
+            {form.resubmits === "limit" && (
+              <input type="number" min={1} max={100} value={form.limit} onChange={set("limit")}
+                aria-label="How many resubmissions" className={FIELD}
+                aria-invalid={errors.max_resubmits ? true : undefined} />
+            )}
+          </div>
+          <span className="text-[11px] text-fg-muted">
+            {form.resubmits === "any" ? "Students can unsubmit, or turn it in again once it's returned."
+              : form.resubmits === "none" ? "Students turn it in once and can't unsubmit it."
+              : "Each turn-in after the first counts, after unsubmitting too."}
+          </span>
+          {errors.max_resubmits && <span role="alert" className="text-[11px] text-danger">{errors.max_resubmits}</span>}
+        </div>
       </div>
 
       {formError && <p role="alert" className="text-xs text-danger">{formError}</p>}

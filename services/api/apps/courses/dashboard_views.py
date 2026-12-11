@@ -5,7 +5,8 @@ GET /api/v1/courses/dashboard/ — what needs your attention, in one request.
 
     courses        your active courses (taught or enrolled in)
     todo           students: published work not yet turned in, soonest due first
-                   (overdue work is "missing" and comes first)
+                   (overdue work is "missing" and comes first; work that's
+                   closed for them is left out)
     exams          students: exams under way, open or opening later
     recent_grades  students: work returned to you, newest first
     to_review      instructors: assignments with turned-in work waiting, oldest first
@@ -96,6 +97,8 @@ def _student_blocks(user, now) -> dict:
         state = submission_state(sub, a, now, due)
         if state in (SubmissionStatus.SUBMITTED, SubmissionStatus.RETURNED):
             continue
+        if state == "missing" and not a.accept_late:
+            continue  # closed: nothing left to do
         todo.append({**_assignment_ref(a), "due_at": due, "state": state})
     todo.sort(key=lambda t: (t["state"] != "missing", t["due_at"] or FAR_FUTURE, t["title"]))
 
