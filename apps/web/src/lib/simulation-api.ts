@@ -21,6 +21,8 @@ export interface TopologyNode {
   }[];
   /** What the device kept from the last run (see DeviceSavedState). */
   config?: DeviceSavedState;
+  /** A hub's port count (4, 8 or 16). */
+  ports?: number;
   /** A PC that used DHCP asks for an address again at start. */
   dhcp?: boolean;
 }
@@ -326,6 +328,119 @@ export async function resetCucmPhones(sessionId: string, deviceId: string, mac?:
 
 function cloudUrl(sessionId: string, deviceId: string): string {
   return `/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/cloud/`;
+}
+
+// ── Generic switch and router panels, the hub's status ─────────────────────────
+// simulator_core.generic: settings in, the device's view of the network out.
+
+export interface GenericSwitchPort {
+  name: string; enabled: boolean; description: string;
+  mode: "access" | "trunk"; vlan: number; allowed: string; native: number;
+  edge: boolean; cost: number | null;
+  security: { max: number; violation: "shutdown" | "restrict" | "protect"; sticky: boolean } | null;
+}
+
+export interface GenericLag {
+  id: number; mode: "lacp-active" | "lacp-passive" | "static"; members: string[];
+  port_mode: "access" | "trunk"; vlan: number; allowed: string; native: number;
+}
+
+export interface GenericRoute { prefix: string; next_hop: string }
+
+export interface GenericSwitchSettings {
+  ports: GenericSwitchPort[];
+  vlans: { id: number; name: string }[];
+  lags: GenericLag[];
+  stp: { enabled: boolean; priority: number };
+  lldp: boolean;
+  mirror: { sources: string[]; direction: "both" | "rx" | "tx"; destination: string } | null;
+  interfaces: { vlan: number; address: string }[];
+  gateway: string;
+  routing: boolean;
+  routes: GenericRoute[];
+}
+
+export interface GenericRouterInterface {
+  name: string; enabled: boolean; description: string;
+  mode: "static" | "dhcp" | "none"; address: string; nat: "none" | "inside" | "outside";
+}
+
+export interface GenericFirewallRule {
+  action: "allow" | "deny"; protocol: "any" | "icmp" | "tcp" | "udp";
+  source: string; destination: string; port: number | null;
+}
+
+export interface GenericRouterSettings {
+  interfaces: GenericRouterInterface[];
+  routes: GenericRoute[];
+  dhcp: { interface: string; start: string; end: string; dns: string }[];
+  nat: { masquerade: boolean;
+         forwards: { protocol: "tcp" | "udp"; port: number; to: string; to_port: number }[] };
+  ospf: { enabled: boolean; router_id: string; advertise_default: boolean;
+          interfaces: { name: string; area: number; passive: boolean }[] };
+  firewall: { interface: string; direction: "in" | "out"; default: "allow" | "deny";
+              rules: GenericFirewallRule[] }[];
+  lldp: boolean;
+}
+
+export type PortState = "up" | "down" | "disabled" | "err-disabled";
+
+export interface GenericLldpRow {
+  port: string; system: string; remote_port: string; description: string; address: string;
+  capabilities: string;
+}
+
+export interface GenericRouteRow {
+  network: string; next_hop: string; interface: string; source: string; metric: number;
+}
+
+export interface GenericSwitchStatus {
+  kind: "switch";
+  ports: { name: string; state: PortState; mode: "access" | "trunk"; vlan: number; lag: number | null;
+           stp_role: string; stp_state: string; speed: number; connected: string; error: string }[];
+  lags: { id: number; name: string; protocol: string; up: boolean;
+          members: { name: string; state: string }[] }[];
+  stp: { vlan: number; root: string; bridge: string; is_root: boolean; root_port: string; cost: number }[];
+  macs: { mac: string; vlan: number; port: string }[];
+  lldp: GenericLldpRow[];
+  routes: GenericRouteRow[];
+}
+
+export interface GenericRouterStatus {
+  kind: "router";
+  interfaces: { name: string; state: PortState; address: string; method: string; connected: string }[];
+  routes: GenericRouteRow[];
+  arp: { address: string; mac: string }[];
+  leases: { address: string; mac: string; pool: string; expires: number | null }[];
+  nat: { protocol: string; inside: string; outside: string; remote: string; static: boolean }[];
+  ospf: { router_id: string; address: string; interface: string; state: string; area: number }[];
+  lldp: GenericLldpRow[];
+}
+
+export interface HubStatus {
+  kind: "hub";
+  repeated: number;
+  ports: { name: string; state: PortState; connected: string; rx: number; tx: number }[];
+}
+
+export type GenericDevice =
+  | { kind: "switch"; ports: string[]; settings: GenericSwitchSettings; status: GenericSwitchStatus; errors?: string[] }
+  | { kind: "router"; ports: string[]; settings: GenericRouterSettings; status: GenericRouterStatus; errors?: string[] }
+  | { kind: "hub"; ports: string[]; settings: null; status: HubStatus };
+
+function genericUrl(sessionId: string, deviceId: string): string {
+  return `/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/generic/`;
+}
+
+export async function getGeneric(sessionId: string, deviceId: string): Promise<GenericDevice> {
+  return apiFetch<GenericDevice>(genericUrl(sessionId, deviceId));
+}
+
+/** Apply a generic device's settings; rejects with the reason when a field is invalid. */
+export async function saveGeneric(
+  sessionId: string, deviceId: string, settings: GenericSwitchSettings | GenericRouterSettings,
+): Promise<GenericDevice> {
+  return apiFetch<GenericDevice>(genericUrl(sessionId, deviceId), { method: "PUT", body: JSON.stringify(settings) });
 }
 
 export async function getCloud(sessionId: string, deviceId: string): Promise<CloudConfig> {

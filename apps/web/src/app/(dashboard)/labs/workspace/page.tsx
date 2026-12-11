@@ -20,7 +20,7 @@ import "@xyflow/react/dist/base.css";
 
 import { nodeTypes }         from "@/components/labs/FlowNodes";
 import { edgeTypes, LINK_STYLE } from "@/components/labs/FlowEdge";
-import { normalizeEdges }    from "@/lib/edgeLabels";
+import { normalizeEdges, portOn } from "@/lib/edgeLabels";
 import { convertFlowToTopology, TopologyValidationError } from "@/lib/convertFlowToTopology";
 import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
@@ -628,6 +628,7 @@ export default function WorkspacePage() {
       : entry.icon === "cloud"  ? (n) => (n === 0 ? "Internet" : `Internet-${n + 1}`)
       : entry.icon === "router" ? (n) => `R${n + 1}`
       : entry.icon === "switch-l3" ? (n) => `MLS${n + 1}`
+      : entry.icon === "hub"    ? (n) => `Hub${n + 1}`
       : (n) => `SW${n + 1}`;
     const taken = new Set(nodes.map((n) => n.data.hostname));
     let free = 0;
@@ -640,7 +641,7 @@ export default function WorkspacePage() {
         // An IP phone always takes its address by DHCP.
         ? { hostname, model: entry.model, catalogId: entry.id, dhcp: true }
         : { hostname, model: entry.model, catalogId: entry.id,
-            ip: entry.model === "host" && entry.icon !== "cloud" ? "" : undefined },
+            ip: entry.model === "host" && entry.icon !== "cloud" && entry.icon !== "hub" ? "" : undefined },
     };
 
     setNodes((nds) => [...nds, newNode]);
@@ -687,7 +688,7 @@ export default function WorkspacePage() {
     // An IP phone's address comes from DHCP and the Internet cloud has its
     // own panel: only their hostname is edited.
     const isHost = node?.data.model === "host" && node.data.catalogId !== "ip-phone"
-      && node.data.catalogId !== "internet-cloud";
+      && node.data.catalogId !== "internet-cloud" && node.data.catalogId !== "generic-hub";
     try {
       const res = await updateLiveDevice(sessionId, id, {
         hostname: patch.hostname,
@@ -923,6 +924,10 @@ export default function WorkspacePage() {
           node={configNode}
           live={running ? live?.devices[configNode.id] : undefined}
           running={running}
+          minPorts={configNode.data.catalogId === "generic-hub" ? Math.max(0, ...edges.flatMap((e) => {
+            const port = portOn(e, configNode.id);
+            return port ? [Number(port.replace("ethernet", ""))] : [];
+          })) : 0}
           onSave={(id, patch) => void saveConfig(id, patch)}
           onClose={() => setConfigNode(null)}
         />

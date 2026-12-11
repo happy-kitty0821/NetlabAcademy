@@ -343,6 +343,11 @@ class Device:
     # A host that is the Internet cloud (devices/cloud.py): an ISP and the
     # hosts beyond it, never the real Internet.
     is_cloud: bool = False
+    # A host that is an Ethernet hub (devices/hub.py): it repeats frames.
+    is_hub: bool = False
+    # A generic (vendor-neutral) switch or router's settings from its panel
+    # in the web app (simulator_core.generic); None on other devices.
+    generic_settings: Optional[dict] = None
     # Hardware platform from the device catalog ("C9500"); see platforms.py.
     platform: Optional[str] = None
 

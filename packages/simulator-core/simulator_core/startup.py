@@ -50,7 +50,12 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
     """What *device_id* keeps when the lab stops (see the module docstring)."""
     device = sim.topology.devices[device_id]
     state: dict[str, Any] = {}
+    if getattr(device, "is_hub", False):
+        return {"ip": None, "gateway": None, "dns": None, "dhcp": False}
     if device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
+        if getattr(device, "generic_settings", None) is not None:
+            # A generic device keeps its panel's settings (simulator_core.generic).
+            state["generic"] = device.generic_settings
         saved = device.config.saved_configs.get(_startup_name(device))
         state["startup_config"] = saved.text if saved is not None else None
         if device.model == DeviceModel.ROUTER:
@@ -106,6 +111,13 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
     """
     device = sim.topology.devices[device_id]
     errors: list[str] = []
+    from simulator_core import generic
+    if generic.is_generic(device):
+        # A generic device boots from its panel's settings, or factory settings.
+        try:
+            return generic.apply(sim, device_id, state.get("generic") or {})
+        except ValueError as exc:
+            return [f"settings: {exc}"] + generic.apply(sim, device_id, {})
     if device.model == DeviceModel.SWITCH:
         switch = sim.get_switch(device_id)
         if isinstance(state.get("vtp"), dict):

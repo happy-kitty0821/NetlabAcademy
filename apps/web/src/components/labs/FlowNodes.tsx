@@ -27,9 +27,10 @@ import type { LiveDevice, LiveLink, LiveState } from "@/lib/simulation-api";
 /** Size of the icon tile, in px.  FlowEdge uses it to find the tile centre. */
 export const NODE_TILE = 52;
 
-export type DeviceKind = "router" | "switch-l2" | "switch-l3" | "pc" | "laptop" | "server" | "cucm" | "phone" | "cloud";
+export type DeviceKind = "router" | "switch-l2" | "switch-l3" | "pc" | "laptop" | "server" | "cucm" | "phone" | "cloud" | "hub";
 
-const TILE_COLOR: Record<DeviceKind, string> = {
+// A hub's tile is the switches' colour.
+const TILE_COLOR: Record<Exclude<DeviceKind, "hub">, string> = {
   "router":    "#1f4f82",
   "switch-l2": "#1f4f82",
   "switch-l3": "#1f4f82",
@@ -170,6 +171,19 @@ function GlyphPaths({ kind }: { kind: DeviceKind }) {
           <ellipse cx="20" cy="22" rx="3.5" ry="6" fill="none" stroke="#ffffff" strokeWidth="1" />
         </>
       );
+    case "hub":
+      // A repeater: one shared line, every port on it, frames out both ways.
+      return (
+        <>
+          <rect x="6" y="12" width="28" height="16" rx="3" {...STROKE} />
+          <line x1="10" y1="20" x2="30" y2="20" stroke="#ffffff" strokeWidth="1.4" />
+          {[12, 17.3, 22.6, 28].map((x) => (
+            <circle key={x} cx={x} cy="20" r="1.6" fill="#ffffff" />
+          ))}
+          <Arrow x1={14} y1={8} x2={8} y2={8} />
+          <Arrow x1={26} y1={8} x2={32} y2={8} />
+        </>
+      );
     case "pc":
     default:
       return (
@@ -186,7 +200,7 @@ function GlyphPaths({ kind }: { kind: DeviceKind }) {
 export function DeviceTile({ kind, size = NODE_TILE }: { kind: DeviceKind; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" style={{ display: "block" }}>
-      <rect x="0" y="0" width="40" height="40" rx="9" fill={TILE_COLOR[kind]} />
+      <rect x="0" y="0" width="40" height="40" rx="9" fill={TILE_COLOR[kind === "hub" ? "switch-l2" : kind]} />
       <GlyphPaths kind={kind} />
     </svg>
   );
@@ -380,6 +394,24 @@ export function Router2911Node({ id, data, selected }: NodeProps<DeviceNode>) {
   return <DeviceNodeView kind="router" {...common} />;
 }
 
+/** A hub: its port count. */
+export function HubNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { common } = useTile(id, data, "Hub1", selected);
+  return <DeviceNodeView kind="hub" {...common} sub={`Hub · ${data.ports ?? 8} ports`} />;
+}
+
+/** A generic (vendor-neutral) switch: set up from its panel. */
+export function GenericSwitchNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { common } = useTile(id, data, "SW1", selected);
+  return <DeviceNodeView kind="switch-l2" {...common} sub="Generic switch" />;
+}
+
+/** A generic (vendor-neutral) router: set up from its panel. */
+export function GenericRouterNode({ id, data, selected }: NodeProps<DeviceNode>) {
+  const { common } = useTile(id, data, "R1", selected);
+  return <DeviceNodeView kind="router" {...common} sub="Generic router" />;
+}
+
 export const nodeTypes = {
   "cisco-pc":     PcNode,
   "cisco-laptop": LaptopNode,
@@ -393,4 +425,7 @@ export const nodeTypes = {
   "cisco-2911":   Router2911Node,
   "cisco-isr4331":  Router2911Node,   // same tile: a router
   "cisco-asr1001x": Router2911Node,
+  "generic-switch": GenericSwitchNode,
+  "generic-router": GenericRouterNode,
+  "generic-hub":    HubNode,
 } as const;

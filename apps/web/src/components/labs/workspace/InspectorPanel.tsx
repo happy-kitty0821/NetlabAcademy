@@ -11,9 +11,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Edge } from "@xyflow/react";
-import { Cable, ChevronRight, Globe, Pencil, Terminal, Trash2 } from "lucide-react";
+import { Activity, Cable, ChevronRight, Globe, Pencil, Settings2, Terminal, Trash2 } from "lucide-react";
 import type { DeviceNode } from "@/lib/deviceTypes";
-import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
+import { DEFAULT_DEVICE_CATALOG, isGenericDevice } from "@/lib/deviceTypes";
 import { cablePorts, portOn, usedPorts } from "@/lib/edgeLabels";
 import { getDeviceState, type DeviceState, type LiveState } from "@/lib/simulation-api";
 import { LINK_STYLE } from "@/components/labs/FlowEdge";
@@ -182,7 +182,10 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
   // The Internet cloud: an ISP address on every port, no console.
   const isCloud = node.data.catalogId === "internet-cloud";
   const ispPorts = now?.cloud?.ports ?? node.data.config?.cloud?.ports ?? CLOUD_PORTS;
-  const showAll = node.data.model !== "host" || isCloud;
+  // Generic switches and routers have a settings panel; a hub, its status.
+  const isGeneric = isGenericDevice(node.data.catalogId);
+  const isHub = node.data.catalogId === "generic-hub";
+  const showAll = node.data.model !== "host" || isCloud || isHub;
   const listed = showAll ? ports : ports.slice(0, 1);
 
   return (
@@ -192,6 +195,10 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
       <div className="flex gap-2 border-b border-overlay px-4 py-2.5">
         {isCloud
           ? <ActionButton onClick={() => onOpenConsole(node.id)} icon={Globe}>ISP and hosts</ActionButton>
+          : isHub
+          ? <ActionButton onClick={() => onOpenConsole(node.id)} icon={Activity}>Status</ActionButton>
+          : isGeneric
+          ? <ActionButton onClick={() => onOpenConsole(node.id)} icon={Settings2}>Settings</ActionButton>
           : <ActionButton onClick={() => onOpenConsole(node.id)} icon={Terminal}>Console</ActionButton>}
         <ActionButton onClick={() => onEditNode(node)} icon={Pencil}>Edit</ActionButton>
       </div>
@@ -211,7 +218,18 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
           {node.data.dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {node.data.dns}</p>}
         </Section>
       )}
-      {node.data.model !== "host" && (
+      {isGeneric && !isHub && (
+        <Section title="Settings">
+          <p className="text-xs text-fg-muted">
+            {node.data.config?.generic
+              ? "Set from its panel, loaded at every Start. Wipe goes back to factory settings."
+              : running
+                ? "Open Settings to change them. Stop or Save keeps what you apply with the lab."
+                : "Factory settings. Start the lab, then open Settings."}
+          </p>
+        </Section>
+      )}
+      {node.data.model !== "host" && !isGeneric && (
         <Section title="Saved configuration">
           <p className="text-xs text-fg-muted">
             {savedConfigLines(node.data) > 0

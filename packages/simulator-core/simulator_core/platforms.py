@@ -8,6 +8,8 @@ catalog sets ``Device.platform``; a switch without one is the Catalyst
 
 Switches: Catalyst 2960, 9300-48P (multilayer, gigabit access), 9500-16X.
 Routers: ISR 2911 (IOS 15), ISR 4331 and ASR 1001-X (IOS-XE).
+Generic (vendor-neutral) switch and router: configured from a panel in the
+web app, not a console (simulator_core.generic); only LLDP shows these.
 """
 
 from __future__ import annotations
@@ -52,7 +54,15 @@ CATALYST_9300 = SwitchPlatform(
     flash_total=11_353_194_496,
 )
 
-_BY_NAME = {"C9500": CATALYST_9500, "C9300": CATALYST_9300, "C2960": CATALYST_2960}
+GENERIC_SWITCH = SwitchPlatform(
+    name="Generic switch", short="GENERIC", cdp_platform="Generic switch",
+    cdp_long="Generic Ethernet switch",
+    software="Generic managed Ethernet switch (802.1Q, 802.1AX LACP, 802.1w RSTP), NetLab Academy simulator",
+    image="generic-switch.bin", image_size=16_777_216, flash_total=134_217_728,
+)
+
+_BY_NAME = {"C9500": CATALYST_9500, "C9300": CATALYST_9300, "C2960": CATALYST_2960,
+            "GENERIC_SW": GENERIC_SWITCH}
 
 #: Catalyst 9000 switches run IOS-XE: their own "show version".
 CAT9K = ("C9300", "C9500")
@@ -111,7 +121,21 @@ ASR_1001X = RouterPlatform(
     ios_xe=True, cme=False, xe_train="ASR1000",
 )
 
-_ROUTERS = {"ISR2911": ISR_2911, "ISR4331": ISR_4331, "ASR1001X": ASR_1001X}
+GENERIC_ROUTER = RouterPlatform(
+    name="Generic router", short="GENERIC", cdp_platform="Generic router",
+    cdp_long="Generic Ethernet router",
+    software="Generic Ethernet router (static routes, OSPFv2, DHCP, NAT, firewall), NetLab Academy simulator",
+    image="generic-router.bin", image_size=33_554_432,
+    flash="flash", flash_total=268_435_456,
+    rommon="Generic router with 1048576 Kbytes of main memory",
+    ios_xe=False, cme=False,
+)
+
+_ROUTERS = {"ISR2911": ISR_2911, "ISR4331": ISR_4331, "ASR1001X": ASR_1001X,
+            "GENERIC_RT": GENERIC_ROUTER}
+
+#: The vendor-neutral platforms (no console; simulator_core.generic).
+GENERIC = ("GENERIC_SW", "GENERIC_RT")
 
 
 def router_platform(device) -> RouterPlatform:

@@ -15,10 +15,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ChevronDown, ChevronUp, Phone, ScrollText, Server, Settings2, Terminal, X } from "lucide-react";
 import { DeviceTerminal } from "@/components/labs/DeviceTerminal";
 import { CloudPanel } from "@/components/labs/CloudPanel";
+import { GenericPanel } from "@/components/labs/generic/GenericPanel";
 import { CucmPanel } from "@/components/labs/CucmPanel";
 import { PhonePanel } from "@/components/labs/PhonePanel";
 import { ServerServicesPanel } from "@/components/labs/ServerServicesPanel";
-import type { DeviceNode } from "@/lib/deviceTypes";
+import { isGenericDevice, type DeviceNode } from "@/lib/deviceTypes";
 import type { LiveState, SyslogEntry, TopologyNode, TraceEvent } from "@/lib/simulation-api";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
 
@@ -251,6 +252,10 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
   const showConsole = view === "console";
   if (isCloud) {
     return <div className="min-h-0 flex-1"><CloudPanel sessionId={sessionId} deviceId={node.id} /></div>;
+  }
+  // A generic switch or router, or a hub: a panel, no console.
+  if (isGenericDevice(node.data.catalogId)) {
+    return <div className="min-h-0 flex-1"><GenericPanel sessionId={sessionId} deviceId={node.id} /></div>;
   }
   return (
     <>

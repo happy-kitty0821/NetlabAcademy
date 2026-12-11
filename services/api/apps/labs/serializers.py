@@ -38,6 +38,8 @@ class NodeSpecSerializer(serializers.Serializer):
     config = serializers.JSONField(required=False)
     # A PC that got its address by DHCP asks for one again at start.
     dhcp = serializers.BooleanField(required=False)
+    # A hub's size (generic-hub): 4, 8 or 16 ports.
+    ports = serializers.ChoiceField(choices=[4, 8, 16], required=False)
 
     def validate_config(self, value):
         if value is None:

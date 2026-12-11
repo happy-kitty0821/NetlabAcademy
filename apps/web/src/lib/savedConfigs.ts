@@ -7,7 +7,8 @@
  * saved), plus a switch's VLANs and VTP settings and a router's configuration
  * register; a server keeps its services; a CUCM its phones, numbers and
  * trunks; the Internet cloud keeps its ISP addresses and
- * hosts; a PC keeps its address, or that it used DHCP.
+ * hosts; a generic switch or router its panel's settings; a PC keeps its
+ * address, or that it used DHCP.  A hub keeps nothing.
  * Wipe resets the devices to factory settings.
  */
 
@@ -23,6 +24,7 @@ export function withKeptState(data: DeviceNodeData, kept: DeviceKeptState): Devi
         ...(kept.vlans ? { vlans: kept.vlans } : {}),
         ...(kept.vtp ? { vtp: kept.vtp } : {}),
         ...(kept.config_register !== undefined ? { config_register: kept.config_register } : {}),
+        ...(kept.generic ? { generic: kept.generic } : {}),
       },
     };
   }
