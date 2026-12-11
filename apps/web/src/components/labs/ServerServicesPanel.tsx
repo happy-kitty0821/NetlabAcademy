@@ -51,7 +51,8 @@ function draftOf(state: ServerServices): ServerServices {
       enabled: state.dhcp.enabled,
       pools: state.dhcp.pools.map((p) => ({
         name: p.name, network: p.network, mask: p.mask, default_router: p.default_router,
-        dns_server: p.dns_server, domain_name: p.domain_name, start: p.start, max_users: p.max_users,
+        dns_server: p.dns_server, domain_name: p.domain_name, tftp_server: p.tftp_server ?? "",
+        start: p.start, max_users: p.max_users,
       })),
     },
     dns: { enabled: state.dns.enabled, records: state.dns.records.map((r) => ({ ...r })) },
@@ -61,7 +62,7 @@ function draftOf(state: ServerServices): ServerServices {
 
 const NEW_POOL: DHCPPoolData = {
   name: "", network: "", mask: "255.255.255.0", default_router: "", dns_server: "",
-  domain_name: "", start: "", max_users: null,
+  domain_name: "", tftp_server: "", start: "", max_users: null,
 };
 
 export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string; deviceId: string }) {
@@ -197,7 +198,7 @@ function DhcpTab({ draft, live, edit }: TabProps) {
     edit((d) => ({ ...d, dhcp: { ...d.dhcp, pools: d.dhcp.pools.map((p, k) => (k === i ? { ...p, ...patch } : p)) } }));
   const leased = new Map((live.dhcp.pools ?? []).map((p) => [p.name, p.leased ?? 0]));
   const cols = ["Pool name", "Network", "Subnet mask", "Default gateway", "DNS server", "Domain name",
-    "Start address", "Max users", "Leased", ""];
+    "TFTP server (150)", "Start address", "Max users", "Leased", ""];
   return (
     <>
       <ServiceToggle label="DHCP service on" checked={draft.dhcp.enabled}
@@ -205,10 +206,11 @@ function DhcpTab({ draft, live, edit }: TabProps) {
       <p className="mb-2 text-fg-subtle">
         Clients on this server&apos;s subnet get an address by broadcast. For other subnets, point
         the router at this server with <code className="font-mono">ip helper-address</code>; the
-        pool whose network holds the client&apos;s gateway answers.
+        pool whose network holds the client&apos;s gateway answers. IP phones find their call
+        server through the pool&apos;s TFTP server (DHCP option 150): give it the CUCM&apos;s address.
       </p>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[860px] border-separate border-spacing-x-1 border-spacing-y-1">
+        <table className="w-full min-w-[960px] border-separate border-spacing-x-1 border-spacing-y-1">
           <thead>
             <tr>{cols.map((c) => <th key={c} className="text-left text-[11px] font-semibold text-fg-muted">{c}</th>)}</tr>
           </thead>
@@ -227,6 +229,9 @@ function DhcpTab({ draft, live, edit }: TabProps) {
                   onChange={(e) => setPool(i, { dns_server: e.target.value })} /></td>
                 <td><input aria-label="Domain name" className={INPUT} value={p.domain_name} placeholder="lab.local"
                   onChange={(e) => setPool(i, { domain_name: e.target.value })} /></td>
+                <td><input aria-label="TFTP server (option 150)" className={INPUT} value={p.tftp_server}
+                  placeholder="CUCM address"
+                  onChange={(e) => setPool(i, { tftp_server: e.target.value })} /></td>
                 <td><input aria-label="Start address" className={INPUT} value={p.start} placeholder="first host"
                   onChange={(e) => setPool(i, { start: e.target.value })} /></td>
                 <td><input aria-label="Maximum users" className={INPUT} inputMode="numeric"
