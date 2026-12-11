@@ -6,10 +6,18 @@
 export type Role = "admin" | "instructor" | "student";
 export type AccountStatus = "invited" | "active" | "suspended" | "archived";
 
+/** The lab canvas options from the settings page. */
+export interface WorkspacePrefs {
+  grid: "lines" | "dots" | "none";
+  grid_size: 10 | 20 | 25 | 40 | 50;
+  snap: boolean;
+}
+
 export interface UserProfile {
   timezone: string;
   bio: string;
   avatar: string | null;
+  workspace?: WorkspacePrefs;
 }
 
 export interface User {

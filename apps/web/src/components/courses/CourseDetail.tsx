@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  AlertTriangle, Archive, ArchiveRestore, ArrowLeft, BookOpen, Check, CheckCircle2, ChevronRight, Copy, KeyRound,
+  AlertTriangle, Archive, ArchiveRestore, ArrowLeft, BookOpen, CalendarDays, Check, CheckCircle2, ChevronRight, Clock, Copy, KeyRound,
   Link2, LogOut, Mail, MoreHorizontal, Pencil, RefreshCw, Search, ShieldCheck, Table2, Trash2, UserMinus,
   UserPlus, UserRound, Users, X, type LucideIcon,
 } from "lucide-react";
@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useAuth } from "@/lib/auth-context";
 import {
-  addMember, copyText, deleteCourse, formatDate, formatJoinCode, getCourse, joinLink, listMembers,
+  addMember, copyText, courseHue, deleteCourse, formatDate, formatJoinCode, getCourse, joinLink, listMembers,
   newJoinCode, removeMember, updateCourse, type Course, type CourseMember,
 } from "@/lib/courses-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
@@ -178,6 +178,7 @@ export function CourseDetail() {
   }
 
   const joinOpen = course.join_enabled && !archived;
+  const hue = courseHue(course.id);
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -198,9 +199,14 @@ export function CourseDetail() {
 
       {/* Header */}
       <section className="overflow-hidden rounded-xl border border-line bg-panel">
-        <CourseBanner course={course} className="h-24 sm:h-28" />
-        <div className="flex flex-col gap-4 px-5 pb-5 pt-4 sm:flex-row sm:items-start sm:justify-between">
+        <CourseBanner course={course} className="h-28 sm:h-36" />
+        <div className="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 flex-1 space-y-2">
+            <span aria-hidden="true"
+              className="-mt-9 flex size-[4.5rem] items-center justify-center rounded-2xl border-4 border-panel text-lg font-bold uppercase shadow-sm"
+              style={{ background: `hsl(${hue} 45% 93%)`, color: `hsl(${hue} 60% 35%)` }}>
+              {(course.code || course.name).replace(/[^A-Za-z0-9]/g, "").slice(0, 4)}
+            </span>
             <div className="flex flex-wrap items-center gap-1.5">
               {course.code && (
                 <span className="rounded-md bg-accent-subtle px-2 py-0.5 font-mono text-xs font-semibold text-accent">
@@ -219,7 +225,7 @@ export function CourseDetail() {
                 </span>
               )}
             </div>
-            <h1 className="text-2xl font-semibold tracking-tight text-fg">{course.name}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{course.name}</h1>
             {course.description && (
               <p className="max-w-3xl whitespace-pre-line text-sm leading-relaxed text-fg-muted">{course.description}</p>
             )}
@@ -252,7 +258,7 @@ export function CourseDetail() {
         </div>
 
         <dl className="grid grid-cols-2 border-t border-line sm:grid-cols-4">
-          <Fact label="Instructor" className="col-span-2 sm:col-span-1">
+          <Fact label="Instructor" icon={UserRound} className="col-span-2 sm:col-span-1">
             <span className="flex min-w-0 items-center gap-2">
               <span aria-hidden="true"
                 className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-[10px] font-semibold text-accent">
@@ -267,13 +273,13 @@ export function CourseDetail() {
               )}
             </span>
           </Fact>
-          <Fact label="Students">
+          <Fact label="Students" icon={Users}>
             <span className="tabular-nums">{course.student_count}</span>
           </Fact>
-          <Fact label={course.joined_at ? "You joined" : "Created"}>
+          <Fact label={course.joined_at ? "You joined" : "Created"} icon={CalendarDays}>
             {formatDate(course.joined_at ?? course.created_at)}
           </Fact>
-          <Fact label="Last updated">{formatDate(course.updated_at)}</Fact>
+          <Fact label="Last updated" icon={Clock}>{formatDate(course.updated_at)}</Fact>
         </dl>
       </section>
 
@@ -339,10 +345,13 @@ export function CourseDetail() {
           </div>
         </>
       ) : (
-        <div className="space-y-5">
-          <Announcements course={course} />
-          <AssignmentsSection course={course} />
-          <ExamsSection course={course} />
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem]">
+          <div className="min-w-0 space-y-5">
+            <Announcements course={course} />
+            <AssignmentsSection course={course} />
+            <ExamsSection course={course} />
+          </div>
+          <InstructorCard course={course} />
         </div>
       )}
 
@@ -354,11 +363,40 @@ export function CourseDetail() {
   );
 }
 
+/** A student's way to reach the instructor, beside the course content. */
+function InstructorCard({ course }: { course: Course }) {
+  const name = course.instructor.full_name || course.instructor.email;
+  const hue = courseHue(course.id);
+  return (
+    <aside aria-labelledby="instructor-title" className="rounded-xl border border-line bg-panel p-4 lg:sticky lg:top-4">
+      <h2 id="instructor-title" className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Your instructor</h2>
+      <div className="mt-3 flex items-center gap-3">
+        <span aria-hidden="true"
+          className="flex size-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
+          style={{ background: `hsl(${hue} 45% 93%)`, color: `hsl(${hue} 60% 35%)` }}>
+          {initials(course.instructor.full_name, course.instructor.email)}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-fg">{name}</p>
+          <p className="truncate text-xs text-fg-muted">{course.instructor.email}</p>
+        </div>
+      </div>
+      <Button as="a" size="sm" variant="secondary" href={`mailto:${course.instructor.email}`} data-ripple className="mt-4 w-full">
+        <Mail size={13} aria-hidden="true" /> Send an email
+      </Button>
+    </aside>
+  );
+}
+
 /** One fact in the strip under the course header. */
-function Fact({ label, className = "", children }: { label: string; className?: string; children: React.ReactNode }) {
+function Fact({ label, icon: Icon, className = "", children }: {
+  label: string; icon?: LucideIcon; className?: string; children: React.ReactNode;
+}) {
   return (
     <div className={"min-w-0 border-line px-5 py-3 [&:not(:first-child)]:border-t sm:[&:not(:first-child)]:border-l sm:[&:not(:first-child)]:border-t-0 " + className}>
-      <dt className="text-[11px] font-medium uppercase tracking-wide text-fg-subtle">{label}</dt>
+      <dt className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-fg-subtle">
+        {Icon && <Icon size={12} aria-hidden="true" />}{label}
+      </dt>
       <dd className="mt-1 text-sm font-medium text-fg">{children}</dd>
     </div>
   );

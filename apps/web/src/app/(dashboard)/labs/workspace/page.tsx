@@ -25,6 +25,8 @@ import { convertFlowToTopology, TopologyValidationError } from "@/lib/convertFlo
 import type { DeviceNode }   from "@/lib/convertFlowToTopology";
 import type { DeviceNodeData } from "@/lib/deviceTypes";
 import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
+import { MAJOR_EVERY, snapPoint, useWorkspacePrefs } from "@/lib/workspacePrefs";
+import { NODE_TILE } from "@/components/labs/FlowNodes";
 import {
   addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLabUpdates, readLabStream, simulationGone,
   removeSimulationLink, updateLiveDevice, addSimulationDevice, removeSimulationDevice,
@@ -178,6 +180,7 @@ export default function WorkspacePage() {
 
   const router = useRouter();
   const confirm = useConfirm();
+  const prefs = useWorkspacePrefs();
   const [nodes, setNodes, onNodesChange] = useNodesState<DeviceNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
@@ -615,11 +618,12 @@ export default function WorkspacePage() {
     const entry = DEFAULT_DEVICE_CATALOG.find((d) => d.id === catalogId);
     if (!entry) return;
 
-    const bounds   = canvasRef.current.getBoundingClientRect();
-    const position = rfInstanceRef.current.screenToFlowPosition({
-      x: e.clientX - bounds.left,
-      y: e.clientY - bounds.top,
-    });
+    // screenToFlowPosition takes the pointer's screen position as it is
+    // (it allows for where the canvas sits itself); the device's tile is
+    // then centred on the pointer, and on the grid when snapping is on.
+    const at = rfInstanceRef.current.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    const corner = { x: at.x - NODE_TILE / 2, y: at.y - NODE_TILE / 2 };
+    const position = prefs.snap ? snapPoint(corner, prefs.grid_size) : corner;
 
     const id    = nextId();
     // The first free name of the device's kind: every router model shares
@@ -662,7 +666,7 @@ export default function WorkspacePage() {
           ?? `Could not add ${hostname} to the running lab.`);
       });
     }
-  }, [nodes, setNodes, running, sessionId]);
+  }, [nodes, setNodes, running, sessionId, prefs.snap, prefs.grid_size]);
 
   // ── Node interactions ─────────────────────────────────────────────────────
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
@@ -871,11 +875,24 @@ export default function WorkspacePage() {
             fitViewOptions={FIT_VIEW}
             minZoom={0.2}
             maxZoom={2}
+            snapToGrid={prefs.snap}
+            snapGrid={[prefs.grid_size, prefs.grid_size]}
             defaultEdgeOptions={{ type: "lab", data: { active: true } }}
             proOptions={{ hideAttribution: true }}
             style={{ background: "var(--canvas-bg)" }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--canvas-grid)" />
+            {prefs.grid === "lines" && (
+              <>
+                <Background id="minor" variant={BackgroundVariant.Lines} gap={prefs.grid_size}
+                  lineWidth={1} color="var(--canvas-grid)" />
+                <Background id="major" variant={BackgroundVariant.Lines} gap={prefs.grid_size * MAJOR_EVERY}
+                  lineWidth={1} color="var(--canvas-grid-major)" />
+              </>
+            )}
+            {prefs.grid === "dots" && (
+              <Background variant={BackgroundVariant.Dots} gap={prefs.grid_size} size={1.5}
+                color="var(--canvas-grid-major)" />
+            )}
             <Controls fitViewOptions={FIT_VIEW} />
           </ReactFlow>
           </LiveStateContext.Provider>
