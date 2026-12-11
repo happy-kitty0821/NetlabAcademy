@@ -136,6 +136,11 @@ export function simulationGone(err: unknown): string | null {
   return "This lab isn't running on the server any more (the server may have restarted). Start it again to carry on.";
 }
 
+/** The caller's running lab: rejects (see simulationGone) once it has ended. */
+export async function getSimulation(sessionId: string): Promise<SimulationSession> {
+  return apiFetch<SimulationSession>(`/labs/simulations/${sessionId}/`);
+}
+
 export async function deleteSimulation(sessionId: string): Promise<void> {
   await apiFetch<void>(`/labs/simulations/${sessionId}/`, {
     method: "DELETE",

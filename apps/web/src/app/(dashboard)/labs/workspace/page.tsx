@@ -28,7 +28,8 @@ import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import { MAJOR_EVERY, snapPoint, useWorkspacePrefs } from "@/lib/workspacePrefs";
 import { NODE_TILE } from "@/components/labs/FlowNodes";
 import {
-  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLabUpdates, readLabStream, simulationGone,
+  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLabUpdates, getSimulation,
+  readLabStream, simulationGone,
   removeSimulationLink, updateLiveDevice, addSimulationDevice, removeSimulationDevice,
 } from "@/lib/simulation-api";
 import { withKeptState, withoutKeptState } from "@/lib/savedConfigs";
@@ -130,6 +131,21 @@ function storeCurrentLab(lab: CurrentLab | null) {
   } catch { /* quota */ }
 }
 
+// The lab this tab has running on the server, so a page reload picks it up
+// again (the server keeps it running) instead of showing it stopped.
+const RUNNING_KEY = "netlab_running_session";
+
+function loadRunningSession(): string | null {
+  try { return sessionStorage.getItem(RUNNING_KEY); } catch { return null; }
+}
+
+function storeRunningSession(id: string | null) {
+  try {
+    if (id) sessionStorage.setItem(RUNNING_KEY, id);
+    else sessionStorage.removeItem(RUNNING_KEY);
+  } catch { /* storage unavailable */ }
+}
+
 const snapshot = (nodes: DeviceNode[], edges: Edge[]) =>
   JSON.stringify(canvasForSaving(nodes, edges));
 
@@ -197,29 +213,47 @@ export default function WorkspacePage() {
     storeCurrentLab(lab);
   }, []);
 
+  // Whether the lab this tab had running is picked up again once the canvas
+  // is loaded: only when the canvas shown is this tab's own (a reload).
+  const [resume, setResume] = useState<"pending" | "reattach" | "forget">("pending");
+
   // Load after mount (avoid SSR mismatch): ?lab=<uuid> opens a saved lab;
   // otherwise restore this tab's canvas (and its saved-lab association).
+  // Once only: the canvas is stored again on every change (empty at first),
+  // so a second run (React runs effects twice in development) would read an
+  // empty canvas and replace the tab's with the saved lab.
+  const loadedRef = useRef(false);
   useEffect(() => {
+    if (loadedRef.current) return;
+    loadedRef.current = true;
+    const saved = loadCanvas();
+    const storedLab = loadCurrentLab();
     const requested = new URLSearchParams(window.location.search).get("lab");
     if (isLabId(requested)) {
       getLab(requested)
         .then((lab) => {
           const loaded = canvasForSaving(lab.topology?.nodes ?? [], lab.topology?.edges ?? []);
-          bumpCounter(loaded.nodes);
-          setNodes(loaded.nodes);
-          setEdges(loaded.edges);
+          // Reloading the lab this tab has open keeps the tab's canvas, with
+          // its changes not saved yet, and the lab it has running.
+          const keepTab = storedLab?.id === lab.id && !!saved?.nodes?.length;
+          const shown = keepTab ? { nodes: saved!.nodes, edges: saved!.edges ?? [] } : loaded;
+          bumpCounter(shown.nodes);
+          setNodes(shown.nodes);
+          setEdges(shown.edges);
           rememberLab({ id: lab.id, name: lab.name, description: lab.description,
                         savedSnapshot: JSON.stringify(loaded),
                         readOnly: !lab.is_owner || Boolean(lab.assignment?.locked),
                         isOwner: lab.is_owner, ownerName: lab.owner_name, folder: lab.folder,
                         assignment: lab.assignment });
           setLabError(null);
+          setResume(keepTab ? "reattach" : "forget");
         })
-        .catch((err) => setLabError(`Could not open lab: ${labErrorText(err)}`));
+        .catch((err) => {
+          setLabError(`Could not open lab: ${labErrorText(err)}`);
+          setResume("forget");
+        });
       return;
     }
-    const saved = loadCanvas();
-    const storedLab = loadCurrentLab();
     if (new URLSearchParams(window.location.search).get("new") === "1") {
       // "Create New Lab": start empty, unless this tab holds unsaved work
       // the user wants to keep.  ?folder=<id> is where it will be saved.
@@ -231,6 +265,7 @@ export default function WorkspacePage() {
       if (!unsaved) {
         sessionStorage.removeItem(STORAGE_KEY);
         storeCurrentLab(null);
+        setResume("forget");
         return;
       }
       // Show the unsaved canvas behind the question; clear it on "discard".
@@ -238,6 +273,7 @@ export default function WorkspacePage() {
       void confirm(discardQuestion("new", saved!.nodes.length, saved!.edges?.length ?? 0,
                                    storedLab?.name ?? null))
         .then((discard) => {
+          setResume(discard ? "forget" : "reattach");
           if (!discard) return;
           setNodes([]);
           setEdges([]);
@@ -247,6 +283,7 @@ export default function WorkspacePage() {
       return;
     }
     restoreTab();
+    setResume("reattach");
 
     function restoreTab() {
       if (saved?.nodes?.length) {
@@ -378,8 +415,9 @@ export default function WorkspacePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [handleSave, saving, nodes.length, saveDialog]);
 
-  // Persist on every change
-  useEffect(() => { saveCanvas(nodes, edges); }, [nodes, edges]);
+  // Persist on every change, once the canvas is loaded (until then the empty
+  // canvas would replace the tab's, lost if the page is reloaded again).
+  useEffect(() => { if (resume !== "pending") saveCanvas(nodes, edges); }, [nodes, edges, resume]);
 
   // Every cable must name a real, free port at each end (older saved labs
   // are migrated here); normalizeEdges returns the same array if unchanged.
@@ -481,6 +519,7 @@ export default function WorkspacePage() {
     const ended = (message: string) => {
       if (stopped) return;
       stopped = true;
+      storeRunningSession(null);
       setSimState("stopped"); setSessionId(null); setTopology(null);
       setSimError(message);
     };
@@ -537,6 +576,32 @@ export default function WorkspacePage() {
     };
   }, [running, sessionId]);
   const refreshTrace = useCallback(() => pollNowRef.current(), []);
+
+  // After a reload, carry on with the lab this tab had running: the server
+  // kept it going, so the workspace shows it running again (its lab log and
+  // trace are read again from the start) instead of stopped.
+  useEffect(() => {
+    if (resume === "pending") return;
+    const id = loadRunningSession();
+    if (!id) return;
+    if (resume === "forget") { storeRunningSession(null); return; }
+    let current = true;
+    setSimState("starting");
+    getSimulation(id)
+      .then(() => {
+        if (!current) return;
+        setSessionId(id);
+        setSimState("running");
+      })
+      .catch((err) => {
+        if (!current) return;
+        storeRunningSession(null);
+        setSimState("stopped");
+        setSimError(simulationGone(err)
+          ?? "Could not reconnect to the running lab. Start it again to carry on.");
+      });
+    return () => { current = false; };
+  }, [resume]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rfInstanceRef = useRef<any>(null);
@@ -732,6 +797,7 @@ export default function WorkspacePage() {
       setTopology(topo);
       setSessionId(session.id);
       setSimState("running");
+      storeRunningSession(session.id);
       const failed = Object.entries(session.config_errors ?? {});
       if (failed.length) {
         const name = (id: string) => String(nodes.find((n) => n.id === id)?.data.hostname ?? id);
@@ -749,6 +815,7 @@ export default function WorkspacePage() {
   // Stopping ends the session on the server too; otherwise every Start would
   // leave a simulation running in the API's memory.
   const endSession = useCallback(async () => {
+    storeRunningSession(null);
     if (sessionId) { try { await deleteSimulation(sessionId); } catch { /* already gone */ } }
   }, [sessionId]);
 
