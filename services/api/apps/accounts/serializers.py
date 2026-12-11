@@ -45,10 +45,48 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         return User.objects.create_user(**validated_data)
 
 
+class WorkspacePrefsSerializer(serializers.Serializer):
+    """
+    The lab canvas options a user picks on the settings page: the
+    background grid (lines, dots or none), its spacing in canvas pixels,
+    and whether devices snap to it when placed or moved.
+    """
+
+    GRID_STYLES = ("lines", "dots", "none")
+    GRID_SIZES = (10, 20, 25, 40, 50)
+    DEFAULTS = {"grid": "lines", "grid_size": 20, "snap": True}
+
+    grid = serializers.ChoiceField(choices=GRID_STYLES, required=False)
+    grid_size = serializers.ChoiceField(choices=GRID_SIZES, required=False)
+    snap = serializers.BooleanField(required=False)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            unknown = set(data) - set(self.fields)
+            if unknown:
+                raise serializers.ValidationError(f"Unknown option: {', '.join(sorted(unknown))}.")
+        return super().to_internal_value(data)
+
+    @classmethod
+    def effective(cls, stored) -> dict:
+        """The stored options over the defaults (anything stale is dropped)."""
+        out = dict(cls.DEFAULTS)
+        if isinstance(stored, dict):
+            for key, value in stored.items():
+                if key in out and cls(data={key: value}).is_valid():
+                    out[key] = value
+        return out
+
+
 class UserProfileSerializer(serializers.ModelSerializer):
+    workspace = serializers.SerializerMethodField()
+
     class Meta:
         model = UserProfile
-        fields = ["timezone", "bio", "avatar"]
+        fields = ["timezone", "bio", "avatar", "workspace"]
+
+    def get_workspace(self, profile) -> dict:
+        return WorkspacePrefsSerializer.effective(profile.workspace)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -70,17 +108,19 @@ class UserUpdateSerializer(serializers.ModelSerializer):
     """
     Allows a user to update their own non-sensitive fields: their names, and
     their profile's time zone and bio (sent flat, next to the names, so field
-    errors come back flat too).
+    errors come back flat too), and their lab workspace options (merged into
+    the ones they have: send only what changes).
     """
 
     timezone = serializers.CharField(required=False, max_length=64)
     bio = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    workspace = WorkspacePrefsSerializer(required=False)
 
     PROFILE_FIELDS = ("timezone", "bio")
 
     class Meta:
         model = User
-        fields = ["first_name", "last_name", "timezone", "bio"]
+        fields = ["first_name", "last_name", "timezone", "bio", "workspace"]
         extra_kwargs = {
             "first_name": {"allow_blank": False},
             "last_name": {"allow_blank": False},
@@ -97,12 +137,16 @@ class UserUpdateSerializer(serializers.ModelSerializer):
             for field in self.PROFILE_FIELDS
             if field in validated_data
         }
+        workspace = validated_data.pop("workspace", None)
         with transaction.atomic():
             instance = super().update(instance, validated_data)
-            if profile_changes:
+            if profile_changes or workspace:
                 profile, _ = UserProfile.objects.get_or_create(user=instance)
                 for field, value in profile_changes.items():
                     setattr(profile, field, value)
+                if workspace:
+                    profile.workspace = {
+                        **WorkspacePrefsSerializer.effective(profile.workspace), **workspace}
                 profile.save()
         return instance
 

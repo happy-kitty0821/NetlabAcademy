@@ -8,7 +8,7 @@
  * SESSION_EXPIRED_EVENT is dispatched so the app returns to the login page.
  */
 
-import type { APIError, AuthTokens, User } from "@/types/api";
+import type { APIError, AuthTokens, User, WorkspacePrefs } from "@/types/api";
 
 // Always relative in production — requests go through the Next.js proxy
 // rewrite (/api/* → http://backend/api/*).  NEXT_PUBLIC_API_URL can override
@@ -176,6 +176,8 @@ export interface ProfileChanges {
   last_name?: string;
   timezone?: string;
   bio?: string;
+  /** Lab canvas options: only the ones that change. */
+  workspace?: Partial<WorkspacePrefs>;
 }
 
 export async function updateMe(changes: ProfileChanges): Promise<User> {

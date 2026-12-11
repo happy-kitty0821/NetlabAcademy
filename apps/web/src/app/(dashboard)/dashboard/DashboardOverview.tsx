@@ -16,15 +16,16 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Award, BookOpen, CalendarClock, ChevronRight, ClipboardList, FileQuestion, FlaskConical,
-  Inbox, Plus, Shapes, UserCog, Users, type LucideIcon,
+  AlertTriangle, ArrowRight, ArrowUpRight, Award, BookOpen, CalendarClock, ChevronRight, ClipboardList, FileQuestion,
+  FlaskConical, Inbox, KeyRound, Network, Plus, Shapes, UserCog, Users, type LucideIcon,
 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { StateChip } from "@/components/courses/assignments/StateChip";
 import { useAuth } from "@/lib/auth-context";
 import { assignmentHref, dueRelative, formatDue } from "@/lib/assignments-api";
 import { courseHue } from "@/lib/courses-api";
-import { getDashboard, type Dashboard, type ExamItem, type ReviewItem } from "@/lib/dashboard-api";
+import { getDashboard, type Dashboard, type ExamItem, type ReviewItem, type TodoItem } from "@/lib/dashboard-api";
 import { examHref, minutesText, plural } from "@/lib/exams-api";
 import { listLabs, type LabSummary } from "@/lib/lab-api";
 import { useNotifications } from "@/lib/notifications-context";
@@ -52,8 +53,14 @@ export function DashboardOverview() {
   const role = data?.role ?? user?.role;
   const teaches = !!data && (data.to_review.length > 0 || data.upcoming.length > 0);
 
+  // The most urgent thing gets a card of its own; the list below has the rest.
+  const nextUp = role === "student" ? data?.todo[0] : undefined;
+  const reviewNext = role !== "student" ? data?.to_review[0] : undefined;
+
   return (
     <>
+      <Greeting data={data} role={role} />
+
       {dataError && (
         <p role="alert" className="rounded-md border border-danger bg-danger/5 px-3 py-2 text-sm text-danger">
           Couldn&apos;t load your courses and assignments. Is the API server running?
@@ -64,7 +71,9 @@ export function DashboardOverview() {
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
-          {role === "student" && <TodoCard data={data} />}
+          {nextUp && <NextUp item={nextUp} />}
+          {reviewNext && <ReviewNext item={reviewNext} total={data?.to_review_count ?? 0} />}
+          {role === "student" && <TodoCard data={data} skip={nextUp?.id} />}
           {role === "student" && !!data?.exams.length && <ExamsCard exams={data.exams} />}
           {role === "instructor" && <ReviewCard data={data} />}
           {role === "instructor" && <UpcomingCard data={data} />}
@@ -88,9 +97,142 @@ interface Tile {
   label: string;
   value?: number;
   icon: LucideIcon;
+  /** Text colour and the matching tint behind the icon. */
   color: string;
   note?: ReactNode;
   href?: string;
+}
+
+const TINT: Record<string, string> = {
+  "text-accent": "bg-accent-subtle",
+  "text-ok": "bg-ok/10",
+  "text-warn": "bg-warn/10",
+  "text-danger": "bg-danger/10",
+};
+
+// ── Greeting ─────────────────────────────────────────────────────────────────
+
+function partOfDay(): string {
+  const h = new Date().getHours();
+  return h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
+
+function Greeting({ data, role }: { data: Dashboard | null; role?: string }) {
+  const { user } = useAuth();
+  const [hello, setHello] = useState("Welcome back");
+  // The time of day is the browser's: worked out after the first render.
+  useEffect(() => setHello(partOfDay()), []);
+  const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  const missing = data?.todo.filter((t) => t.state === "missing").length ?? 0;
+  const week = Date.now() + 7 * 86_400_000;
+  const dueSoon = data?.todo.filter((t) => t.due_at && new Date(t.due_at).getTime() >= Date.now()
+    && new Date(t.due_at).getTime() < week).length ?? 0;
+  const summary = !data ? "" : role === "student"
+    ? [dueSoon ? `${dueSoon} due this week` : "Nothing due this week", missing ? `${missing} missing` : ""]
+        .filter(Boolean).join(" · ")
+    : role === "instructor"
+      ? data.to_review_count ? `${data.to_review_count} turned in, waiting for review` : "Nothing waiting for review"
+      : data.stats ? `${data.stats.users} accounts, ${data.stats.courses} active courses` : "";
+
+  return (
+    <section className="flex flex-col gap-4 rounded-xl border border-line bg-panel px-5 py-5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-xs font-medium uppercase tracking-wide text-fg-subtle">{today}</p>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-fg">
+          {hello}{user?.first_name ? `, ${user.first_name}` : ""}
+        </h1>
+        <p className="mt-1 min-h-5 text-sm text-fg-muted">
+          {summary || "What needs your attention next."}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-wrap gap-2">
+        {role === "student" && (
+          <Button as="a" variant="secondary" href="/courses/join" data-ripple>
+            <KeyRound size={14} aria-hidden="true" /> Join a course
+          </Button>
+        )}
+        {role !== "student" && (
+          <Button as="a" variant="secondary" href="/courses" data-ripple>
+            <BookOpen size={14} aria-hidden="true" /> Courses
+          </Button>
+        )}
+        <Button as="a" href="/labs/workspace?new=1" data-ripple>
+          <Plus size={14} aria-hidden="true" /> New lab
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+// ── Spotlight ────────────────────────────────────────────────────────────────
+
+/** Days, hours or minutes until (or since) a time, as a short figure. */
+function countdown(iso: string): { value: string; unit: string; past: boolean } {
+  const ms = new Date(iso).getTime() - Date.now();
+  const past = ms < 0;
+  const mins = Math.abs(ms) / 60_000;
+  if (mins < 90) return { value: String(Math.max(1, Math.round(mins))), unit: "min", past };
+  const hours = mins / 60;
+  if (hours < 36) return { value: String(Math.round(hours)), unit: Math.round(hours) === 1 ? "hour" : "hours", past };
+  const days = Math.round(hours / 24);
+  return { value: String(days), unit: days === 1 ? "day" : "days", past };
+}
+
+function NextUp({ item }: { item: TodoItem }) {
+  const hue = courseHue(item.course.id);
+  const left = item.due_at ? countdown(item.due_at) : null;
+  const urgent = left && (left.past || left.unit !== "days");
+  return (
+    <section aria-labelledby="next-up" className="relative overflow-hidden rounded-xl border border-line bg-panel">
+      <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1.5" style={{ background: `hsl(${hue} 65% 50%)` }} />
+      <div className="flex flex-col gap-4 py-4 pl-6 pr-5 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
+          <p id="next-up" className="text-[11px] font-semibold uppercase tracking-wide text-accent">Next up</p>
+          <h2 className="mt-1 truncate text-lg font-semibold text-fg">{item.title}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-fg-muted">
+            <CourseTag {...item.course} />
+            <span>{item.points} pts</span>
+            {item.due_at && <><span aria-hidden="true">·</span><span>{formatDue(item.due_at)}</span></>}
+            <StateChip state={item.state} />
+          </div>
+        </div>
+        {left && (
+          <div className={"shrink-0 text-center sm:px-4 " + (urgent ? "text-danger" : "text-fg")}>
+            <p className="text-3xl font-semibold leading-none tabular-nums">{left.value}</p>
+            <p className="mt-1 text-[11px] text-fg-muted">{left.unit} {left.past ? "overdue" : "left"}</p>
+          </div>
+        )}
+        <Button as="a" href={assignmentHref(item.course.id, item.id)} data-ripple className="shrink-0">
+          Open <ArrowRight size={14} aria-hidden="true" />
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function ReviewNext({ item, total }: { item: ReviewItem; total: number }) {
+  return (
+    <section aria-labelledby="review-next" className="relative overflow-hidden rounded-xl border border-line bg-panel">
+      <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1.5 bg-ok" />
+      <div className="flex flex-col gap-4 py-4 pl-6 pr-5 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1">
+          <p id="review-next" className="text-[11px] font-semibold uppercase tracking-wide text-ok">Ready to grade</p>
+          <h2 className="mt-1 truncate text-lg font-semibold text-fg">{item.title}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-fg-muted">
+            <CourseTag {...item.course} />
+            {item.oldest_turned_in_at && <span>oldest turned in {timeAgo(item.oldest_turned_in_at)}</span>}
+          </div>
+        </div>
+        <div className="shrink-0 text-center sm:px-4">
+          <p className="text-3xl font-semibold leading-none tabular-nums text-fg">{item.turned_in}</p>
+          <p className="mt-1 text-[11px] text-fg-muted">of {total} to review</p>
+        </div>
+        <Button as="a" href={assignmentHref(item.course.id, item.id)} data-ripple className="shrink-0">
+          Review <ArrowRight size={14} aria-hidden="true" />
+        </Button>
+      </div>
+    </section>
+  );
 }
 
 function Tiles({ data, labs, role }: { data: Dashboard | null; labs: LabSummary[] | null; role?: string }) {
@@ -101,7 +243,7 @@ function Tiles({ data, labs, role }: { data: Dashboard | null; labs: LabSummary[
       { label: "Active students", value: s?.students, icon: Users, color: "text-accent", href: "/admin/users?role=student" },
       { label: "Instructors", value: s?.instructors, icon: UserCog, color: "text-ok", href: "/admin/users?role=instructor" },
       { label: "Active courses", value: s?.courses, icon: BookOpen, color: "text-warn", href: "/admin/courses" },
-      { label: "Work awaiting review", value: s?.awaiting_review, icon: Inbox, color: "text-violet-600" },
+      { label: "Work awaiting review", value: s?.awaiting_review, icon: Inbox, color: "text-danger" },
     ] : role === "instructor" ? [
       { label: "Turned in, to review", value: data?.to_review_count, icon: Inbox, color: "text-ok" },
       { label: "Courses you teach", value: data?.courses.filter((c) => c.teaching).length, icon: BookOpen, color: "text-accent", href: "/courses" },
@@ -119,21 +261,26 @@ function Tiles({ data, labs, role }: { data: Dashboard | null; labs: LabSummary[
     <div className={"grid grid-cols-1 gap-3 sm:grid-cols-2 " + (tiles.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
       {tiles.map(({ label, value, icon: Icon, color, note, href }) => {
         const body = (
-          <CardBody className="flex items-center gap-3 py-4">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-overlay" aria-hidden="true">
-              <Icon size={16} className={color} />
+          <CardBody className="flex items-start gap-3.5 py-4">
+            <div className={"flex size-10 shrink-0 items-center justify-center rounded-xl " + (TINT[color] ?? "bg-overlay")}
+              aria-hidden="true">
+              <Icon size={18} className={color} />
             </div>
-            <div className="min-w-0">
-              <p className="text-xl font-semibold leading-none text-fg">
-                {value ?? <span className="inline-block h-5 w-8 animate-pulse rounded bg-overlay align-middle" />}
+            <div className="min-w-0 flex-1">
+              <p className="text-2xl font-semibold leading-none tracking-tight text-fg tabular-nums">
+                {value ?? <span className="inline-block h-6 w-10 animate-pulse rounded bg-overlay align-middle" />}
               </p>
-              <p className="mt-0.5 truncate text-xs text-fg-muted">{label}{note && <> · {note}</>}</p>
+              <p className="mt-1.5 truncate text-xs text-fg-muted">{label}{note && <> · {note}</>}</p>
             </div>
+            {href && (
+              <ArrowUpRight size={15} aria-hidden="true"
+                className="shrink-0 text-fg-subtle transition-colors group-hover:text-accent" />
+            )}
           </CardBody>
         );
         return (
-          <Card key={label} className={href ? "transition-colors hover:border-accent" : undefined}>
-            {href ? <Link href={href} className="block">{body}</Link> : body}
+          <Card key={label} className={href ? "group transition-[border-color,box-shadow] hover:border-accent hover:shadow-md" : undefined}>
+            {href ? <Link href={href} className="block rounded-[inherit] focus-visible:outline-2 focus-visible:outline-accent">{body}</Link> : body}
           </Card>
         );
       })}
@@ -190,11 +337,20 @@ function CourseTag({ code, name }: { code: string; name: string }) {
 
 function Due({ iso }: { iso: string | null }) {
   if (!iso) return <span>No due date</span>;
-  const past = new Date(iso).getTime() < Date.now();
+  const ms = new Date(iso).getTime() - Date.now();
+  const tone = ms < 0 ? "font-medium text-danger" : ms < 2 * 86_400_000 ? "font-medium text-warn" : undefined;
   return (
-    <span title={formatDue(iso)} className={past ? "text-danger" : undefined}>
-      {past ? "Was due" : "Due"} {dueRelative(iso)}
+    <span title={formatDue(iso)} className={tone}>
+      {ms < 0 ? "Was due" : "Due"} {dueRelative(iso)}
     </span>
+  );
+}
+
+/** A thin bar in the course's colour, at the start of a row. */
+function CourseBar({ id }: { id: string }) {
+  return (
+    <span aria-hidden="true" className="h-9 w-1 shrink-0 rounded-full"
+      style={{ background: `hsl(${courseHue(id)} 65% 50%)` }} />
   );
 }
 
@@ -211,10 +367,12 @@ function Row({ href, children }: { href: string; children: ReactNode }) {
 
 // ── Students ─────────────────────────────────────────────────────────────────
 
-function TodoCard({ data }: { data: Dashboard | null }) {
+function TodoCard({ data, skip }: { data: Dashboard | null; skip?: string }) {
+  const rest = data?.todo.filter((t) => t.id !== skip) ?? [];
+  if (data && skip && rest.length === 0) return null;
   return (
-    <Section title="To do" icon={ClipboardList} count={data?.todo_count}>
-      {!data ? <Loading /> : data.todo.length === 0 ? (
+    <Section title={skip ? "Also to do" : "To do"} icon={ClipboardList} count={skip ? rest.length : data?.todo_count}>
+      {!data ? <Loading /> : rest.length === 0 ? (
         <Empty icon={ClipboardList}>
           {data.courses.length
             ? "Nothing due. New assignments from your courses show up here."
@@ -222,8 +380,9 @@ function TodoCard({ data }: { data: Dashboard | null }) {
         </Empty>
       ) : (
         <ul className="divide-y divide-line">
-          {data.todo.map((t) => (
+          {rest.map((t) => (
             <Row key={t.id} href={assignmentHref(t.course.id, t.id)}>
+              <CourseBar id={t.course.id} />
               <div className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-fg group-hover:text-accent">{t.title}</span>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-fg-muted">
@@ -288,8 +447,16 @@ function GradesCard({ data }: { data: Dashboard | null }) {
                 <span className="block truncate text-sm font-medium text-fg group-hover:text-accent">{g.title}</span>
                 <span className="text-[11px] text-fg-muted">{g.course.code || g.course.name} · {timeAgo(g.returned_at)}</span>
               </div>
-              <span className="shrink-0 text-sm font-semibold tabular-nums text-fg">
-                {g.grade !== null ? `${g.grade}/${g.points}` : "—"}
+              <span className="flex w-16 shrink-0 flex-col items-end gap-1">
+                <span className="text-sm font-semibold tabular-nums text-fg">
+                  {g.grade !== null ? `${g.grade}/${g.points}` : "—"}
+                </span>
+                {g.grade !== null && g.points > 0 && (
+                  <span aria-hidden="true" className="h-1 w-full overflow-hidden rounded-full bg-overlay">
+                    <span className="block h-full rounded-full bg-ok"
+                      style={{ width: `${Math.min(100, Math.round((g.grade / g.points) * 100))}%` }} />
+                  </span>
+                )}
               </span>
             </Row>
           ))}
@@ -323,6 +490,7 @@ function ReviewCard({ data }: { data: Dashboard | null }) {
         <ul className="divide-y divide-line">
           {data.to_review.map((r) => (
             <Row key={r.id} href={assignmentHref(r.course.id, r.id)}>
+              <CourseBar id={r.course.id} />
               <div className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-fg group-hover:text-accent">{r.title}</span>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-fg-muted">
@@ -350,6 +518,7 @@ function UpcomingCard({ data }: { data: Dashboard | null }) {
         <ul className="divide-y divide-line">
           {data.upcoming.map((u) => (
             <Row key={u.id} href={assignmentHref(u.course.id, u.id)}>
+              <CourseBar id={u.course.id} />
               <div className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-fg group-hover:text-accent">{u.title}</span>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-fg-muted">
@@ -426,8 +595,11 @@ function CoursesCard({ data, role }: { data: Dashboard | null; role?: string }) 
         <ul className="divide-y divide-line">
           {data.courses.slice(0, 6).map((c) => (
             <Row key={c.id} href={`/courses/${c.id}`}>
-              <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full"
-                style={{ background: `hsl(${courseHue(c.id)} 65% 50%)` }} />
+              <span aria-hidden="true"
+                className="flex size-9 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold uppercase"
+                style={{ background: `hsl(${courseHue(c.id)} 45% 93%)`, color: `hsl(${courseHue(c.id)} 60% 35%)` }}>
+                {(c.code || c.name).replace(/[^A-Za-z0-9]/g, "").slice(0, 3)}
+              </span>
               <div className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-fg group-hover:text-accent">{c.name}</span>
                 <span className="text-[11px] text-fg-muted">
@@ -452,15 +624,21 @@ function RecentLabs({ labs, error }: { labs: LabSummary[] | null; error: boolean
       ) : labs === null ? <Loading /> : labs.length === 0 ? (
         <Empty icon={Shapes}>No saved labs yet. Build a topology in the workspace and save it.</Empty>
       ) : (
-        <ul role="list" className="divide-y divide-line">
-          {labs.slice(0, 5).map((lab) => (
-            <li key={lab.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-              <Link href={`/labs/workspace?lab=${lab.id}`} className="truncate font-medium text-fg hover:text-accent">
-                {lab.name}
+        <ul role="list" className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {labs.slice(0, 6).map((lab) => (
+            <li key={lab.id}>
+              <Link href={`/labs/workspace?lab=${lab.id}`} data-ripple
+                className="group flex items-center gap-3 rounded-lg border border-line px-3 py-2.5 transition-colors hover:border-accent hover:bg-overlay">
+                <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-subtle">
+                  <Network size={16} className="text-accent" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-fg group-hover:text-accent">{lab.name}</span>
+                  <span className="block text-[11px] text-fg-subtle">
+                    {lab.device_count} {lab.device_count === 1 ? "device" : "devices"} · {timeAgo(lab.updated_at)}
+                  </span>
+                </span>
               </Link>
-              <span className="shrink-0 text-xs text-fg-subtle">
-                {lab.device_count} devices · {timeAgo(lab.updated_at)}
-              </span>
             </li>
           ))}
         </ul>

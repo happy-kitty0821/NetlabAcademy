@@ -38,6 +38,7 @@
   /* Topology canvas */
   --canvas-bg:       #ffffff;
   --canvas-grid:     #e8ecf0;
+  --canvas-grid-major: #d4dae1;
   --canvas-node:     #ffffff;
   --canvas-link:     #0969da;
   --canvas-active:   #0969da;

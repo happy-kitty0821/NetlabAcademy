@@ -5,10 +5,10 @@
  * (students).  Instructors create courses here; students join with a code.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, KeyRound, Plus, Settings2 } from "lucide-react";
+import { BookOpen, KeyRound, Plus, Search, Settings2, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/lib/auth-context";
 import { listCourses, type Course, type CourseStatus } from "@/lib/courses-api";
@@ -23,6 +23,7 @@ export function CoursesHome() {
   const [courses, setCourses] = useState<Course[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"create" | "join" | null>(null);
+  const [query, setQuery] = useState("");
 
   const isStudent = user?.role === "student";
   const isAdmin = user?.role === "admin";
@@ -38,16 +39,35 @@ export function CoursesHome() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const shown = (courses ?? []).filter((c) => c.status === tab);
+  const inTab = useMemo(() => (courses ?? []).filter((c) => c.status === tab), [courses, tab]);
+  const q = query.trim().toLowerCase();
+  const shown = q
+    ? inTab.filter((c) => [c.name, c.code, c.description, c.instructor.full_name].some((s) => s?.toLowerCase().includes(q)))
+    : inTab;
   const archivedCount = (courses ?? []).filter((c) => c.status === "archived").length;
+  const active = (courses ?? []).filter((c) => c.status === "active");
+  const students = active.reduce((n, c) => n + (c.can_manage ? c.student_count : 0), 0);
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-fg">Courses</h1>
-          <p className="mt-1 text-sm text-fg-muted">
-            {isStudent ? "Courses you're enrolled in." : "Courses you teach, their students and join codes."}
+          <h1 className="text-2xl font-semibold tracking-tight text-fg">Courses</h1>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
+            {courses === null ? (isStudent ? "Courses you're enrolled in." : "Courses you teach, their students and join codes.") : (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  <BookOpen size={14} className="text-accent" aria-hidden="true" />
+                  {active.length} active {active.length === 1 ? "course" : "courses"}
+                </span>
+                {!isStudent && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Users size={14} className="text-ok" aria-hidden="true" />
+                    {students} {students === 1 ? "student" : "students"}
+                  </span>
+                )}
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -68,6 +88,21 @@ export function CoursesHome() {
         </div>
       </div>
 
+      {(courses?.length ?? 0) > 0 && (
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="relative min-w-0 flex-1 sm:max-w-xs">
+          <span className="sr-only">Search courses</span>
+          <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" />
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by name, code or instructor"
+            className="w-full rounded-md border border-line bg-panel py-2 pl-9 pr-8 text-sm text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent" />
+          {query && (
+            <button type="button" aria-label="Clear the search" onClick={() => setQuery("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-subtle hover:text-fg">
+              <X size={13} />
+            </button>
+          )}
+        </label>
       {(archivedCount > 0 || tab === "archived") && (
         <div role="tablist" aria-label="Course status" className="inline-flex rounded-lg border border-line bg-overlay p-0.5">
           {(["active", "archived"] as const).map((t) => (
@@ -79,6 +114,8 @@ export function CoursesHome() {
           ))}
         </div>
       )}
+      </div>
+      )}
 
       {error ? (
         <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-4 py-6 text-center text-sm text-danger">
@@ -86,8 +123,13 @@ export function CoursesHome() {
         </div>
       ) : courses === null ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
-          {[0, 1, 2].map((i) => <div key={i} className="h-44 animate-pulse rounded-xl bg-overlay" />)}
+          {[0, 1, 2].map((i) => <div key={i} className="h-56 animate-pulse rounded-xl bg-overlay" />)}
         </div>
+      ) : q && shown.length === 0 && inTab.length > 0 ? (
+        <p className="rounded-xl border border-dashed border-line py-10 text-center text-sm text-fg-muted">
+          No course matches &ldquo;{query.trim()}&rdquo;.{" "}
+          <button type="button" className="text-accent underline" onClick={() => setQuery("")}>Clear the search</button>
+        </p>
       ) : shown.length === 0 ? (
         <EmptyState
           archived={tab === "archived"}
