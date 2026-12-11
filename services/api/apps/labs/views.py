@@ -400,6 +400,32 @@ class SimulationCloudView(SimulationServerServicesView):
                          lambda s: adapter.configure_cloud(s, device_id, request.data))
 
 
+class SimulationGenericView(SimulationServerServicesView):
+    """
+    A generic switch's or router's panel, and the hub's status.
+
+      GET  /api/v1/labs/simulations/<id>/devices/<device_id>/generic/
+           {"kind": "switch" | "router" | "hub", "ports": [...], "settings": {...} | null,
+            "status": {...}}
+      PUT  same URL, body: the settings (simulator_core.generic); the device
+           restarts with them.  400 names a bad field.
+    """
+
+    http_method_names = ["get", "put", "head", "options"]
+
+    def get(self, request, session_id: str, device_id: str):
+        return self._run(session_id, device_id, lambda s: adapter.get_generic(s, device_id))
+
+    def put(self, request, session_id: str, device_id: str):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"error": {"code": "invalid", "message": "Expected a JSON object."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return self._run(session_id, device_id,
+                         lambda s: adapter.configure_generic(s, device_id, request.data))
+
+
 class SimulationPhoneView(APIView):
     """
     POST /api/v1/labs/simulations/<id>/devices/<device_id>/phone/

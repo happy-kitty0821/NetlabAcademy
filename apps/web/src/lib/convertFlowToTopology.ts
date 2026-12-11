@@ -30,7 +30,7 @@ import type {
   TopologyLink,
 } from "./simulation-api";
 import type { DeviceNode } from "./deviceTypes";
-import { DEFAULT_DEVICE_CATALOG, templatePortNames } from "./deviceTypes";
+import { DEFAULT_DEVICE_CATALOG, nodeTemplate, templatePortNames } from "./deviceTypes";
 import { cablePorts, normalizeEdges, type CableData } from "./edgeLabels";
 
 export type { DeviceNode };
@@ -68,8 +68,8 @@ function generateInterfacesFromTemplate(
     ? DEFAULT_DEVICE_CATALOG.find((e) => e.id === catalogId)
     : undefined;
 
-  if (entry?.interfaceTemplate) {
-    const t = entry.interfaceTemplate;
+  const t = nodeTemplate(entry, node.data);
+  if (t) {
     const names = templatePortNames(t);
     const count = Math.max(portCount, model === "host" ? 1 : 2);
     return Array.from({ length: count }, (_, i) => {
@@ -169,6 +169,7 @@ export function convertFlowToTopology(
         interfaces,
         ...(data.config ? { config: data.config } : {}),
         ...(data.dhcp ? { dhcp: true } : {}),
+        ...(data.catalogId === "generic-hub" && data.ports ? { ports: data.ports } : {}),
       };
     }
 

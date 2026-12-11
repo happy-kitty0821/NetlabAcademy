@@ -260,7 +260,46 @@ INTERFACE_CATALOG: dict[str, _InterfaceTemplateSpec] = {
         ],
         "is_phone": True,
     },
+    # Vendor-neutral devices (simulator_core.generic): no console, a
+    # settings panel in the web app.  Ports are ethernet1, ethernet2 ...
+    # A generic managed switch: 24 gigabit ports, Layer 3 capable.
+    "generic-switch": {
+        "count": 24,
+        "port_type": "Ethernet",
+        "prefix": "ethernet",
+        "start_index": 1,
+        "speed_kbps": 1_000_000,
+        "stp_cost": 4,
+        "supports_svi": True,
+        "supports_l3_routing": True,
+        "stp_mode": "rapid-pvst",
+        "platform": "GENERIC_SW",
+    },
+    # A generic router: three gigabit ports.
+    "generic-router": {
+        "count": 3,
+        "port_type": "Ethernet",
+        "prefix": "ethernet",
+        "start_index": 1,
+        "speed_kbps": 1_000_000,
+        "stp_cost": 4,
+        "platform": "GENERIC_RT",
+    },
+    # An Ethernet hub (simulator_core.devices.hub): repeats every frame.
+    # The node's "ports" (4, 8 or 16) sets its size; 8 by default.
+    "generic-hub": {
+        "count": 8,
+        "port_type": "Ethernet",
+        "prefix": "ethernet",
+        "start_index": 1,
+        "speed_kbps": 100_000,
+        "stp_cost": 19,
+        "is_hub": True,
+    },
 }
+
+#: The port counts a hub comes in.
+HUB_PORTS = (4, 8, 16)
 
 
 def _port_names(group: _InterfaceTemplateSpec) -> list[str]:
@@ -386,11 +425,25 @@ def build_device(node: dict[str, Any]) -> Device:
         if model != DeviceModel.HOST:
             raise ConfigurationError(f"Node {node_id!r}: an IP phone is a host device.")
         device.is_phone = True
+    template = INTERFACE_CATALOG.get(catalog_id or "")
+    if template is not None and template.get("is_hub"):
+        if model != DeviceModel.HOST:
+            raise ConfigurationError(f"Node {node_id!r}: a hub is a host device.")
+        device.is_hub = True
+        ports = node.get("ports", template["count"])
+        if ports not in HUB_PORTS:
+            raise ConfigurationError(f"Node {node_id!r}: a hub has 4, 8 or 16 ports.")
+        template = {**template, "count": ports}
+    if template is not None and template.get("platform") in ("GENERIC_SW", "GENERIC_RT"):
+        wanted = DeviceModel.SWITCH if template["platform"] == "GENERIC_SW" else DeviceModel.ROUTER
+        if model != wanted:
+            raise ConfigurationError(f"Node {node_id!r}: a generic {wanted.value} must have "
+                                     f"model {wanted.value!r}.")
     original_interfaces = node.get("interfaces", [])
-    if catalog_id and catalog_id in INTERFACE_CATALOG:
+    if template is not None:
         iface_list = _generate_interfaces_from_catalog(
             node_id=str(node_id),
-            template=INTERFACE_CATALOG[catalog_id],
+            template=template,
             original_interfaces=original_interfaces,
         )
     else:
@@ -748,6 +801,7 @@ def _boot_devices(session: SimulationSession) -> None:
     startup-config, VLANs, configuration register, server services), then
     let PCs that used DHCP ask for an address.
     """
+    from simulator_core import generic
     from simulator_core.startup import apply_lab_state, renew_dhcp_clients
     sim = session.simulation
     session.config_errors = {}
@@ -756,8 +810,10 @@ def _boot_devices(session: SimulationSession) -> None:
         node_id = str(node.get("id"))
         if node_id not in sim.topology.devices:
             continue
-        if node.get("config"):
-            errors = apply_lab_state(sim, node_id, node["config"])
+        device = sim.topology.devices[node_id]
+        if node.get("config") or generic.is_generic(device):
+            # A generic device always boots from settings (factory ones if none).
+            errors = apply_lab_state(sim, node_id, node.get("config") or {})
             if errors:
                 session.config_errors[node_id] = errors
         device = sim.topology.devices[node_id]
@@ -889,6 +945,40 @@ def configure_cloud(session: SimulationSession, device_id: str,
     cloud.configure(data, bounce=True)
     session.simulation.run()
     return cloud.config()
+
+
+# ---------------------------------------------------------------------------
+# Generic switch and router: their settings panel; the hub's status
+# ---------------------------------------------------------------------------
+
+def _generic_kind(session: SimulationSession, device_id: str) -> str:
+    from simulator_core import generic
+    device = session.simulation.topology.devices.get(device_id)
+    kind = generic.kind_of(device) if device is not None else None
+    if kind is None:
+        raise KeyError(f"Device {device_id!r} is not a generic switch, router or hub.")
+    return kind
+
+
+def get_generic(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """{"kind", "ports", "settings", "status"} (a hub has no settings)."""
+    from simulator_core import generic
+    kind = _generic_kind(session, device_id)
+    device = session.simulation.topology.devices[device_id]
+    return {"kind": kind, "ports": generic.ports(device),
+            "settings": generic.settings_of(device) if kind != "hub" else None,
+            "status": generic.status(session.simulation, device_id)}
+
+
+def configure_generic(session: SimulationSession, device_id: str,
+                      data: dict[str, Any]) -> dict[str, Any]:
+    """Apply the panel's settings (ValueError names a bad field)."""
+    from simulator_core import generic
+    if _generic_kind(session, device_id) == "hub":
+        raise ValueError("A hub has no settings.")
+    errors = generic.apply(session.simulation, device_id, data)
+    session.cli_sessions.pop(device_id, None)
+    return {**get_generic(session, device_id), "errors": errors}
 
 
 # ---------------------------------------------------------------------------
@@ -1114,6 +1204,8 @@ def update_live_device(session: SimulationSession, device_id: str,
         if getattr(device, "is_cloud", False):
             raise ValueError("The Internet cloud has an ISP address on every port: set them "
                              "in its own panel.")
+        if getattr(device, "is_hub", False):
+            raise ValueError("A hub has no address.")
         if not isinstance(addressing, dict):
             raise ValueError("addressing must be an object.")
         host = sim.get_host(device_id)
@@ -1269,10 +1361,12 @@ def add_live_device(session: SimulationSession, node: dict[str, Any]) -> dict[st
     it starts with factory settings, or with what the node kept ("config"),
     and has no cables yet.  The session document gains the node.
     """
+    from simulator_core import generic
     from simulator_core.startup import apply_lab_state
     device = build_device(node)
     session.simulation.add_device(device)
-    errors = apply_lab_state(session.simulation, device.id, node["config"]) if node.get("config") else []
+    errors = (apply_lab_state(session.simulation, device.id, node.get("config") or {})
+              if node.get("config") or generic.is_generic(device) else [])
     session.topology_doc.setdefault("nodes", []).append(dict(node))
     return {"id": device.id, "config_errors": errors}
 
@@ -1472,6 +1566,11 @@ def get_or_create_cli_session(session: SimulationSession, device_id: str):
     """
     if device_id not in session.simulation.topology.devices:
         raise KeyError(f"Device {device_id!r} not found in simulation.")
+    from simulator_core import generic
+    kind = generic.kind_of(session.simulation.topology.devices[device_id])
+    if kind is not None:
+        raise KeyError(f"The {kind} has no console: use its panel." if kind != "hub"
+                       else "A hub has no console.")
 
     if device_id not in session.cli_sessions:
         from simulator_core.cli import CLISession

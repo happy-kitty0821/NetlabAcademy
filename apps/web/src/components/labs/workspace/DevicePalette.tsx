@@ -9,6 +9,7 @@ const CATEGORIES = [
   { label: "End Devices", ids: ["cisco-pc", "cisco-laptop", "cisco-server", "cisco-cucm", "ip-phone"] },
   { label: "Switches",    ids: ["cisco-2960", "cisco-9300", "cisco-9500"] },
   { label: "Routers",     ids: ["cisco-2911", "cisco-isr4331", "cisco-asr1001x"] },
+  { label: "Generic",     ids: ["generic-switch", "generic-router", "generic-hub"] },
   { label: "WAN",         ids: ["internet-cloud"] },
 ];
 

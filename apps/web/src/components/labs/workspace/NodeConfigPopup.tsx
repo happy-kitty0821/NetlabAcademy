@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, X } from "lucide-react";
-import type { DeviceNode, DeviceNodeData } from "@/lib/deviceTypes";
+import { HUB_PORTS, isGenericDevice, type DeviceNode, type DeviceNodeData } from "@/lib/deviceTypes";
 import type { LiveDevice } from "@/lib/simulation-api";
 
 function validateAddress(ip: string): string {
@@ -32,11 +32,13 @@ const INPUT = "w-full rounded-md border bg-panel px-2.5 py-1.5 font-mono text-[1
  * While the lab runs, the dialog opens with the device's live values and
  * Save applies the change to the running device too.
  */
-export function NodeConfigPopup({ node, live, running = false, onSave, onClose }: {
+export function NodeConfigPopup({ node, live, running = false, onSave, onClose, minPorts = 0 }: {
   node: DeviceNode;
   /** The running device's live state (address it has now, DHCP or not). */
   live?: LiveDevice;
   running?: boolean;
+  /** A hub: the highest port number with a cable (it can't shrink below it). */
+  minPorts?: number;
   onSave: (id: string, patch: Partial<DeviceNodeData>) => void;
   onClose: () => void;
 }) {
@@ -52,7 +54,9 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
   const [ipErr,    setIpErr]    = useState("");
   const isPhone = node.data.catalogId === "ip-phone";
   const isCloud = node.data.catalogId === "internet-cloud";
-  const isHost = node.data.model === "host" && !isPhone && !isCloud;
+  const isHub = node.data.catalogId === "generic-hub";
+  const isHost = node.data.model === "host" && !isPhone && !isCloud && !isHub;
+  const [ports, setPorts] = useState<number>(node.data.ports ?? 8);
   const first  = useRef<HTMLInputElement>(null);
   const ids    = useId();
 
@@ -67,6 +71,10 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
   function save() {
     if (invalid) return;
     const name = hostname.trim() || String(node.data.hostname);
+    if (isHub) {
+      onSave(node.id, running ? { hostname: name } : { hostname: name, ports });
+      return;
+    }
     if (!isHost) {
       onSave(node.id, { hostname: name });
       return;
@@ -80,6 +88,8 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
 
   const model = node.data.catalogId === "cisco-server" ? "Server"
     : node.data.catalogId === "cisco-cucm" ? "CUCM" : isPhone ? "IP Phone" : isCloud ? "Internet (simulated ISP)"
+    : isHub ? "Hub" : node.data.catalogId === "generic-switch" ? "Generic Switch"
+    : node.data.catalogId === "generic-router" ? "Generic Router"
     : isHost ? "PC / Host" : (node.data.catalogId === "cisco-9500" || node.data.catalogId === "cisco-9300") ? "Multilayer Switch"
     : node.data.model === "switch" ? "Switch" : "Router";
 
@@ -143,6 +153,22 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose }
                   placeholder="192.168.1.100" className={INPUT + (dnsErr ? " border-danger" : " border-line")} />
               </Field>
             </>
+          )}
+          {isHub && (
+            <Field id={`${ids}-ports`} label="Ports"
+              hint={running ? "Stop the lab to change the number of ports." : minPorts > 4
+                ? `ethernet${minPorts} has a cable: remove it to choose fewer ports.` : undefined}>
+              <select id={`${ids}-ports`} value={ports} disabled={running}
+                onChange={(e) => setPorts(Number(e.target.value))} className={INPUT + " border-line"}>
+                {HUB_PORTS.map((n) => <option key={n} value={n} disabled={n < minPorts}>{n} ports</option>)}
+              </select>
+            </Field>
+          )}
+          {isGenericDevice(node.data.catalogId) && !isHub && (
+            <p className="text-[11px] leading-relaxed text-fg-subtle">
+              A vendor-neutral device with no console: start the lab, then open its Settings from the
+              inspector.
+            </p>
           )}
           {isPhone && (
             <p className="text-[11px] leading-relaxed text-fg-subtle">

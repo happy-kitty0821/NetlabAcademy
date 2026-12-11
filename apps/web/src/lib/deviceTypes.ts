@@ -40,6 +40,25 @@ export function templatePortNames(t: InterfaceTemplate): string[] {
   );
 }
 
+/** The port counts a hub comes in (the node's ``ports``; 8 unless chosen). */
+export const HUB_PORTS = [4, 8, 16] as const;
+export const GENERIC_IDS = ["generic-switch", "generic-router", "generic-hub"] as const;
+
+/** A generic (vendor-neutral) device or the hub: a panel instead of a console. */
+export function isGenericDevice(catalogId: string | undefined): boolean {
+  return (GENERIC_IDS as readonly string[]).includes(catalogId ?? "");
+}
+
+/** The node's port template: a hub's has the port count chosen for it. */
+export function nodeTemplate(entry: DeviceCatalogEntry | undefined, data: { ports?: number } | undefined):
+  InterfaceTemplate | undefined {
+  const t = entry?.interfaceTemplate;
+  if (t && entry?.id === "generic-hub" && data?.ports && (HUB_PORTS as readonly number[]).includes(data.ports)) {
+    return { ...t, count: data.ports };
+  }
+  return t;
+}
+
 export interface DeviceCatalogEntry {
   /** Unique key, e.g. "cisco-pc", "cisco-2960", "cisco-9300", "cisco-isr4331" */
   id: string;
@@ -50,7 +69,7 @@ export interface DeviceCatalogEntry {
   /** Simulator model type */
   model: "host" | "switch" | "router";
   /** Icon identifier */
-  icon: "pc" | "laptop" | "server" | "cucm" | "phone" | "cloud" | "switch-l2" | "switch-l3" | "router";
+  icon: "pc" | "laptop" | "server" | "cucm" | "phone" | "cloud" | "switch-l2" | "switch-l3" | "router" | "hub";
   /** Whether the simulator supports this device type */
   simulated: boolean;
   /** Short description shown on hover */
@@ -71,6 +90,8 @@ export interface DeviceNodeData extends Record<string, unknown> {
   dns?: string;
   /** A PC that got its address by DHCP: it asks again when the lab starts. */
   dhcp?: boolean;
+  /** A hub's port count (4, 8 or 16). */
+  ports?: number;
   /**
    * What the device kept from the last run (read on Stop and Save, sent on
    * Start): a router's or switch's startup-config ("write memory"), a
@@ -91,6 +112,8 @@ export interface DeviceSavedState {
   services?: Record<string, unknown>;
   cucm?: Record<string, unknown>;
   cloud?: CloudConfig;
+  /** A generic switch's or router's panel settings (simulator_core.generic). */
+  generic?: Record<string, unknown>;
 }
 
 /** A host on the simulated Internet; ``dns``: it answers DNS queries too. */
@@ -365,6 +388,58 @@ export const DEFAULT_DEVICE_CATALOG: DeviceCatalogEntry[] = [
           stpCost: 2,
         },
       ],
+    },
+  },
+  // Vendor-neutral devices: configured from a panel, not a console.
+  {
+    id: "generic-switch",
+    label: "Generic Switch",
+    modelName: "Generic Managed Switch",
+    model: "switch",
+    icon: "switch-l2",
+    simulated: true,
+    description: "Vendor-neutral managed switch with 24 gigabit ports, set up from a panel: VLANs, trunks, link aggregation (LACP), rapid spanning tree, LLDP, port mirroring, port security, management address and routing.",
+    interfaceTemplate: {
+      count: 24,
+      portType: "Ethernet",
+      prefix: "ethernet",
+      startIndex: 1,
+      speedMbps: 1000,
+      stpCost: 4,
+    },
+  },
+  {
+    id: "generic-router",
+    label: "Generic Router",
+    modelName: "Generic Router",
+    model: "router",
+    icon: "router",
+    simulated: true,
+    description: "Vendor-neutral router with ports ethernet1-3, set up from a panel: addresses or DHCP client, static routes, DHCP server, NAT and port forwarding, OSPF and firewall rules.",
+    interfaceTemplate: {
+      count: 3,
+      portType: "Ethernet",
+      prefix: "ethernet",
+      startIndex: 1,
+      speedMbps: 1000,
+      stpCost: 4,
+    },
+  },
+  {
+    id: "generic-hub",
+    label: "Hub",
+    modelName: "Ethernet Hub",
+    model: "host",
+    icon: "hub",
+    simulated: true,
+    description: "Repeats every frame out of every other port: every device on it sees all the traffic. 4, 8 or 16 ports; no settings.",
+    interfaceTemplate: {
+      count: 8,
+      portType: "Ethernet",
+      prefix: "ethernet",
+      startIndex: 1,
+      speedMbps: 100,
+      stpCost: 19,
     },
   },
 ];

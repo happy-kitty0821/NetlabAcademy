@@ -91,6 +91,9 @@ def _host_class(device):
     if getattr(device, "is_cloud", False):
         from simulator_core.devices.cloud import InternetCloud
         return InternetCloud
+    if getattr(device, "is_hub", False):
+        from simulator_core.devices.hub import Hub
+        return Hub
     return Phone if getattr(device, "is_phone", False) else Host
 
 

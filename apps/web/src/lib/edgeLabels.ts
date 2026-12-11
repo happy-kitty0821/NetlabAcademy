@@ -12,7 +12,7 @@
  */
 
 import type { Edge } from "@xyflow/react";
-import { DEFAULT_DEVICE_CATALOG, templatePortNames, type DeviceNode } from "./deviceTypes";
+import { DEFAULT_DEVICE_CATALOG, nodeTemplate, templatePortNames, type DeviceNode } from "./deviceTypes";
 
 export interface CableData extends Record<string, unknown> {
   ifaceA?: string;   // port on edge.source
@@ -26,7 +26,8 @@ export interface CableData extends Record<string, unknown> {
 export function cablePorts(node: DeviceNode | undefined): string[] {
   if (!node) return [];
   const entry = DEFAULT_DEVICE_CATALOG.find((e) => e.id === node.data.catalogId);
-  if (entry?.interfaceTemplate) return templatePortNames(entry.interfaceTemplate);
+  const template = nodeTemplate(entry, node.data);
+  if (template) return templatePortNames(template);
   return node.data.model === "host" ? ["eth0"] : ["Gi0/0", "Gi0/1", "Gi0/2"];
 }
 
