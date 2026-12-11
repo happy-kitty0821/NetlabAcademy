@@ -10,7 +10,8 @@ server's single interface.
   requests relayed by a router's ``ip helper-address`` (unicast, with
   giaddr picking the pool).  It reuses the IOS DHCP engine in l3/dhcp.py;
   each pool's optional start address and maximum number of users become
-  excluded ranges.
+  excluded ranges, and its optional TFTP server is option 150, where IP
+  phones find their call server (CUCM).
 - DNS answers A-record queries from its records; an unknown name gets
   NXDOMAIN.
 - Syslog stores what routers and switches send to it with ``logging host``.
@@ -132,6 +133,7 @@ class ServerServices:
                 "default_router": str(pool.default_routers[0]) if pool.default_routers else "",
                 "dns_server": str(pool.dns_servers[0]) if pool.dns_servers else "",
                 "domain_name": pool.domain_name,
+                "tftp_server": str(pool.tftp_servers[0]) if pool.tftp_servers else "",
                 "start": str(rng.start) if rng.start else "",
                 "max_users": rng.max_users,
                 "leased": self.dhcp.leased_in(pool),
@@ -205,6 +207,8 @@ def _parse_pools(items: list[dict[str, Any]]) -> tuple[dict[str, DHCPPool], dict
         if router is not None and router not in net:
             raise ValueError(f"{label}: default gateway {router} is not in {net}.")
         dns = _ip(item.get("dns_server"), f"{label} DNS server")
+        # Option 150: where IP phones find their call server (CUCM).
+        tftp = _ip(item.get("tftp_server"), f"{label} TFTP server")
         domain = str(item.get("domain_name") or "").strip().lower()
         if domain and not _NAME_RE.match(domain):
             raise ValueError(f"{label}: {domain!r} is not a valid domain name.")
@@ -227,6 +231,7 @@ def _parse_pools(items: list[dict[str, Any]]) -> tuple[dict[str, DHCPPool], dict
             default_routers=[router] if router else [],
             dns_servers=[dns] if dns else [],
             domain_name=domain,
+            tftp_servers=[tftp] if tftp else [],
         )
         ranges[name] = DHCPPoolRange(start=start, max_users=max_users)
     return pools, ranges

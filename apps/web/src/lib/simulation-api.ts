@@ -227,6 +227,8 @@ export interface DHCPPoolData {
   default_router: string;
   dns_server: string;
   domain_name: string;
+  /** Option 150: where IP phones find their call server (CUCM); "" for none. */
+  tftp_server: string;
   start: string;
   max_users: number | null;
   /** Addresses currently leased from the pool (read only). */

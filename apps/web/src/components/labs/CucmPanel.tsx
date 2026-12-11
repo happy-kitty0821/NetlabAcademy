@@ -225,7 +225,8 @@ function SystemTab({ draft, live, edit }: TabProps) {
       <p className="mb-2 max-w-2xl text-fg-subtle">
         A phone that is not in the database takes the next free number in this range and is added
         to Phones. Turn it off to accept only the phones you add. Phones find this server through
-        DHCP option 150 (<code className="font-mono">option 150 ip {server.address ?? "<this address>"}</code>).
+        DHCP option 150: <code className="font-mono">option 150 ip {server.address ?? "<this address>"}</code> in
+        a router or switch DHCP pool, or this address as the TFTP server of a Server&apos;s DHCP pool.
       </p>
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <label htmlFor={`${ids}-auto`} className="flex cursor-pointer items-center gap-2 pb-1 font-semibold text-fg">
