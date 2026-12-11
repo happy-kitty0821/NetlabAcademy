@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Callable, Optional
+from typing import Callable, Optional, Union
 
 
 
@@ -37,6 +37,12 @@ class Cmd:
     # keyword is the label shown in ? help, e.g. "WORD" or "<0-61440>") and
     # matches any token this predicate accepts.
     arg: Optional[Callable[[str], bool]] = None
+    # Help for the words after this node, position by position (IOS ? at
+    # every step, not just after the keyword): called with the session,
+    # the typed words and the index of the first word after this node; it
+    # returns the choices for the next word as (keyword, help) pairs, with
+    # ("<cr>", "") when the command may end there, or an error message.
+    arg_help: Optional[Callable[["CLISession", list[str], int], "ArgHelp"]] = None
 
     def child(self, keyword: str) -> Optional["Cmd"]:
         """Return the child with the given keyword, or None."""
@@ -158,6 +164,43 @@ def _format_help(cmds: list[Cmd]) -> str:
         else:
             lines.append(f"  {c.keyword:<{width}}  {c.help_str}".rstrip())
     return "\n".join(lines)
+
+
+#: What an ``arg_help`` returns: (keyword, help) choices, or a message.
+ArgHelp = Union[list[tuple[str, str]], str]
+
+CR = ("<cr>", "")
+
+
+def _help_rank(keyword: str) -> int:
+    # IOS order: <ranges> first, then placeholders (A.B.C.D, WORD), then
+    # keywords alphabetically, then <cr>.
+    if keyword == "<cr>":
+        return 3
+    if keyword.startswith("<"):
+        return 0
+    return 1 if keyword[:1].isupper() else 2
+
+
+def format_arg_help(choices: ArgHelp) -> str:
+    """IOS ? output for an ``arg_help`` result (messages pass through)."""
+    if isinstance(choices, str):
+        return choices
+    seen: dict[str, str] = {}
+    for keyword, text in choices:
+        seen.setdefault(keyword, text)
+    ordered = sorted(seen.items(), key=lambda kv: (_help_rank(kv[0]),
+                                                   "" if _help_rank(kv[0]) == 0 else kv[0].lower()))
+    return _format_help([Cmd(k, t) for k, t in ordered])
+
+
+def arg_word_help(choices: ArgHelp, partial: str) -> str:
+    """IOS word help (``permit ip an?``): the keywords starting *partial*."""
+    if isinstance(choices, str):
+        return choices
+    words = sorted({k for k, _ in choices
+                    if _help_rank(k) == 2 and k.lower().startswith(partial.lower())})
+    return "  ".join(words) if words else "% Unrecognized command"
 
 
 _INVALID_HEADER = "% Invalid input detected at '^' marker."

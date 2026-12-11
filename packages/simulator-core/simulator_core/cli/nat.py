@@ -18,7 +18,8 @@ from __future__ import annotations
 from ipaddress import IPv4Address, IPv4Network
 from typing import Optional
 
-from simulator_core.cli.engine import Cmd, _invalid_at
+from simulator_core.cli import arghelp as H
+from simulator_core.cli.engine import CR, ArgHelp, Cmd, _invalid_at
 from simulator_core.cli.helpers import _join_iface_tokens, _match_iface
 from simulator_core.l3 import nat as N
 from simulator_core.naming import long_name
@@ -53,6 +54,98 @@ def _mask_prefix(mask: IPv4Address) -> Optional[int]:
 
 
 # ---------------------------------------------------------------------------
+# ? help, word by word (the same grammar as the handlers below)
+# ---------------------------------------------------------------------------
+
+_OVERLOAD = ("overload", "Overload an address translation")
+
+
+def _overload(w: H.Walk, cr: bool) -> None:
+    tok = w.offer([_OVERLOAD] + ([CR] if cr else []))
+    w.i += 1
+    if H.pick(tok, ("overload",)) is None:
+        raise w.bad()
+    w.end()
+
+
+def _need_ip(w: H.Walk, choice: tuple[str, str]) -> None:
+    if H.ip(w.take([choice])) is None:
+        raise w.bad()
+
+
+def pool_help(tokens: list[str], start: int, negate: bool) -> ArgHelp:
+    """``[no] ip nat pool ?``."""
+    def walk(w: H.Walk) -> None:
+        w.take([("WORD", "Pool name")])
+        if negate:
+            w.end()
+        _need_ip(w, ("A.B.C.D", "Start IP address"))
+        _need_ip(w, ("A.B.C.D", "End IP address"))
+        kind = H.pick(w.take([("netmask", "Specify the network mask"),
+                              ("prefix-length", "Specify the prefix length")]),
+                      ("netmask", "prefix-length"))
+        if kind is None:
+            raise w.bad()
+        if kind == "netmask":
+            _need_ip(w, ("A.B.C.D", "Network mask"))
+        else:
+            tok = w.take([("<1-32>", "Prefix length")])
+            if not (tok.isdigit() and 1 <= int(tok) <= 32):
+                raise w.bad()
+        w.end()
+    return H.run(walk, tokens, start)
+
+
+def source_list_help(session, tokens: list[str], start: int, negate: bool) -> ArgHelp:
+    """``[no] ip nat inside source list ?``."""
+    def walk(w: H.Walk) -> None:
+        w.take([("<1-2699>", "Access list number for local addresses"),
+                ("WORD", "Access list name for local addresses")])
+        tok = w.take([("interface", "Specify interface for global address"),
+                      ("pool", "Name pool of global addresses")] + ([CR] if negate else []))
+        what = H.pick(tok, ("interface", "pool"))
+        if what is None:
+            raise w.bad()
+        if what == "pool":
+            w.take([("WORD", "Pool name for global addresses")])
+            _overload(w, cr=True)
+        device = session.simulation.topology.devices[session.device_id]
+        H.interface(w, list(device.interfaces))
+        # This simulator needs overload with an interface (PAT).
+        _overload(w, cr=negate)
+    return H.run(walk, tokens, start)
+
+
+def static_help(tokens: list[str], start: int) -> ArgHelp:
+    """``[no] ip nat inside source static ?``."""
+    def walk(w: H.Walk) -> None:
+        local = ("A.B.C.D", "Inside local IP address")
+        glob = ("A.B.C.D", "Inside global IP address")
+        tok = w.take([local, ("tcp", "Transmission Control Protocol"),
+                      ("udp", "User Datagram Protocol")])
+        proto = None if tok[:1].isdigit() else H.pick(tok, ("tcp", "udp"))
+        if proto is not None:
+            for choice in (local, ("<1-65535>", "Local UDP/TCP port"),
+                           glob, ("<1-65535>", "Global UDP/TCP port")):
+                value = w.take([choice])
+                ok = H.ip(value) if choice[0] == "A.B.C.D" else _port(value)
+                if ok is None:
+                    raise w.bad()
+            w.end()
+        if H.ip(tok) is None:
+            if H.pick(tok, ("network",)):
+                raise w.stop("% Static network translation is not supported in this simulator.")
+            raise w.bad()
+        value = w.take([glob])
+        if H.ip(value) is None:
+            if H.pick(value, ("interface",)):
+                raise w.stop("% Static translation to an interface address is not supported in this simulator.")
+            raise w.bad()
+        w.end()
+    return H.run(walk, tokens, start)
+
+
+# ---------------------------------------------------------------------------
 # Command trees
 # ---------------------------------------------------------------------------
 
@@ -60,15 +153,15 @@ def nat_global_cmd(negate: bool) -> Cmd:
     """``[no] ip nat ...`` in global configuration."""
     return Cmd("nat", "NAT configuration commands", children=[
         Cmd("pool", "Define pool of addresses",
-            args_hint="WORD <start-ip> <end-ip> {netmask <mask> | prefix-length <1-32>}",
+            arg_help=lambda s, t, i: pool_help(t, i, negate),
             handler=lambda s, t: s._cmd_nat_pool(t, negate)),
         Cmd("inside", "Inside address translation", children=[
             Cmd("source", "Source address translation", children=[
                 Cmd("list", "Specify access list describing local addresses",
-                    args_hint="<1-2699> | WORD {pool WORD | interface <if>} [overload]",
+                    arg_help=lambda s, t, i: source_list_help(s, t, i, negate),
                     handler=lambda s, t: s._cmd_nat_source_list(t, negate)),
                 Cmd("static", "Specify static local->global mapping",
-                    args_hint="[tcp | udp] <local-ip> [<port>] <global-ip> [<port>]",
+                    arg_help=lambda s, t, i: static_help(t, i),
                     handler=lambda s, t: s._cmd_nat_static(t, negate)),
             ]),
         ]),

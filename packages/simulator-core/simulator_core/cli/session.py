@@ -33,6 +33,8 @@ from simulator_core.cli.engine import (
     Cmd,
     _CONFIG_MODES,
     _format_help,
+    arg_word_help,
+    format_arg_help,
     _invalid,
     _invalid_at,
     _INVALID_HEADER,
@@ -686,10 +688,12 @@ class CLISession(
         if word_help:
             # IOS: "sh?" lists the keywords that start with "sh" at that
             # position (word help), not the arguments of the command.
-            for tok in tokens[:-1]:
+            for depth, tok in enumerate(tokens[:-1]):
                 _, node = _step(tok, node_list)
                 if node is None:
                     return "% Unrecognized command"
+                if node.arg_help is not None:
+                    return arg_word_help(node.arg_help(self, tokens[:-1], depth + 1), tokens[-1])
                 node_list = node.children
             partial = tokens[-1].lower()
             words = [c.keyword for c in node_list
@@ -708,6 +712,9 @@ class CLISession(
                 return f"% No help available for {tok!r}"
             if cmd_node is None:
                 return _format_help([c for c in node_list if c.keyword in matches])
+
+            if cmd_node.arg_help is not None:
+                return format_arg_help(cmd_node.arg_help(self, tokens, depth + 1))
 
             if depth == len(tokens) - 1:
                 # Last token — show children of this node, and <cr> when the

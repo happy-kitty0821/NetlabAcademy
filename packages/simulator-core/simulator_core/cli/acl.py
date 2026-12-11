@@ -22,7 +22,8 @@ from __future__ import annotations
 from ipaddress import IPv4Address
 from typing import Optional
 
-from simulator_core.cli.engine import CLIMode, Cmd, _invalid_at
+from simulator_core.cli import arghelp as H
+from simulator_core.cli.engine import CR, ArgHelp, CLIMode, Cmd, _invalid_at
 from simulator_core.l3 import acl as A
 
 _INCOMPLETE = "% Incomplete command."
@@ -227,16 +228,299 @@ def parse_entry(tokens: list[str], start: int, kind: str, seq: int, action: str)
 
 
 # ---------------------------------------------------------------------------
+# ? help, word by word (the same grammar as the parser above)
+# ---------------------------------------------------------------------------
+
+_PROTOCOL_HELP = {
+    "ahp": "Authentication Header Protocol", "eigrp": "Cisco's EIGRP routing protocol",
+    "esp": "Encapsulation Security Payload", "gre": "Cisco's GRE tunneling",
+    "icmp": "Internet Control Message Protocol", "igmp": "Internet Gateway Message Protocol",
+    "ip": "Any Internet Protocol", "ipinip": "IP in IP tunneling",
+    "nos": "KA9Q NOS compatible IP over IP tunneling", "ospf": "OSPF routing protocol",
+    "pcp": "Payload Compression Protocol", "pim": "Protocol Independent Multicast",
+    "tcp": "Transmission Control Protocol", "udp": "User Datagram Protocol",
+}
+
+_TCP_PORT_HELP = {
+    "bgp": "Border Gateway Protocol", "chargen": "Character generator",
+    "cmd": "Remote commands (rcmd", "daytime": "Daytime", "discard": "Discard",
+    "domain": "Domain Name Service", "echo": "Echo", "exec": "Exec (rsh", "finger": "Finger",
+    "ftp": "File Transfer Protocol", "ftp-data": "FTP data connections", "gopher": "Gopher",
+    "hostname": "NIC hostname server", "ident": "Ident Protocol", "irc": "Internet Relay Chat",
+    "klogin": "Kerberos login", "kshell": "Kerberos shell", "login": "Login (rlogin",
+    "lpd": "Printer service", "msrpc": "MS Remote Procedure Call",
+    "nntp": "Network News Transport Protocol", "pop2": "Post Office Protocol v2",
+    "pop3": "Post Office Protocol v3", "smtp": "Simple Mail Transport Protocol",
+    "sunrpc": "Sun Remote Procedure Call", "tacacs": "TAC Access Control System",
+    "talk": "Talk", "telnet": "Telnet", "time": "Time", "uucp": "Unix-to-Unix Copy Program",
+    "whois": "Nicname", "www": "World Wide Web (HTTP",
+}
+
+_UDP_PORT_HELP = {
+    "biff": "Biff (mail notification, comsat", "bootpc": "Bootstrap Protocol (BOOTP) client",
+    "bootps": "Bootstrap Protocol (BOOTP) server", "discard": "Discard",
+    "dnsix": "DNSIX security protocol auditing", "domain": "Domain Name Service (DNS",
+    "echo": "Echo", "isakmp": "Internet Security Association and Key Management Protocol",
+    "mobile-ip": "Mobile IP registration", "nameserver": "IEN116 name service (obsolete",
+    "netbios-dgm": "NetBios datagram service", "netbios-ns": "NetBios name service",
+    "netbios-ss": "NetBios session service",
+    "non500-isakmp": "Internet Security Association and Key Management Protocol",
+    "ntp": "Network Time Protocol", "pim-auto-rp": "PIM Auto-RP",
+    "rip": "Routing Information Protocol (router, in.routed", "snmp": "Simple Network Management Protocol",
+    "snmptrap": "SNMP Traps", "sunrpc": "Sun Remote Procedure Call", "syslog": "System Logger",
+    "tacacs": "TAC Access Control System", "talk": "Talk", "tftp": "Trivial File Transfer Protocol",
+    "time": "Time", "who": "Who service (rwho", "xdmcp": "X Display Manager Control Protocol",
+}
+
+_ICMP_HELP = {
+    "administratively-prohibited": "Administratively prohibited", "echo": "Echo (ping)",
+    "echo-reply": "Echo reply", "host-unreachable": "Host unreachable",
+    "net-unreachable": "Net unreachable", "packet-too-big": "Fragmentation needed and DF set",
+    "parameter-problem": "All parameter problems", "port-unreachable": "Port unreachable",
+    "protocol-unreachable": "Protocol unreachable", "redirect": "All redirects",
+    "source-quench": "Source quenches", "time-exceeded": "All time exceededs",
+    "timestamp-reply": "Timestamp replies", "timestamp-request": "Timestamp requests",
+    "traceroute": "Traceroute", "ttl-exceeded": "TTL exceeded", "unreachable": "All unreachables",
+}
+
+_PORT_OPS = {
+    "eq": "Match only packets on a given port number",
+    "gt": "Match only packets with a greater port number",
+    "lt": "Match only packets with a lower port number",
+    "neq": "Match only packets not on a given port number",
+    "range": "Match only packets in the range of port numbers",
+}
+
+_LOG = ("log", "Log matches against this entry")
+_LOG_INPUT = ("log-input", "Log matches against this entry, including input interface")
+_ESTABLISHED = ("established", "Match established connections")
+_PORT_NUMBER = ("<0-65535>", "Port number")
+_ACTIONS = [("deny", "Specify packets to reject"), ("permit", "Specify packets to forward"),
+            ("remark", "Access list entry comment")]
+_REMARK = ("LINE", "Comment up to 100 characters long")
+_SEQ = ("<1-2147483647>", "Sequence Number")
+_NUMBERED = [("<1-99>", "IP standard access list"), ("<100-199>", "IP extended access list"),
+             ("<1300-1999>", "IP standard access list (expanded range)"),
+             ("<2000-2699>", "IP extended access list (expanded range)")]
+_NAMED = {
+    "standard": [("<1-99>", "Standard IP access-list number"),
+                 ("<1300-1999>", "Standard IP access-list number (expanded range)"),
+                 ("WORD", "Access-list name")],
+    "extended": [("<100-199>", "Extended IP access-list number"),
+                 ("<2000-2699>", "Extended IP access-list number (expanded range)"),
+                 ("WORD", "Access-list name")],
+}
+
+
+def _not_supported(w: H.Walk, tok: str) -> None:
+    if len(tok) > 1 and any(u.startswith(tok.lower()) for u in _UNSUPPORTED):
+        raise w.stop(f'% "{tok}" matching is not supported in this simulator.')
+
+
+def _log_tail(w: H.Walk, logs: list) -> None:
+    tok = w.offer(logs + [CR])
+    _not_supported(w, tok)
+    w.i += 1
+    if tok.lower() != "log" and H.pick(tok, ("log", "log-input")) is None:
+        raise w.bad()
+    w.end()
+
+
+def _std_entry(w: H.Walk) -> None:
+    tok = w.take([("A.B.C.D", "Address to match"), ("any", "Any source host"),
+                  ("host", "A single host address")])
+    word = H.pick(tok, ("any", "host"))
+    if word == "host":
+        if H.ip(w.take([("A.B.C.D", "Host address")])) is None:
+            raise w.bad()
+    elif word is None:
+        if H.ip(tok) is None:
+            raise w.bad()
+        if H.ip(w.offer([("A.B.C.D", "Wildcard bits"), _LOG, CR])) is not None:
+            w.i += 1
+    _log_tail(w, [_LOG])
+
+
+def _ext_address(w: H.Walk, role: str) -> None:
+    title = role.capitalize()
+    tok = w.take([("A.B.C.D", f"{title} address"), ("any", f"Any {role} host"),
+                  ("host", f"A single {role} host")])
+    word = H.pick(tok, ("any", "host"))
+    if word == "host":
+        if H.ip(w.take([("A.B.C.D", f"{title} address")])) is None:
+            raise w.bad()
+    elif word is None:
+        if H.ip(tok) is None:
+            _not_supported(w, tok)
+            raise w.bad()
+        if H.ip(w.take([("A.B.C.D", f"{title} wildcard bits")])) is None:
+            raise w.bad()
+
+
+def _ports(w: H.Walk, op: str, protocol: int, after: list) -> None:
+    table = A.TCP_PORTS if protocol == 6 else A.UDP_PORTS
+    names = _TCP_PORT_HELP if protocol == 6 else _UDP_PORT_HELP
+    # IOS puts the number in the description: "Telnet (23)", or inside an
+    # open bracket: "World Wide Web (HTTP, 80)".
+    choices = [_PORT_NUMBER] + [
+        (n, f"{names[n]}, {p})" if "(" in names.get(n, "") else f"{names.get(n, n)} ({p})")
+        for n, p in table.items()]
+
+    def one() -> int:
+        tok = w.take(choices)
+        if tok.isdigit() and int(tok) <= 65535:
+            return int(tok)
+        name = H.pick(tok, table)
+        if name is None:
+            raise w.bad()
+        return table[name]
+
+    low = one()
+    if op == "range":
+        if one() < low:
+            raise w.bad()
+        return
+    count = 1
+    while op in ("eq", "neq") and count < 10:
+        tok = w.offer(after + [_PORT_NUMBER])
+        if not ((tok.isdigit() and int(tok) <= 65535) or tok.lower() in table):
+            return
+        w.i += 1
+        count += 1
+
+
+def _ext_entry(w: H.Walk) -> None:
+    tok = w.take([("<0-255>", "An IP protocol number")] + sorted(_PROTOCOL_HELP.items()))
+    if tok.isdigit():
+        if int(tok) > 255:
+            raise w.bad()
+        protocol = int(tok) or None
+    else:
+        name = H.pick(tok, ["ip"] + list(A.PROTOCOLS))
+        if name is None:
+            _not_supported(w, tok)
+            raise w.bad()
+        protocol = None if name == "ip" else A.PROTOCOLS[name]
+    ported = protocol in (6, 17)
+    ops = sorted(_PORT_OPS.items()) if ported else []
+    dst = [("A.B.C.D", "Destination address"), ("any", "Any destination host"),
+           ("host", "A single destination host")]
+    _ext_address(w, "source")
+    if ported:
+        op = H.pick(w.offer(dst + ops), _PORT_OPS)
+        if op is not None:
+            w.i += 1
+            _ports(w, op, protocol, dst)
+    _ext_address(w, "destination")
+    logs = [_LOG, _LOG_INPUT]
+    extra = [_ESTABLISHED] if protocol == 6 else []
+    if ported:
+        op = H.pick(w.offer(ops + extra + logs + [CR]), _PORT_OPS)
+        if op is not None:
+            w.i += 1
+            _ports(w, op, protocol, extra + logs + [CR])
+    if protocol == 1:
+        tok = w.offer([("<0-255>", "ICMP message type")] + sorted(_ICMP_HELP.items()) + logs + [CR])
+        if tok.isdigit() and int(tok) <= 255:
+            w.i += 1
+            code = w.offer([("<0-255>", "ICMP message code")] + logs + [CR])
+            if code.isdigit() and int(code) <= 255:
+                w.i += 1
+        elif not tok.lower().startswith("log") and H.pick(tok, A.ICMP_TYPES) is not None:
+            w.i += 1
+    if protocol == 6 and H.pick(w.offer(extra + logs + [CR]), ("established",)):
+        w.i += 1
+    _log_tail(w, logs)
+
+
+def entry_help(tokens: list[str], start: int, standard: bool) -> ArgHelp:
+    """? help for the words after permit / deny."""
+    return H.run(_std_entry if standard else _ext_entry, tokens, start)
+
+
+def _remark(w: H.Walk) -> None:
+    w.take([_REMARK])
+    while True:
+        w.take([_REMARK, CR])
+
+
+def _action(w: H.Walk, standard: bool, with_cr: bool = False) -> None:
+    """permit | deny | remark, then the rest of that entry."""
+    tok = w.take(_ACTIONS + ([CR] if with_cr else []))
+    action = H.pick(tok, ("permit", "deny", "remark"))
+    if action is None:
+        raise w.bad()
+    if action == "remark":
+        _remark(w)
+    else:
+        (_std_entry if standard else _ext_entry)(w)
+
+
+def numbered_help(tokens: list[str], start: int, negate: bool) -> ArgHelp:
+    """``[no] access-list ?``."""
+    def walk(w: H.Walk) -> None:
+        num = w.take(_NUMBERED)
+        kind = A.numbered_kind(num)
+        if kind is None:
+            raise w.bad()
+        _action(w, kind == "standard", with_cr=negate)
+    return H.run(walk, tokens, start)
+
+
+def named_help(tokens: list[str], start: int, kind: str) -> ArgHelp:
+    """``[no] ip access-list standard | extended ?``."""
+    def walk(w: H.Walk) -> None:
+        name = w.take(_NAMED[kind])
+        if name[:1].isdigit() and A.numbered_kind(name) != kind:
+            raise w.bad()
+        w.end()
+    return H.run(walk, tokens, start)
+
+
+def resequence_help(tokens: list[str], start: int) -> ArgHelp:
+    def walk(w: H.Walk) -> None:
+        w.take([("<1-199>", "IP access list number"),
+                ("<1300-2699>", "IP access list number (expanded range)"),
+                ("WORD", "Access-list name")])
+        for text in ("Starting Sequence Number", "Step to increment the sequence number"):
+            tok = w.take([("<1-2147483647>", text)])
+            if not tok.isdigit() or int(tok) < 1:
+                raise w.bad()
+        w.end()
+    return H.run(walk, tokens, start)
+
+
+def access_group_help(tokens: list[str], start: int, negate: bool) -> ArgHelp:
+    """``[no] ip access-group <acl> in | out``."""
+    lists = [("<1-199>", "IP access list (standard or extended)"),
+             ("<1300-2699>", "IP expanded access list (standard or extended)"),
+             ("WORD", "Access-list name")]
+    directions = [("in", "inbound packets"), ("out", "outbound packets")]
+
+    def walk(w: H.Walk) -> None:
+        tok = w.take(lists + (directions if negate else []))
+        if negate and H.pick(tok, ("in", "out")):
+            w.end()
+        if tok[:1].isdigit() and A.numbered_kind(tok) is None:
+            raise w.bad()
+        if H.pick(w.take(directions), ("in", "out")) is None:
+            raise w.bad()
+        w.end()
+    return H.run(walk, tokens, start)
+
+
+# ---------------------------------------------------------------------------
 # Command trees
 # ---------------------------------------------------------------------------
 
 def acl_global_cmds(negate: bool) -> list[Cmd]:
     """``access-list ...`` (top level of global configuration)."""
     if negate:
-        return [Cmd("access-list", "Add an access list entry", args_hint="<1-199> | <1300-2699>",
+        return [Cmd("access-list", "Add an access list entry",
+                    arg_help=lambda s, t, i: numbered_help(t, i, negate=True),
                     handler=lambda s, t: s._cmd_no_access_list(t))]
     return [Cmd("access-list", "Add an access list entry",
-                args_hint="<1-199> | <1300-2699> {permit | deny | remark} ...",
+                arg_help=lambda s, t, i: numbered_help(t, i, negate=False),
                 handler=lambda s, t: s._cmd_access_list(t))]
 
 
@@ -244,17 +528,22 @@ def acl_ip_global_cmd(negate: bool) -> Cmd:
     """``ip access-list ...`` (under ``ip`` / ``no ip`` in global configuration)."""
     if negate:
         return Cmd("access-list", "Named access list", children=[
-            Cmd("standard", "Standard Access List", args_hint="<1-99> | WORD",
+            Cmd("standard", "Standard Access List",
+                arg_help=lambda s, t, i: named_help(t, i, "standard"),
                 handler=lambda s, t: s._cmd_no_ip_access_list(t)),
-            Cmd("extended", "Extended Access List", args_hint="<100-199> | WORD",
+            Cmd("extended", "Extended Access List",
+                arg_help=lambda s, t, i: named_help(t, i, "extended"),
                 handler=lambda s, t: s._cmd_no_ip_access_list(t)),
         ])
     return Cmd("access-list", "Named access list", children=[
-        Cmd("standard", "Standard Access List", args_hint="<1-99> | <1300-1999> | WORD",
+        Cmd("standard", "Standard Access List",
+            arg_help=lambda s, t, i: named_help(t, i, "standard"),
             handler=lambda s, t: s._cmd_ip_access_list(t, "standard")),
-        Cmd("extended", "Extended Access List", args_hint="<100-199> | <2000-2699> | WORD",
+        Cmd("extended", "Extended Access List",
+            arg_help=lambda s, t, i: named_help(t, i, "extended"),
             handler=lambda s, t: s._cmd_ip_access_list(t, "extended")),
-        Cmd("resequence", "Resequence Access List", args_hint="<acl> <start> <increment>",
+        Cmd("resequence", "Resequence Access List",
+            arg_help=lambda s, t, i: resequence_help(t, i),
             handler=lambda s, t: s._cmd_acl_resequence(t)),
     ])
 
@@ -262,7 +551,7 @@ def acl_ip_global_cmd(negate: bool) -> Cmd:
 def acl_iface_cmd(negate: bool) -> Cmd:
     """``[no] ip access-group <acl> in | out`` in interface configuration."""
     return Cmd("access-group", "Specify access control for packets",
-               args_hint="<1-199> | <1300-2699> | WORD  in | out",
+               arg_help=lambda s, t, i: access_group_help(t, i, negate),
                handler=lambda s, t: s._cmd_ip_access_group(t, negate))
 
 
@@ -439,18 +728,22 @@ class AclCommands:
     # -- (config-std-nacl) / (config-ext-nacl) -----------------------------------
 
     def _acl_mode_tree(self) -> list[Cmd]:
-        hint = "{permit | deny} ..."
         return [
-            Cmd("permit", "Specify packets to forward", args_hint="...",
+            Cmd("permit", "Specify packets to forward",
+                arg_help=lambda s, t, i: entry_help(t, i, s._acl_mode_standard()),
                 handler=lambda s, t: s._acl_entry(t, None)),
-            Cmd("deny", "Specify packets to reject", args_hint="...",
+            Cmd("deny", "Specify packets to reject",
+                arg_help=lambda s, t, i: entry_help(t, i, s._acl_mode_standard()),
                 handler=lambda s, t: s._acl_entry(t, None)),
-            Cmd("remark", "Access list entry comment", args_hint="LINE",
+            Cmd("remark", "Access list entry comment",
+                arg_help=lambda s, t, i: H.run(_remark, t, i),
                 handler=lambda s, t: s._acl_remark(t)),
-            Cmd("<1-2147483647>", "Sequence Number", args_hint=hint,
+            Cmd("<1-2147483647>", "Sequence Number",
                 arg=lambda tok: tok.isdigit() and 1 <= int(tok) <= 2147483647,
+                arg_help=lambda s, t, i: H.run(lambda w: _action(w, s._acl_mode_standard()), t, i),
                 handler=lambda s, t: s._acl_entry(t, int(t[0]))),
-            Cmd("no", "Negate a command or set its defaults", args_hint="<seq> | {permit | deny} ...",
+            Cmd("no", "Negate a command or set its defaults",
+                arg_help=lambda s, t, i: H.run(lambda w: s._acl_no_walk(w), t, i),
                 handler=lambda s, t: s._acl_no(t)),
             Cmd("do", "To run exec commands in config mode", args_hint="<exec-command>",
                 handler=lambda s, t: s._cmd_do(t)),
@@ -458,6 +751,20 @@ class AclCommands:
                 handler=lambda s, t: s._cmd_end(t)),
             Cmd("end", "End and return to privileged EXEC", handler=lambda s, t: s._cmd_end(t)),
         ]
+
+    def _acl_mode_standard(self) -> bool:
+        """Whether the list being edited is a standard one (for ? help)."""
+        st = self._acl_state()
+        acl = st.lists.get(self.current_acl) if st is not None and self.current_acl else None
+        return acl is None or acl.standard
+
+    def _acl_no_walk(self, w: H.Walk) -> None:
+        """``no ?`` in access-list mode: a sequence number or an entry."""
+        tok = w.take([_SEQ] + _ACTIONS)
+        if tok.isdigit():
+            w.end()
+        w.i -= 1
+        _action(w, self._acl_mode_standard())
 
     def _current_acl(self) -> Optional[A.AccessList]:
         st = self._acl_state()
