@@ -11,7 +11,9 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { CheckCircle2, ChevronRight, Copy, EyeOff, FileQuestion, Pencil, Play, Send, Trash2 } from "lucide-react";
+import {
+  CheckCircle2, ChevronRight, Copy, EyeOff, FileQuestion, Pencil, Play, Send, SlidersHorizontal, Trash2, Users,
+} from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Markdown } from "@/components/ui/Markdown";
@@ -48,15 +50,18 @@ export function ExamDetail() {
         <Link href={`/courses/${courseId}`} className="text-xs text-accent hover:underline">Back to the course</Link>
       </div>
     ) : (
-      <div className="mx-auto max-w-5xl space-y-4" aria-busy="true">
-        <div className="h-32 animate-pulse rounded-xl bg-overlay" />
-        <div className="h-64 animate-pulse rounded-xl bg-overlay" />
+      <div className="mx-auto max-w-[100rem] space-y-4" aria-busy="true">
+        <div className="h-28 animate-pulse rounded-xl bg-overlay" />
+        <div className={LAYOUT}>
+          <div className="h-72 animate-pulse rounded-xl bg-overlay" />
+          <div className="h-56 animate-pulse rounded-xl bg-overlay" />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
+    <div className="mx-auto max-w-[100rem] space-y-5">
       <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-fg-muted">
         <Link href="/courses" className="hover:text-fg">Courses</Link>
         <ChevronRight size={12} className="shrink-0 text-fg-subtle" aria-hidden="true" />
@@ -71,16 +76,31 @@ export function ExamDetail() {
   );
 }
 
-function Facts({ facts }: { facts: [string, React.ReactNode][] }) {
+/** The page's two columns: the work on the left, a summary rail on the right. */
+const LAYOUT = "grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_21rem]";
+const CARD = "rounded-xl border border-line bg-panel";
+
+/** A card of label / value rows for the rail. */
+function RailFacts({ title, icon: Icon, action, facts }: {
+  title: string; icon: typeof Users; action?: React.ReactNode; facts: [string, React.ReactNode][];
+}) {
+  const id = "rail-" + title.toLowerCase().replace(/\W+/g, "-");
   return (
-    <dl className="grid grid-cols-2 gap-px overflow-hidden border-t border-line bg-line sm:grid-cols-4">
-      {facts.map(([label, value]) => (
-        <div key={label} className="min-w-0 bg-panel px-5 py-3">
-          <dt className="text-[11px] font-medium uppercase tracking-wide text-fg-subtle">{label}</dt>
-          <dd className="mt-0.5 text-sm font-medium text-fg">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <section className={CARD} aria-labelledby={id}>
+      <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
+        <Icon size={14} className="text-accent" aria-hidden="true" />
+        <h2 id={id} className="flex-1 text-sm font-semibold text-fg">{title}</h2>
+        {action}
+      </div>
+      <dl className="divide-y divide-line">
+        {facts.map(([label, value]) => (
+          <div key={label} className="flex items-baseline justify-between gap-3 px-4 py-2">
+            <dt className="shrink-0 text-xs text-fg-muted">{label}</dt>
+            <dd className="min-w-0 text-right text-xs font-medium text-fg">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -144,14 +164,23 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
 
   return (
     <>
-      <section className="overflow-hidden rounded-xl border border-line bg-panel">
+      <section className={CARD + " overflow-hidden"}>
+        <div className={"h-1 " + (draft ? "bg-warn" : "bg-accent")} aria-hidden="true" />
         <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start">
+          <span className="hidden size-12 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent sm:inline-flex">
+            <FileQuestion size={22} aria-hidden="true" />
+          </span>
           <div className="min-w-0 flex-1">
             <span className={"inline-block rounded-md px-2 py-0.5 text-xs font-medium " +
               (draft ? "bg-warn/10 text-warn" : "bg-ok/10 text-ok")}>
               {draft ? "Draft: students can't see it" : "Published"}
             </span>
             <h1 className="mt-1.5 text-xl font-semibold text-fg sm:text-2xl">{exam.title}</h1>
+            <p className="mt-1 text-xs text-fg-muted">
+              {plural(exam.question_count, "question")} each
+              {exam.time_limit ? ` · ${minutesText(exam.time_limit)}` : " · no time limit"}
+              {exam.graded ? ` · ${plural(exam.points, "point")}` : " · practice"}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             {draft && (
@@ -182,19 +211,11 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
             </Button>
           </div>
         </div>
-        <Facts facts={[
-          ["Opens", exam.opens_at ? formatDue(exam.opens_at) : "When published"],
-          ["Closes", exam.closes_at ? formatDue(exam.closes_at) : "Never"],
-          ["Time limit", exam.time_limit ? minutesText(exam.time_limit) : "None"],
-          ["Attempts", exam.max_attempts ? `${exam.max_attempts}${exam.max_attempts > 1 ? `, ${exam.score_policy} counts` : ""}` : `No limit, ${exam.score_policy} counts`],
-          ["Questions each", exam.question_count],
-          ["Answers shown", FEEDBACK_LABEL[exam.feedback]],
-          ["Gradebook", exam.graded ? plural(exam.points, "point") : "Practice, not graded"],
-          ["Pass mark", exam.pass_percent ? `${exam.pass_percent}%` : "None"],
-        ]} />
       </section>
       {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
+      <div className={LAYOUT}>
+      <div className="min-w-0 space-y-4">
       <div role="tablist" aria-label="Exam sections" className="flex gap-1 border-b border-line"
         onKeyDown={(e) => {
           if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -220,12 +241,68 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
           ? <ExamQuestions exam={exam} onChanged={() => void reload()} />
           : <ExamResults exam={exam} onChanged={() => void reload()} />}
       </div>
+      </div>
+
+      <aside className="space-y-5 lg:sticky lg:top-4" aria-label="Exam summary">
+        {!draft && counts && <ClassCard counts={counts} />}
+        <RailFacts title="Settings" icon={SlidersHorizontal} facts={[
+          ["Opens", exam.opens_at ? formatDue(exam.opens_at) : "When published"],
+          ["Closes", exam.closes_at ? formatDue(exam.closes_at) : "Never"],
+          ["Time limit", exam.time_limit ? minutesText(exam.time_limit) : "None"],
+          ["Attempts", exam.max_attempts ? `${exam.max_attempts}${exam.max_attempts > 1 ? `, ${exam.score_policy} counts` : ""}` : `No limit, ${exam.score_policy} counts`],
+          ["Questions each", exam.question_count],
+          ["Answers shown", FEEDBACK_LABEL[exam.feedback]],
+          ["Gradebook", exam.graded ? plural(exam.points, "point") : "Practice, not graded"],
+          ["Pass mark", exam.pass_percent ? `${exam.pass_percent}%` : "None"],
+        ]} action={
+          <button type="button" data-ripple disabled={busy} onClick={() => setEditing(true)}
+            className="rounded-md px-1.5 py-0.5 text-xs font-medium text-accent hover:bg-accent-subtle disabled:opacity-50">
+            Change
+          </button>
+        } />
+      </aside>
+      </div>
 
       {editing && (
         <ExamFormDialog courseId={exam.course_id} exam={exam} onClose={() => setEditing(false)}
           onSaved={(e) => { onExam(e); setEditing(false); }} />
       )}
     </>
+  );
+}
+
+/** How far the class has got: submitted, taking it now, not started. */
+function ClassCard({ counts }: { counts: NonNullable<Exam["counts"]> }) {
+  const { students, submitted, in_progress: taking, average } = counts;
+  const waiting = Math.max(0, students - submitted - taking);
+  const pct = (n: number) => (students ? (n / students) * 100 : 0);
+  return (
+    <section className={CARD + " p-4"} aria-labelledby="class-card-title">
+      <div className="flex items-center gap-2">
+        <Users size={14} className="text-accent" aria-hidden="true" />
+        <h2 id="class-card-title" className="flex-1 text-sm font-semibold text-fg">Class</h2>
+        {average !== null && (
+          <span className={"text-xs font-semibold tabular-nums " + scoreTone(average).text}>avg {average}%</span>
+        )}
+      </div>
+      <p className="mt-2 text-2xl font-semibold tabular-nums text-fg">
+        {submitted}<span className="text-sm font-normal text-fg-muted"> of {students} submitted</span>
+      </p>
+      <div className="mt-2 flex h-2 gap-0.5 overflow-hidden rounded-full bg-overlay" aria-hidden="true">
+        {submitted > 0 && <span className="bg-ok" style={{ width: `${pct(submitted)}%` }} />}
+        {taking > 0 && <span className="bg-accent" style={{ width: `${pct(taking)}%` }} />}
+      </div>
+      <ul className="mt-3 space-y-1 text-xs text-fg-muted">
+        {([["bg-ok", "Submitted", submitted], ["bg-accent", "Taking it now", taking], ["bg-line", "Not started", waiting]] as const)
+          .map(([dot, label, n]) => (
+            <li key={label} className="flex items-center gap-2">
+              <span className={"size-2 rounded-full " + dot} aria-hidden="true" />
+              <span className="flex-1">{label}</span>
+              <span className="font-medium tabular-nums text-fg">{n}</span>
+            </li>
+          ))}
+      </ul>
+    </section>
   );
 }
 
@@ -293,43 +370,64 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
 
   return (
     <>
-      <section className="overflow-hidden rounded-xl border border-line bg-panel">
-        <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
+      <section className={CARD + " overflow-hidden"}>
+        <div className="h-1 bg-accent" aria-hidden="true" />
+        <div className="flex items-start gap-4 p-5">
+          <span className="hidden size-12 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent sm:inline-flex">
+            <FileQuestion size={22} aria-hidden="true" />
+          </span>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-fg-muted">
               {exam.graded ? `Exam · ${plural(exam.points, "point")}` : "Practice · not graded"}
             </p>
             <h1 className="text-xl font-semibold text-fg sm:text-2xl">{exam.title}</h1>
-            {why && <p className="mt-1 text-sm text-fg-muted">{why}</p>}
+            <p className="mt-1 text-xs text-fg-muted">
+              {plural(exam.question_count, "question")}
+              {mine.time_limit ? ` · ${minutesText(mine.time_limit)}` : " · no time limit"}
+              {mine.closes_at && ` · closes ${formatDue(mine.closes_at)}`}
+            </p>
           </div>
+        </div>
+      </section>
+      {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+
+      <div className={LAYOUT}>
+      <aside className="space-y-5 lg:sticky lg:top-4 lg:order-last" aria-label="Your exam">
+        <section className={CARD + " space-y-3 p-4"} aria-labelledby="your-exam-title">
+          <h2 id="your-exam-title" className="text-sm font-semibold text-fg">Your exam</h2>
           {mine.percent !== null && (
-            <div className={"rounded-xl px-4 py-2 text-center " + tone.bg}>
-              <p className={"text-2xl font-semibold tabular-nums " + tone.text}>{mine.percent}%</p>
+            <div className={"rounded-lg px-4 py-3 text-center " + tone.bg}>
+              <p className={"text-3xl font-semibold tabular-nums " + tone.text}>{mine.percent}%</p>
               <p className="text-[11px] text-fg-muted">
                 {exam.graded ? `${mine.grade}/${exam.points}` : "your score"}
                 {mine.passed !== null && (mine.passed ? " · passed" : " · not passed")}
               </p>
             </div>
           )}
-          {(mine.open_attempt_id || mine.can_start) && (
-            <Button data-ripple loading={busy} onClick={() => void start()}>
+          {(mine.open_attempt_id || mine.can_start) ? (
+            <Button data-ripple loading={busy} onClick={() => void start()} className="w-full justify-center">
               <Play size={14} aria-hidden="true" />
               {mine.open_attempt_id ? "Continue" : mine.attempts.length ? "Try again" : "Start"}
             </Button>
+          ) : why && (
+            <p className="rounded-lg bg-overlay px-3 py-2.5 text-center text-xs text-fg-muted">{why}</p>
           )}
-        </div>
-        <Facts facts={[
+        </section>
+        <RailFacts title="Rules" icon={SlidersHorizontal} facts={[
           ["Questions", exam.question_count],
           ["Time limit", mine.time_limit ? minutesText(mine.time_limit) : "None"],
           ["Attempts left", mine.attempts_left === null ? "No limit" : `${mine.attempts_left} of ${mine.max_attempts}`],
+          ...(mine.state === "upcoming" && exam.opens_at ? [["Opens", formatDue(exam.opens_at)] as [string, string]] : []),
           ["Closes", mine.closes_at ? formatDue(mine.closes_at) : "Never"],
+          ...(exam.pass_percent ? [["Pass mark", `${exam.pass_percent}%`] as [string, string]] : []),
         ]} />
-      </section>
-      {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+      </aside>
 
-      <section className="space-y-3 rounded-xl border border-line bg-panel p-5">
-        {exam.instructions && <Markdown>{exam.instructions}</Markdown>}
-        <ul className={"list-disc space-y-1 pl-5 text-xs text-fg-muted " + (exam.instructions ? "border-t border-line pt-3" : "")}>
+      <div className="min-w-0 space-y-5">
+      <section className={CARD + " space-y-3 p-5"} aria-labelledby="exam-instructions-title">
+        <h2 id="exam-instructions-title" className="text-sm font-semibold text-fg">Before you start</h2>
+        {exam.instructions && <Markdown className="max-w-4xl">{exam.instructions}</Markdown>}
+        <ul className={"max-w-4xl list-disc space-y-1 pl-5 text-xs text-fg-muted " + (exam.instructions ? "border-t border-line pt-3" : "")}>
           <li>Your answers are saved as you choose them. You can change them until you submit.</li>
           {mine.time_limit && <li>When the time runs out, the exam is submitted with the answers you have saved.</li>}
           <li>{WHEN_ANSWERS[exam.feedback]}</li>
@@ -365,6 +463,8 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
           </ul>
         </section>
       )}
+      </div>
+      </div>
     </>
   );
 }
