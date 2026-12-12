@@ -52,6 +52,8 @@ export interface LabAssignment {
   /** One lab only (not lists): why it can't be turned in, and turn-ins left (null: no limit). */
   turn_in_block?: "closed" | "limit" | null;
   turn_ins_left?: number | null;
+  /** The starting lab's devices, when the assignment has automatic checks (they find devices by id). */
+  starter_devices?: { id: string; hostname: string }[];
 }
 
 export interface LabSummary extends LabMeta {

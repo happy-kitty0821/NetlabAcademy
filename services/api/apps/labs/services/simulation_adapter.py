@@ -629,6 +629,8 @@ MAX_LABS_PER_USER = 3
 ENDED_IDLE = "idle"
 ENDED_BY_ADMIN = "admin"
 ENDED_REPLACED = "replaced"
+# The assignment lab it runs was reset to the starting lab.
+ENDED_RESET = "reset"
 _ended: "OrderedDict[str, str]" = OrderedDict()
 _ENDED_KEPT = 1000
 

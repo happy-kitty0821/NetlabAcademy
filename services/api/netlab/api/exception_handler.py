@@ -40,11 +40,14 @@ def custom_exception_handler(exc, context):
 
     # Normalise to our envelope format.
     if isinstance(data, dict) and "detail" in data and len(data) == 1:
-        # Simple {"detail": "..."} — flatten to message.
+        # Simple {"detail": "..."} — flatten to message.  A list of
+        # messages ({"detail": ["..."]}) is joined, not shown as a Python list.
+        detail = data["detail"]
+        message = " ".join(str(m) for m in detail) if isinstance(detail, list) else str(detail)
         response.data = {
             "error": {
                 "code": error_code,
-                "message": str(data["detail"]),
+                "message": message,
             }
         }
     elif isinstance(data, dict):

@@ -117,6 +117,20 @@ def work_returned(submission, actor) -> None:
     )
 
 
+def lab_reset(submission, actor) -> None:
+    """A teacher (or an administrator) reset a student's assignment lab."""
+    assignment = submission.assignment
+    notify(
+        [submission.student_id],
+        kind=NotificationKind.LAB_RESET,
+        title=f"Your lab for {assignment.title} was reset",
+        body=f"{_name(actor)} gave you a fresh copy of the starting lab; your old one is kept "
+             f"as “(before reset)” · {assignment.course.name}",
+        link=assignment_link(assignment),
+        actor=actor,
+    )
+
+
 def extension_granted(assignment, student_id, actor) -> None:
     # The server runs in UTC, so the new date is left to the page, which
     # shows it in the student's own time zone.

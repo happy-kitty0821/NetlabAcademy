@@ -52,7 +52,7 @@ import { LabRunningContext, LiveStateContext } from "@/components/labs/FlowNodes
 import { SaveLabDialog }    from "@/components/labs/workspace/SaveLabDialog";
 import { AssignmentPanel }  from "@/components/labs/workspace/AssignmentPanel";
 import { useConfirm, type ConfirmOptions } from "@/components/ui/ConfirmDialog";
-import { FilePlus2, LayoutGrid, Network, Send } from "lucide-react";
+import { FilePlus2, LayoutGrid, Network, Send, Trash2 } from "lucide-react";
 
 export type SimState = "stopped" | "starting" | "running" | "stopping";
 
@@ -577,6 +577,22 @@ export default function WorkspacePage() {
   }, [running, sessionId]);
   const refreshTrace = useCallback(() => pollNowRef.current(), []);
 
+  // When the server stops an assignment lab (it may have been reset to the
+  // starting lab, making this copy a plain "(before reset)" lab), read its
+  // assignment again so Turn in doesn't act for a lab this no longer is.
+  const assignmentLabId = currentLab?.assignment ? currentLab.id : null;
+  useEffect(() => {
+    if (!simError || !assignmentLabId) return;
+    let current = true;
+    getLab(assignmentLabId)
+      .then((lab) => {
+        if (!current) return;
+        setCurrentLab((c) => (c && c.id === lab.id ? { ...c, name: lab.name, assignment: lab.assignment } : c));
+      })
+      .catch(() => { /* keep what the workspace has */ });
+    return () => { current = false; };
+  }, [simError, assignmentLabId]);
+
   // After a reload, carry on with the lab this tab had running: the server
   // kept it going, so the workspace shows it running again (its lab log and
   // trace are read again from the start) instead of stopped.
@@ -660,6 +676,30 @@ export default function WorkspacePage() {
     // A cable deleted with its device may already be gone: ignore that.
     for (const e of deleted) void removeSimulationLink(sessionId!, e.id).catch(() => {});
   }, [running, sessionId]);
+
+  // In a student's assignment lab, deleting a device from the starting lab
+  // asks first: the automatic checks find devices by the starting lab's ids,
+  // so its checks fail unless a new device with the same name replaces it.
+  const onBeforeDelete = useCallback(async ({ nodes: gone, edges: cut }: { nodes: DeviceNode[]; edges: Edge[] }) => {
+    const starter = currentLab?.isOwner ? currentLab.assignment?.starter_devices ?? [] : [];
+    const names = new Map(starter.map((d) => [d.id, d.hostname]));
+    const hit = gone.filter((n) => names.has(n.id))
+      .map((n) => n.data.hostname || names.get(n.id) || n.id);
+    if (!hit.length) return { nodes: gone, edges: cut };
+    const list = hit.length === 1 ? hit[0] : `${hit.slice(0, -1).join(", ")} and ${hit[hit.length - 1]}`;
+    const ok = await confirm({
+      title: `Delete ${list}?`,
+      message: `${hit.length === 1 ? "It came" : "They came"} with the assignment's starting lab, and the automatic `
+        + `checks may use ${hit.length === 1 ? "it" : "them"}. Checks on a deleted device fail, unless you add a new `
+        + `device of the same kind with the same name. To start over, reset the lab on the assignment page.`,
+      confirmLabel: hit.length === 1 ? "Delete device" : "Delete devices",
+      tone: "warning",
+      from: { label: hit.length === 1 ? hit[0] : `${hit.length} devices`, icon: Network },
+      to: { label: "Deleted", icon: Trash2 },
+      log: `%ASSIGN-4-STARTER_DELETE: ${list}`,
+    });
+    return ok ? { nodes: gone, edges: cut } : false;
+  }, [currentLab, confirm]);
 
   const onNodesDelete = useCallback((deleted: Node[]) => {
     for (const n of deleted) closeConsole(n.id);
@@ -919,6 +959,7 @@ export default function WorkspacePage() {
             onConnect={onConnect}
             onEdgesDelete={onEdgesDelete}
             onNodesDelete={onNodesDelete}
+            onBeforeDelete={onBeforeDelete}
             onNodeClick={onNodeClick}
             onNodeDoubleClick={onNodeDoubleClick}
             onEdgeClick={onEdgeClick}
@@ -994,6 +1035,7 @@ export default function WorkspacePage() {
               {sideTab === "assignment" ? (
                 <AssignmentPanel assignmentId={currentLab.assignment.id} labId={currentLab.id}
                   isOwner={Boolean(currentLab.isOwner)} dirty={dirty}
+                  sessionId={running ? sessionId : null}
                   refreshKey={`${currentLab.assignment.status}:${currentLab.assignment.locked}`} />
               ) : inspector(true)}
             </div>

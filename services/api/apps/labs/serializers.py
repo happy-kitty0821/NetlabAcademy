@@ -207,6 +207,16 @@ class LabSerializer(_LabMetaMixin, serializers.ModelSerializer):
             sub = assignment_submission(obj)
             data["turn_in_block"] = turn_in_block(sub.assignment, sub)
             data["turn_ins_left"] = sub.turn_ins_left
+            # The starting lab's devices (ids and names, which the student's
+            # copy has anyway), so the workspace can warn before one is
+            # deleted: automatic checks find devices by these ids.
+            data["starter_devices"] = []
+            if sub.assignment.checks:
+                from apps.courses.checks import canvas_devices
+
+                data["starter_devices"] = [
+                    {"id": d["id"], "hostname": d["hostname"]}
+                    for d in canvas_devices(sub.assignment.starter_topology)]
         return data
 
     class Meta:

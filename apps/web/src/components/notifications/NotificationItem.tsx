@@ -2,7 +2,7 @@
 
 /** One notification row, used by the bell's dropdown and the full page. */
 
-import { Award, CalendarClock, ClipboardList, FileQuestion, Inbox, Megaphone, UserPlus, Users, type LucideIcon } from "lucide-react";
+import { Award, CalendarClock, ClipboardList, FileQuestion, Inbox, Megaphone, RotateCcw, UserPlus, Users, type LucideIcon } from "lucide-react";
 import { timeAgo, type AppNotification, type NotificationKind } from "@/lib/notifications-api";
 
 const KIND: Record<NotificationKind, { icon: LucideIcon; tone: string }> = {
@@ -16,6 +16,7 @@ const KIND: Record<NotificationKind, { icon: LucideIcon; tone: string }> = {
   exam_published: { icon: FileQuestion, tone: "bg-warn/10 text-warn" },
   exam_submitted: { icon: Inbox, tone: "bg-ok/10 text-ok" },
   exam_allowance: { icon: CalendarClock, tone: "bg-warn/10 text-warn" },
+  lab_reset: { icon: RotateCcw, tone: "bg-warn/10 text-warn" },
 };
 
 export function NotificationItem({ notification: n, onOpen, compact }: {

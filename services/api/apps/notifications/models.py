@@ -27,6 +27,7 @@ class NotificationKind(models.TextChoices):
     EXAM_PUBLISHED = "exam_published", "New exam"
     EXAM_SUBMITTED = "exam_submitted", "Exam submitted"
     EXAM_ALLOWANCE = "exam_allowance", "Extra time or attempts for an exam"
+    LAB_RESET = "lab_reset", "Assignment lab reset"
 
 
 class Notification(models.Model):

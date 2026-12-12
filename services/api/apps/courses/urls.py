@@ -10,6 +10,7 @@ from .announcement_views import AnnouncementDetailView, AnnouncementListCreateVi
 from .assignment_views import (
     AssignmentCheckSuggestView,
     AssignmentCheckView,
+    AssignmentResetView,
     AssignmentDetailView,
     AssignmentDuplicateView,
     AssignmentListCreateView,
@@ -19,6 +20,7 @@ from .assignment_views import (
     ExtensionView,
     GradeMissingView,
     SubmissionCheckView,
+    SubmissionResetView,
     SubmissionListView,
     SubmissionReturnView,
 )
@@ -66,6 +68,11 @@ urlpatterns = [
     path("assignments/<uuid:assignment_id>/submit/", AssignmentSubmitView.as_view(), name="assignment-submit"),
     path("assignments/<uuid:assignment_id>/unsubmit/", AssignmentUnsubmitView.as_view(), name="assignment-unsubmit"),
     path("assignments/<uuid:assignment_id>/check/", AssignmentCheckView.as_view(), name="assignment-check"),
+    path("assignments/<uuid:assignment_id>/reset/", AssignmentResetView.as_view(), name="assignment-reset"),
+    path(
+        "assignments/<uuid:assignment_id>/submissions/<uuid:student_id>/reset/",
+        SubmissionResetView.as_view(), name="submission-reset",
+    ),
     path("assignments/<uuid:assignment_id>/checks/suggest/", AssignmentCheckSuggestView.as_view(),
          name="assignment-check-suggest"),
     path("assignments/<uuid:assignment_id>/submissions/", SubmissionListView.as_view(), name="submission-list"),
