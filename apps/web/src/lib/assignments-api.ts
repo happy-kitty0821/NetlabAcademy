@@ -402,6 +402,38 @@ export function checkMyWork(id: string): Promise<Submission> {
   return apiFetch<Submission>(`/courses/assignments/${id}/check/`, { method: "POST" });
 }
 
+/** A router or switch whose configuration "write memory" hasn't saved. */
+export interface UnsavedDevice {
+  id: string;
+  hostname: string;
+  /** never_saved: configured but never saved; changed: changed since the last save. */
+  reason: "never_saved" | "changed";
+}
+
+/** Live checks on the running lab: nothing is kept, the grade comes from the saved lab. */
+export type LiveChecks =
+  | { ready: false; starts_in: number; lab_time: number }
+  | {
+      ready: true; results: CheckResult[]; score: number; total: number; error: string;
+      unsaved: UnsavedDevice[]; lab_time: number; checked_at: string;
+    };
+
+/** The assignment's checks on the student's running lab (once it has run a minute). */
+export function liveChecks(sessionId: string, assignmentId: string): Promise<LiveChecks> {
+  return apiFetch<LiveChecks>(
+    `/labs/simulations/${sessionId}/assignment-checks/?assignment=${encodeURIComponent(assignmentId)}`);
+}
+
+/** A student swaps their lab for a fresh copy of the starting lab (the old one is kept). */
+export function resetMyLab(id: string): Promise<Submission> {
+  return apiFetch<Submission>(`/courses/assignments/${id}/reset/`, { method: "POST" });
+}
+
+/** A teacher or administrator resets a student's lab to the starting lab. */
+export function resetStudentLab(id: string, studentId: string): Promise<Submission> {
+  return apiFetch<Submission>(`/courses/assignments/${id}/submissions/${studentId}/reset/`, { method: "POST" });
+}
+
 /** The instructor runs the checks again on a student's saved lab. */
 export function rerunChecks(id: string, studentId: string): Promise<Submission> {
   return apiFetch<Submission>(`/courses/assignments/${id}/submissions/${studentId}/check/`, {

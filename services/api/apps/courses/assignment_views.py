@@ -29,6 +29,8 @@ An assignment that takes no late work closes at the student's due date, and
 from __future__ import annotations
 
 import copy
+import math
+import uuid
 
 from django.core import exceptions as django_exceptions
 from django.db import transaction
@@ -42,6 +44,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.labs.models import Lab
+from apps.labs.services import simulation_adapter as adapter
 
 from . import check_suggest
 from . import checks as lab_checks
@@ -303,6 +306,137 @@ class AssignmentCheckView(APIView):
         if sub is None or sub.lab_id is None:
             raise ValidationError({"detail": ["Start the assignment and work on your lab first."]})
         run_submission_checks(sub, assignment)
+        return Response(_submission_data(request, sub))
+
+
+class LiveCheckView(APIView):
+    """
+    GET /api/v1/labs/simulations/<session>/assignment-checks/?assignment=<id>
+
+    "Live" checks: the assignment's checks on the student's *running* lab,
+    once it has run for a minute of lab time.  They run on a private copy,
+    so they change nothing in the lab, and nothing is kept: the grade still
+    comes from the saved lab when it's turned in.  ``unsaved`` lists the
+    routers and switches whose configuration ``write memory`` hasn't saved,
+    which the checks on the saved lab won't see.
+
+    Under the lab simulations path so a lab worker's labs reach the worker
+    that holds them.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, session_id):
+        from apps.labs.views import _session_or_404
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
+        try:
+            assignment_id = uuid.UUID(str(request.query_params.get("assignment") or ""))
+        except ValueError:
+            raise ValidationError({"assignment": ["Say which assignment to check."]})
+        assignment = student_assignment(request.user, assignment_id)
+        if not assignment.checks:
+            raise ValidationError({"detail": ["This assignment has no automatic checks."]})
+        if not assignment.checks_visible:
+            raise PermissionDenied("Your instructor runs the checks when you turn it in.")
+        sub = Submission.objects.filter(assignment=assignment, student=request.user).only("lab_id").first()
+        if sub is None or sub.lab_id is None or str(sub.lab_id) != str(session.lab_id or ""):
+            raise ValidationError({"detail": ["This running lab isn't your work for this assignment."]})
+        lab_time = float(session.simulation.lab_time)
+        wait = lab_checks.LIVE_AFTER_SECONDS - lab_time
+        if wait > 0:
+            return Response({"ready": False, "starts_in": math.ceil(wait), "lab_time": lab_time})
+        try:
+            copy_ = lab_checks.copy_session(session)
+        except Exception:
+            raise ValidationError({"detail": ["The lab is busy. The checks will try again shortly."]})
+        unsaved = lab_checks.unsaved_devices(copy_)
+        run = lab_checks.check_session(assignment.checks, copy_, assignment.starter_topology)
+        return Response({"ready": True, **run, "unsaved": unsaved, "lab_time": lab_time,
+                         "checked_at": timezone.now()})
+
+
+def end_lab_sessions(lab_id) -> int:
+    """Stop every running copy of a saved lab (on any lab worker); how many."""
+    from apps.labs.services import lab_workers
+    lab_id, ended = str(lab_id), 0
+    if lab_workers.routes():
+        labs, _down = lab_workers.all_labs()
+        for lab in labs:
+            if lab.get("lab_id") == lab_id and lab_workers.end(lab["id"], adapter.ENDED_RESET):
+                ended += 1
+    for session in adapter.running_sessions():
+        if session.lab_id == lab_id and adapter.end_session(session.id, adapter.ENDED_RESET):
+            ended += 1
+    return ended
+
+
+BEFORE_RESET = " (before reset)"
+
+
+def reset_submission_lab(sub: Submission, assignment: Assignment) -> Submission:
+    """
+    Give the student a fresh copy of the starting lab.  Their old lab stays
+    theirs, renamed "… (before reset)", and any running copy of it stops.
+    The check results go (they were for the old lab); turn-ins, grade and
+    feedback stay.  Refused while the work is turned in.
+    """
+    with transaction.atomic():
+        sub = Submission.objects.select_for_update().select_related("lab").get(pk=sub.pk)
+        if sub.status == SubmissionStatus.SUBMITTED:
+            raise ValidationError({"detail": [
+                "This work is turned in. It has to be unsubmitted or returned before the lab can be reset."]})
+        old = sub.lab
+        if old is not None and not old.name.endswith(BEFORE_RESET):
+            old.name = old.name[:200 - len(BEFORE_RESET)] + BEFORE_RESET
+            old.save(update_fields=["name", "updated_at"])
+        course = assignment.course
+        sub.lab = Lab.objects.create(
+            owner_id=sub.student_id,
+            name=f"{assignment.title} — {course.code or course.name}"[:200],
+            description=f"My work for the {course.name} assignment “{assignment.title}”."[:2000],
+            topology=copy.deepcopy(assignment.starter_topology) or empty_canvas(),
+            parent=assignment.starter_lab,
+        )
+        sub.check_results, sub.check_score, sub.check_total = [], None, None
+        sub.check_error, sub.checked_at = "", None
+        sub.save(update_fields=["lab", "check_results", "check_score", "check_total",
+                                "check_error", "checked_at"])
+    if old is not None:
+        end_lab_sessions(old.pk)
+    return sub
+
+
+class AssignmentResetView(APIView):
+    """POST /courses/assignments/<id>/reset/ — a student resets their own lab."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, assignment_id):
+        assignment = student_assignment(request.user, assignment_id)
+        sub = Submission.objects.filter(assignment=assignment, student=request.user).first()
+        if sub is None or sub.lab_id is None:
+            raise ValidationError({"detail": ["Start the assignment first: there's no lab to reset."]})
+        sub = reset_submission_lab(sub, assignment)
+        return Response(_submission_data(request, sub))
+
+
+class SubmissionResetView(APIView):
+    """POST /courses/assignments/<id>/submissions/<student>/reset/ — a teacher
+    (or an administrator) resets a student's lab."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, assignment_id, student_id):
+        assignment = managed_assignment(request.user, assignment_id)
+        if assignment.course.status == CourseStatus.ARCHIVED:
+            raise ValidationError({"detail": ["This course is archived, so its work can't change."]})
+        sub = assignment.submissions.filter(student_id=student_id).first()
+        if sub is None or sub.lab_id is None:
+            raise ValidationError({"detail": ["This student hasn't started the assignment, so there's no lab to reset."]})
+        sub = reset_submission_lab(sub, assignment)
+        notices.lab_reset(sub, request.user)
         return Response(_submission_data(request, sub))
 
 

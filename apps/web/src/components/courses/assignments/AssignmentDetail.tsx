@@ -18,8 +18,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   CalendarClock, CheckCircle2, ChevronRight, ClipboardList, CopyPlus, ExternalLink, FileText,
-  FlaskConical, Gauge, Inbox, MessageSquareText, Pencil, Play, RefreshCw, Search, Send, SkipForward, Trash2,
-  Trophy, Undo2, UserRound, Users,
+  FlaskConical, Gauge, Inbox, MessageSquareText, Pencil, Play, RefreshCw, RotateCcw, Search, Send, SkipForward,
+  Trash2, Trophy, Undo2, UserRound, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -27,7 +27,8 @@ import { Markdown, MarkdownField } from "@/components/ui/Markdown";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import {
   assignmentHref, checkMyWork, deleteAssignment, dueFor, dueRelative, formatDue, formatWhen, getAssignment,
-  gradeMissing, isClosed, listSubmissions, rerunChecks, resubmitLabel, returnSubmission, startAssignment,
+  gradeMissing, isClosed, listSubmissions, rerunChecks, resetMyLab, resetStudentLab, resubmitLabel, returnSubmission,
+  startAssignment,
   submissionStateOf, submitAssignment, turnInBlock, unsubmitAssignment, updateAssignment, workspaceHref,
   type Assignment, type Submission, type SubmissionState,
 } from "@/lib/assignments-api";
@@ -504,6 +505,20 @@ function MyWork({ assignment, archived, onChange }: {
     if (ok) await run(() => unsubmitAssignment(assignment.id));
   }
 
+  async function reset() {
+    const ok = await confirm({
+      title: "Reset your lab?",
+      message: "You get a fresh copy of the starting lab to work in. Your current lab isn't deleted: it stays in your labs, " +
+        "named “(before reset)”. If it's running, it stops. Results from earlier checks are cleared.",
+      confirmLabel: "Reset lab",
+      tone: "warning",
+      from: { label: sub?.lab_name ?? "My lab", icon: FlaskConical },
+      to: { label: "Starting lab", icon: RotateCcw },
+      log: `%ASSIGN-4-RESET: ${assignment.title} lab reset`,
+    });
+    if (ok) await run(() => resetMyLab(assignment.id));
+  }
+
   const steps = [
     { label: "Start", done: Boolean(sub && !neverStarted) },
     { label: "Build", done: Boolean(sub && hasLab) },
@@ -602,6 +617,12 @@ function MyWork({ assignment, archived, onChange }: {
                 <Button variant="ghost" disabled={busy} onClick={() => void unsubmit()}
                   className="w-full" data-ripple>
                   <Undo2 size={14} aria-hidden="true" /> Unsubmit
+                </Button>
+              )}
+              {state !== "submitted" && (
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void reset()}
+                  className="w-full text-fg-muted" data-ripple title="Start over from the starting lab (your current lab is kept)">
+                  <RotateCcw size={13} aria-hidden="true" /> Reset lab
                 </Button>
               )}
             </>
@@ -749,6 +770,28 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
     setRows((list) => (list ?? []).map((r) => (r.student.id === updated.student.id ? updated : r)));
   }
 
+  async function resetLab(row: Submission) {
+    const who = row.student.full_name || row.student.email;
+    const ok = await confirm({
+      title: `Reset ${who}'s lab?`,
+      message: `${who} gets a fresh copy of the starting lab. Their current lab isn't deleted: it stays in their labs, ` +
+        "named “(before reset)”. If it's running, it stops. Check results are cleared; the grade and turn-ins stay. " +
+        "They're told about it.",
+      confirmLabel: "Reset lab",
+      tone: "warning",
+      from: { label: row.lab_name ?? "Their lab", icon: FlaskConical },
+      to: { label: "Starting lab", icon: RotateCcw },
+      log: `%ASSIGN-4-RESET: ${who}'s lab reset`,
+    });
+    if (!ok) return;
+    setError(null);
+    try {
+      replace(await resetStudentLab(assignment.id, row.student.id));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
   return (
     <section className={CARD} aria-labelledby="subs-title">
       <div className="flex flex-col gap-3 border-b border-line p-4 sm:p-5">
@@ -893,6 +936,12 @@ function Submissions({ assignment, onChanged }: { assignment: Assignment; onChan
                             aria-label={`Open ${name}'s lab`} title="Open the student's lab in the workspace (read-only)">
                             <ExternalLink size={12} aria-hidden="true" /> <span className="hidden lg:inline">Lab</span>
                           </a>
+                        )}
+                        {r.lab_id && r.status !== "submitted" && (
+                          <button type="button" data-ripple onClick={() => void resetLab(r)} className={ROW_BTN}
+                            aria-label={`Reset ${name}'s lab`} title="Give this student a fresh copy of the starting lab (their lab is kept)">
+                            <RotateCcw size={12} aria-hidden="true" />
+                          </button>
                         )}
                         {(r.status === "submitted" || r.status === "returned" ||
                           (r.state === "missing" && assignment.status === "published")) && (

@@ -161,7 +161,8 @@ class FromMainAPI(BasePermission):
         return lab_workers.valid_key(request.headers.get(lab_workers.KEY_HEADER))
 
 
-_ENDED_REASONS = {adapter.ENDED_BY_ADMIN, adapter.ENDED_REPLACED, adapter.ENDED_IDLE}
+_ENDED_REASONS = {adapter.ENDED_BY_ADMIN, adapter.ENDED_REPLACED, adapter.ENDED_IDLE,
+                  adapter.ENDED_RESET}
 
 
 class InternalLabListView(APIView):

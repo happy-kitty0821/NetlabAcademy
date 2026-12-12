@@ -1251,27 +1251,56 @@ def boot_for_checks(canvas: dict | None):
     return session
 
 
-def run_checks(checks: list[dict], canvas: dict | None,
-               starter: dict | None = None) -> dict[str, Any]:
+# Fields of a check that name a device (by its id in the starting lab).
+_DEVICE_FIELDS = ("device", "neighbor")
+
+
+def replacements(devices: dict, starter: dict | None) -> dict[str, str]:
     """
-    Start the saved lab and run every check.  Returns
-    ``{"results": [{id, passed, earned, detail}], "score", "total", "error"}``;
-    ``error`` is set (and every check failed) when the lab can't start.
-    Devices the student deleted are named as in the *starter* lab.
+    Stand-ins for starting-lab devices the student deleted: a device that
+    wasn't in the starting lab, with the same name (any case) and the same
+    kind (router, switch or PC), takes the deleted one's place.  Only an
+    unambiguous match counts.  Returns {starting-lab id: stand-in id}.
+    """
+    start = canvas_devices(starter)
+    start_ids = {d["id"] for d in start}
+    added: dict[tuple[str, str], list[str]] = {}
+    for dev_id, device in devices.items():
+        if dev_id not in start_ids:
+            key = (str(device.hostname).strip().lower(), device.model.value)
+            added.setdefault(key, []).append(dev_id)
+    found = {}
+    for d in start:
+        if d["id"] in devices:
+            continue
+        match = added.get((d["hostname"].strip().lower(), d["model"]), [])
+        if len(match) == 1:
+            found[d["id"]] = match[0]
+    return found
+
+
+def _with_stand_ins(checks: list[dict], stand_ins: dict[str, str]) -> list[dict]:
+    """The checks with deleted devices swapped for their stand-ins."""
+    if not stand_ins:
+        return checks
+    return [{**c, **{f: stand_ins[c[f]] for f in _DEVICE_FIELDS if c.get(f) in stand_ins}}
+            for c in checks]
+
+
+def check_session(checks: list[dict], session, starter: dict | None,
+                  canvas: dict | None = None) -> dict[str, Any]:
+    """
+    Run every check on a started lab (*session*).  Returns
+    ``{"results": [{id, passed, earned, detail}], "score", "total", "error"}``.
+    Devices the student deleted are named as in the *starter* lab, or
+    replaced by a stand-in with the same name (see ``replacements``).
     """
     total = sum(c["points"] for c in checks)
     hostnames = {d["id"]: d["hostname"] for d in canvas_devices(starter)}
     hostnames.update({d["id"]: d["hostname"] for d in canvas_devices(canvas)})
-    try:
-        session = boot_for_checks(canvas)
-    except Exception as exc:  # LabError, or the simulator refusing the topology
-        message = str(exc) or "The lab couldn't be started."
-        return {"results": [{"id": c["id"], "passed": False, "earned": 0, "detail": message}
-                            for c in checks],
-                "score": 0, "total": total, "error": message}
     ctx = _Context(session, hostnames)
     results = []
-    for check in checks:
+    for check in _with_stand_ins(checks, replacements(ctx.devices, starter)):
         try:
             passed, detail = _run_one(ctx, check)
         except Exception:  # one broken check must not hide the others
@@ -1280,3 +1309,83 @@ def run_checks(checks: list[dict], canvas: dict | None,
                         "earned": check["points"] if passed else 0, "detail": detail})
     score = apply_groups(checks, results)
     return {"results": results, "score": score, "total": total, "error": ""}
+
+
+def run_checks(checks: list[dict], canvas: dict | None,
+               starter: dict | None = None) -> dict[str, Any]:
+    """
+    Start the saved lab and run every check (see ``check_session``);
+    ``error`` is set (and every check failed) when the lab can't start.
+    """
+    total = sum(c["points"] for c in checks)
+    try:
+        session = boot_for_checks(canvas)
+    except Exception as exc:  # LabError, or the simulator refusing the topology
+        message = str(exc) or "The lab couldn't be started."
+        return {"results": [{"id": c["id"], "passed": False, "earned": 0, "detail": message}
+                            for c in checks],
+                "score": 0, "total": total, "error": message}
+    return check_session(checks, session, starter, canvas)
+
+
+# ── Live checks ──────────────────────────────────────────────────────────────
+
+# Lab time a running lab needs before live checks start, so protocols that
+# take time (CDP, DTP, spanning tree, OSPF) have settled, as for saved labs.
+LIVE_AFTER_SECONDS = SETTLE_SECONDS
+
+
+def copy_session(session):
+    """
+    A private copy of a running lab, so the checks' own pings and commands
+    don't show up in the student's lab (packet trace, ARP tables, consoles).
+    """
+    import copy as _copy
+    for attempt in range(3):
+        try:
+            simulation = _copy.deepcopy(session.simulation)
+            break
+        except RuntimeError:  # the lab changed while it was being copied
+            if attempt == 2:
+                raise
+    return adapter.SimulationSession(id=f"check-{uuid.uuid4()}", simulation=simulation,
+                                     topology_doc=session.topology_doc, seed=session.seed)
+
+
+def _config_body(text: str) -> list[str]:
+    """A configuration's lines without the header IOS adds and blank lines."""
+    lines = []
+    for line in (text or "").splitlines():
+        line = line.rstrip()
+        if not line or line.startswith(("Building configuration", "Current configuration", "version ")):
+            continue
+        lines.append(line)
+    return lines
+
+
+def unsaved_devices(session) -> list[dict[str, str]]:
+    """
+    Routers and switches whose running-config differs from what ``write
+    memory`` last saved (or that were never saved): what the checks on the
+    saved lab won't see.  Run on a copy (see ``copy_session``).
+    """
+    from simulator_core.types import DeviceModel
+    found = []
+    for dev_id, device in session.simulation.topology.devices.items():
+        if device.model not in (DeviceModel.ROUTER, DeviceModel.SWITCH) or getattr(device, "is_hub", False):
+            continue
+        if getattr(device, "generic_settings", None) is not None:
+            continue  # a generic device keeps its panel's settings by itself
+        name = "config.text" if device.model == DeviceModel.SWITCH else "startup-config"
+        saved = device.config.saved_configs.get(name)
+        if saved is None and not device.config.config_modified:
+            continue  # never configured, so there is nothing to save
+        try:
+            running = adapter.run_device_command(session, dev_id, "show running-config")
+        except Exception:
+            continue
+        if saved is None:
+            found.append({"id": dev_id, "hostname": device.hostname, "reason": "never_saved"})
+        elif _config_body(running) != _config_body(saved.text):
+            found.append({"id": dev_id, "hostname": device.hostname, "reason": "changed"})
+    return sorted(found, key=lambda d: d["hostname"].lower())

@@ -17,7 +17,8 @@ export type NotificationKind =
   | "announcement"
   | "exam_published"
   | "exam_submitted"
-  | "exam_allowance";
+  | "exam_allowance"
+  | "lab_reset";
 
 export interface AppNotification {
   id: string;

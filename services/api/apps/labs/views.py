@@ -732,6 +732,9 @@ _ENDED_MESSAGES = {
     adapter.ENDED_REPLACED:
         f"This lab was stopped because you started another one (you can run "
         f"{adapter.MAX_LABS_PER_USER} at a time). {_LOST}",
+    adapter.ENDED_RESET:
+        "This assignment's lab was reset to the starting lab, so this copy was stopped. "
+        "It's kept in your labs, named “(before reset)”. Open the assignment to work in the fresh copy.",
 }
 
 

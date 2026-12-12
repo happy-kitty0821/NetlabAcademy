@@ -1002,10 +1002,12 @@ function SuggestDialog({ assignment, room, onClose, onAdd }: {
 
 // ── Results ──────────────────────────────────────────────────────────────────
 
-export function CheckResults({ assignment, submission, devices = [] }: {
+export function CheckResults({ assignment, submission, devices = [], caption }: {
   assignment: Assignment;
   submission: Submission;
   devices?: StarterDevice[];
+  /** Replaces "Checked <when>" in the header (live checks say so). */
+  caption?: React.ReactNode;
 }) {
   if (!submission.checked_at) return null;
   const byId = new Map<string, CheckResult>(submission.check_results.map((r) => [r.id, r]));
@@ -1017,7 +1019,7 @@ export function CheckResults({ assignment, submission, devices = [] }: {
           <Gauge size={13} aria-hidden="true" />
           {submission.check_score ?? 0}/{submission.check_total ?? 0} points from checks
         </span>
-        <span className="ml-auto text-fg-muted">Checked {formatWhen(submission.checked_at)}</span>
+        <span className="ml-auto text-fg-muted">{caption ?? <>Checked {formatWhen(submission.checked_at)}</>}</span>
       </div>
       {submission.check_error && (
         <p role="alert" className="border-b border-line px-3 py-2 text-xs text-danger">
