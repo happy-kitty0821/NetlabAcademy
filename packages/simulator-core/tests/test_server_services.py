@@ -324,8 +324,7 @@ def test_clear_syslog(lab):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("pools, message", [
-    ([_pool(mask="255.255.255.1")], "not a valid network"),
-    ([_pool(network="192.168.10.5")], "not a valid network"),
+    ([_pool(mask="255.255.255.1")], "not a valid subnet mask"),
     ([_pool(default_router="10.0.0.1")], "not in 192.168.10.0/24"),
     ([_pool(start="10.0.0.5")], "not a host address"),
     ([_pool(max_users=0)], "at least 1"),
@@ -341,6 +340,24 @@ def test_bad_pool_is_rejected(lab, pools, message):
     with pytest.raises(ValueError, match=message):
         svc.configure({"dhcp": {"enabled": True, "pools": pools}})
     assert list(svc.dhcp.pools) == ["LAN"]      # unchanged
+
+
+def test_pool_network_may_be_any_address_in_the_subnet(lab):
+    sim, s = lab
+    svc = _services(sim, "srv2")
+    _configure(sim, "srv2", dhcp=[_pool(network="192.168.10.5")])
+    assert str(svc.dhcp.pools["LAN"].network) == "192.168.10.0/24"
+    # The case from the panel: a /21 given by its gateway's address.
+    _configure(sim, "srv2", dhcp=[_pool(name="VLAN-10", network="172.16.10.1",
+                                        mask="255.255.248.0", default_router="172.16.10.1", start="")])
+    assert str(svc.dhcp.pools["VLAN-10"].network) == "172.16.8.0/21"
+    # Written that way, a pool that falls in the same subnet still collides.
+    with pytest.raises(ValueError, match=r"overlaps pool VLAN-10 \(172.16.8.0/21\)"):
+        svc.configure({"dhcp": {"enabled": True, "pools": [
+            _pool(name="VLAN-10", network="172.16.10.1", mask="255.255.248.0",
+                  default_router="172.16.10.1", start=""),
+            _pool(name="VLAN-11", network="172.16.11.1", mask="255.255.255.0",
+                  default_router="172.16.11.1", start="")]}})
 
 
 @pytest.mark.parametrize("records, message", [
