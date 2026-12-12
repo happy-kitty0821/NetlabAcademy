@@ -193,16 +193,18 @@ def _parse_pools(items: list[dict[str, Any]]) -> tuple[dict[str, DHCPPool], dict
         label = f"Pool {name}"
         network = _ip(item.get("network"), f"{label} network", required=True)
         mask = _ip(item.get("mask"), f"{label} subnet mask", required=True)
+        # Any address in the subnet will do (172.16.10.1 255.255.248.0 is
+        # the pool for 172.16.8.0/21); only the mask has to be a real one.
         try:
-            net = IPv4Network(f"{network}/{mask}", strict=True)
+            net = IPv4Network(f"{network}/{mask}", strict=False)
         except ValueError:
-            raise ValueError(f"{label}: {network} {mask} is not a valid network "
-                             "(check the mask, and that the host bits are zero).") from None
+            raise ValueError(f"{label}: {mask} is not a valid subnet mask.") from None
         if net.prefixlen > 30:
             raise ValueError(f"{label}: the network is too small for clients.")
         for other in pools.values():
             if other.network.overlaps(net):
-                raise ValueError(f"{label} overlaps pool {other.name}.")
+                raise ValueError(f"{label} ({net}) overlaps pool {other.name} "
+                                 f"({other.network}).")
         router = _ip(item.get("default_router"), f"{label} default gateway")
         if router is not None and router not in net:
             raise ValueError(f"{label}: default gateway {router} is not in {net}.")
