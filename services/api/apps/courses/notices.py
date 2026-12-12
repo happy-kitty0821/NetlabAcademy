@@ -5,9 +5,10 @@ The notifications courses and assignments send, in one place so the views
 just say what happened.
 
     student added to a course (by email or in bulk)   → the student
-    student joined with the code                      → the instructor (grouped)
+    instructor added as a co-instructor               → that instructor
+    student joined with the code                      → the course's teachers (grouped)
     assignment published                              → the course's students
-    work turned in                                    → the instructor (grouped per assignment)
+    work turned in                                    → the course's teachers (grouped per assignment)
     work returned, or graded as missing               → the student
     due date extended for a student                   → that student
     announcement posted                               → the course's students
@@ -52,9 +53,20 @@ def added_to_course(students, course, actor, moved_from=None) -> None:
     )
 
 
+def co_instructor_added(teacher, course, actor) -> None:
+    notify(
+        [teacher],
+        kind=NotificationKind.COURSE_ADDED,
+        title=f"You were added to {course.name} as a co-instructor",
+        body=f"Added by {_name(actor)}",
+        link=course_link(course),
+        actor=actor,
+    )
+
+
 def student_joined(course, student) -> None:
     notify(
-        [course.instructor_id],
+        course.teacher_ids(),
         kind=NotificationKind.STUDENT_JOINED,
         title=lambda n: f"{_and_others(_name(student), n)} joined {_label(course)}",
         body=course.name,
@@ -80,7 +92,7 @@ def work_turned_in(submission) -> None:
     assignment = submission.assignment
     course = assignment.course
     notify(
-        [course.instructor_id],
+        course.teacher_ids(),
         kind=NotificationKind.WORK_TURNED_IN,
         title=lambda n: f"{_and_others(_name(submission.student), n)} turned in {assignment.title}",
         body=f"{course.name}{' · late' if submission.late else ''}",

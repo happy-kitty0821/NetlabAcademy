@@ -32,13 +32,15 @@ class LabQuerySet(models.QuerySet):
     def visible_to(self, user) -> "LabQuerySet":
         """
         Labs ``user`` may open: their own, every shared lab, and students'
-        assignment labs in courses ``user`` teaches (every course for admins).
+        assignment labs in courses ``user`` teaches or co-teaches (every course
+        for admins).
         """
+        from apps.courses.models import taught_by  # local: labs.models stays free of a courses import
         visible = Q(owner=user) | Q(visibility=LabVisibility.PUBLIC)
         if getattr(user, "role", None) == "admin":
             visible |= Q(assignment_submission__isnull=False)
         else:
-            visible |= Q(assignment_submission__assignment__course__instructor=user)
+            visible |= taught_by(user, "assignment_submission__assignment__course__")
         return self.filter(visible)
 
 

@@ -3,9 +3,10 @@ apps.courses.models
 ~~~~~~~~~~~~~~~~~~~
 Courses and enrolment.
 
-A course is taught by one instructor (or an administrator).  Students join it
-with the course's join code, or the instructor adds them by email; each
-student in a course has one ``Enrollment`` row.
+A course has one lead instructor (or an administrator) and any number of
+co-instructors (``CoInstructor``), who teach it alongside them.  Students join
+it with the course's join code, or a teacher adds them by email; each student
+in a course has one ``Enrollment`` row.
 
 Archiving a course keeps it and its students but closes it to new students.
 Assignments (a later feature) hang off ``Course``.
@@ -18,6 +19,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 
 # No 0/O or 1/I/L, so a code read aloud or copied off a slide is unambiguous.
@@ -84,6 +86,26 @@ class Course(models.Model):
     def accepts_students(self) -> bool:
         return self.status == CourseStatus.ACTIVE and self.join_enabled
 
+    def co_instructor_ids(self) -> set:
+        """Its co-instructors' ids, read once per instance (prefetched links count)."""
+        ids = self.__dict__.get("_co_instructor_ids")
+        if ids is None:
+            ids = {link.user_id for link in self.co_instructor_links.all()}
+            self.__dict__["_co_instructor_ids"] = ids
+        return ids
+
+    def is_taught_by(self, user) -> bool:
+        """``user`` is its lead instructor, or a co-instructor who is still an instructor."""
+        if not (user and user.pk):
+            return False
+        if self.instructor_id == user.pk:
+            return True
+        return getattr(user, "role", None) == "instructor" and user.pk in self.co_instructor_ids()
+
+    def teacher_ids(self) -> list:
+        """The lead instructor and the co-instructors, for notifications."""
+        return [self.instructor_id, *sorted(self.co_instructor_ids() - {self.instructor_id}, key=str)]
+
 
 class Enrollment(models.Model):
     course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="enrollments")
@@ -107,6 +129,49 @@ class Enrollment(models.Model):
 
     def __str__(self) -> str:
         return f"{self.student} in {self.course}"
+
+
+class CoInstructor(models.Model):
+    """
+    An instructor who teaches a course alongside its lead instructor.
+
+    Co-instructors manage the course as the lead instructor does (students,
+    assignments, grading, exams, announcements), except that only the lead
+    instructor and administrators delete the course or choose its
+    co-instructors.  A co-instructor may leave a course.
+    """
+
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name="co_instructor_links")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="co_teaching")
+    added_at = models.DateTimeField(auto_now_add=True)
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["added_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["course", "user"], name="unique_course_co_instructor"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user} co-teaches {self.course}"
+
+
+def taught_by(user, path: str = "") -> Q:
+    """
+    Courses ``user`` teaches, as lead or co-instructor.  ``path`` leads from
+    the model being filtered to its course: "" for ``Course``, "course__" for
+    an assignment.  The co-instructor half is a subquery, so it adds no join
+    and no duplicate rows.
+    """
+    co = CoInstructor.objects.filter(user=user).values("course_id")
+    return Q(**{f"{path}instructor": user}) | Q(**{f"{path}pk__in": co})
 
 
 # ── Assignments ───────────────────────────────────────────────────────────────

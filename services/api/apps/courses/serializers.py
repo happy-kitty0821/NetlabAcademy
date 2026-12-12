@@ -9,11 +9,17 @@ from rest_framework import serializers
 
 from apps.accounts.models import AccountStatus, Role, User
 
-from .models import Course, Enrollment, normalise_join_code
+from .models import CoInstructor, Course, Enrollment, normalise_join_code
 
 
 def can_manage(user, course: Course) -> bool:
-    """The course's instructor and administrators may change it."""
+    """The course's instructor, its co-instructors and administrators may change it."""
+    return bool(user and user.is_authenticated
+                and (user.role == Role.ADMIN or course.is_taught_by(user)))
+
+
+def can_administer(user, course: Course) -> bool:
+    """Only the lead instructor and administrators delete a course or choose its co-instructors."""
     return bool(user and user.is_authenticated
                 and (user.role == Role.ADMIN or course.instructor_id == user.pk))
 
@@ -34,6 +40,8 @@ class CourseSerializer(serializers.ModelSerializer):
 
     ``instructor_id`` picks the instructor; only administrators may set it
     (the view enforces that), everyone else teaches the courses they create.
+    ``co_instructors`` teach it alongside the instructor; ``can_administer``
+    says whether the caller may delete the course and choose them.
     """
 
     instructor = PersonSerializer(read_only=True)
@@ -48,6 +56,8 @@ class CourseSerializer(serializers.ModelSerializer):
     join_code = serializers.SerializerMethodField()
     student_count = serializers.IntegerField(read_only=True, default=0)
     can_manage = serializers.SerializerMethodField()
+    can_administer = serializers.SerializerMethodField()
+    co_instructors = serializers.SerializerMethodField()
     joined_at = serializers.DateTimeField(read_only=True, default=None)
 
     class Meta:
@@ -62,8 +72,10 @@ class CourseSerializer(serializers.ModelSerializer):
             "join_code",
             "instructor",
             "instructor_id",
+            "co_instructors",
             "student_count",
             "can_manage",
+            "can_administer",
             "joined_at",
             "created_at",
             "updated_at",
@@ -79,6 +91,13 @@ class CourseSerializer(serializers.ModelSerializer):
 
     def get_can_manage(self, obj: Course) -> bool:
         return can_manage(self._user(), obj)
+
+    def get_can_administer(self, obj: Course) -> bool:
+        return can_administer(self._user(), obj)
+
+    def get_co_instructors(self, obj: Course) -> list:
+        links = sorted(obj.co_instructor_links.all(), key=lambda link: link.added_at)
+        return PersonSerializer([link.user for link in links], many=True).data
 
     def validate_name(self, value: str) -> str:
         value = value.strip()
@@ -143,3 +162,29 @@ class AddMemberSerializer(serializers.Serializer):
         if student.status != AccountStatus.ACTIVE:
             raise serializers.ValidationError("This student's account is not active.")
         return student
+
+
+class AddCoInstructorSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate_email(self, value: str) -> User:
+        user = User.objects.filter(email__iexact=value.strip()).first()
+        if user is None or user.role != Role.INSTRUCTOR:
+            raise serializers.ValidationError("No instructor account uses this email.")
+        if user.status != AccountStatus.ACTIVE:
+            raise serializers.ValidationError("This instructor's account is not active.")
+        return user
+
+
+class CoInstructorSerializer(serializers.ModelSerializer):
+    """A co-instructor of a course, with when and by whom they were added."""
+
+    id = serializers.UUIDField(source="user.id", read_only=True)
+    full_name = serializers.CharField(source="user.full_name", read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
+    role = serializers.CharField(source="user.role", read_only=True)
+
+    class Meta:
+        model = CoInstructor
+        fields = ["id", "full_name", "email", "role", "added_at"]
+        read_only_fields = fields

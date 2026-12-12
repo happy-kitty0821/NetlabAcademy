@@ -43,6 +43,7 @@ from .models import (
     effective_due_at,
     extension_dates,
     prime_due_dates,
+    taught_by,
 )
 from .views import course_queryset
 
@@ -65,12 +66,12 @@ def _assignment_ref(a: Assignment) -> dict:
 def _courses(user) -> list[dict]:
     enrolled = Enrollment.objects.filter(student=user).values("course_id")
     qs = course_queryset(user).filter(
-        Q(instructor=user) | Q(pk__in=enrolled), status=CourseStatus.ACTIVE)
+        taught_by(user) | Q(pk__in=enrolled), status=CourseStatus.ACTIVE)
     return [
         {
             **_course_ref(c),
             "student_count": c.student_count,
-            "teaching": c.instructor_id == user.pk,
+            "teaching": c.is_taught_by(user),
             "instructor": c.instructor.full_name or c.instructor.email,
         }
         for c in qs.order_by("name")
@@ -122,7 +123,7 @@ def _student_blocks(user, now) -> dict:
 def _teacher_blocks(user, now) -> dict:
     assignments = list(
         Assignment.objects.filter(
-            course__instructor=user, course__status=CourseStatus.ACTIVE,
+            taught_by(user, "course__"), course__status=CourseStatus.ACTIVE,
             status=AssignmentStatus.PUBLISHED)
         .select_related("course"))
     if not assignments:

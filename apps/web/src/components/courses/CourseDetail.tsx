@@ -3,8 +3,10 @@
 /**
  * /courses/<id> — one course.
  *
- * Its instructor and administrators manage it here: details, the join code,
- * and the students.  Its students see the course and can leave it.
+ * Its instructor, co-instructors and administrators manage it here: details,
+ * the join code, and the students.  Only the instructor and administrators
+ * delete it or choose its co-instructors; a co-instructor can leave it.  Its
+ * students see the course and its teachers, and can leave it.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -12,15 +14,16 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   AlertTriangle, Archive, ArchiveRestore, ArrowLeft, BookOpen, CalendarDays, Check, CheckCircle2, ChevronRight, Clock, Copy, KeyRound,
-  Link2, LogOut, Mail, MoreHorizontal, Pencil, RefreshCw, Search, ShieldCheck, Table2, Trash2, UserMinus,
+  GraduationCap, Link2, LogOut, Mail, MoreHorizontal, Pencil, RefreshCw, Search, ShieldCheck, Table2, Trash2, UserMinus,
   UserPlus, UserRound, Users, X, type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useAuth } from "@/lib/auth-context";
 import {
-  addMember, copyText, courseHue, deleteCourse, formatDate, formatJoinCode, getCourse, joinLink, listMembers,
-  newJoinCode, removeMember, updateCourse, type Course, type CourseMember,
+  addCoInstructor, addMember, copyText, courseHue, deleteCourse, formatDate, formatJoinCode, getCourse, joinLink,
+  listMembers, newJoinCode, removeCoInstructor, removeMember, updateCourse, type Course, type CourseMember,
+  type CoursePerson,
 } from "@/lib/courses-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
 import { CourseBanner } from "./CourseCard";
@@ -177,8 +180,32 @@ export function CourseDetail() {
     }
   }
 
+  /** Leave a course you co-teach. */
+  async function stopTeaching() {
+    if (!course || !user) return;
+    const ok = await confirm({
+      title: `Leave ${course.name}?`,
+      message: "You stop teaching this course and no longer see it. Its instructor can add you again.",
+      confirmLabel: "Leave course",
+      tone: "warning",
+      from: { label: user.full_name || "You", icon: GraduationCap },
+      to: { label, icon: LogOut },
+      log: `%COURSE-5-TEACHER_LEAVE: ${user.email} leaving ${label}`,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await removeCoInstructor(course.id, user.id);
+      router.push("/courses");
+    } catch (err) {
+      setNotice({ kind: "error", text: errorText(err) });
+      setBusy(false);
+    }
+  }
+
   const joinOpen = course.join_enabled && !archived;
   const hue = courseHue(course.id);
+  const coTeaching = Boolean(user && course.co_instructors.some((p) => p.id === user.id));
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -246,7 +273,9 @@ export function CourseDetail() {
                     ? { label: "Restore course", icon: ArchiveRestore,
                         run: () => void patch({ status: "active" }, "Course restored.") }
                     : { label: "Archive course", icon: Archive, run: () => void archive() },
-                  { label: "Delete course", icon: Trash2, run: () => void remove(), danger: true },
+                  ...(course.can_administer
+                    ? [{ label: "Delete course", icon: Trash2, run: () => void remove(), danger: true }]
+                    : coTeaching ? [{ label: "Leave course", icon: LogOut, run: () => void stopTeaching() }] : []),
                 ]} />
               </>
             ) : (
@@ -265,6 +294,13 @@ export function CourseDetail() {
                 {initials(course.instructor.full_name, course.instructor.email)}
               </span>
               <span className="truncate">{course.instructor.full_name || course.instructor.email}</span>
+              {course.co_instructors.length > 0 && (
+                <span className="shrink-0 rounded-full bg-overlay px-1.5 py-px text-[11px] font-medium text-fg-muted"
+                  title={`Co-instructors: ${course.co_instructors.map((p) => p.full_name || p.email).join(", ")}`}>
+                  +{course.co_instructors.length}
+                  <span className="sr-only"> co-instructor{course.co_instructors.length === 1 ? "" : "s"}</span>
+                </span>
+              )}
               {!course.can_manage && (
                 <a href={`mailto:${course.instructor.email}`} aria-label={`Email ${course.instructor.full_name || "the instructor"}`}
                   className="inline-flex shrink-0 items-center gap-1 rounded p-1 text-accent hover:bg-accent-subtle">
@@ -341,6 +377,7 @@ export function CourseDetail() {
                 onChange={(c) => setCourse(c)}
                 onToggle={(on) => void patch({ join_enabled: on },
                   on ? "Students can join with the code again." : "Joining is closed. The code no longer works.")} />
+              <TeachersPanel course={course} onChange={(c) => setCourse(c)} />
             </div>
           </div>
         </>
@@ -363,13 +400,16 @@ export function CourseDetail() {
   );
 }
 
-/** A student's way to reach the instructor, beside the course content. */
+/** A student's way to reach the instructor (and co-instructors), beside the course content. */
 function InstructorCard({ course }: { course: Course }) {
   const name = course.instructor.full_name || course.instructor.email;
   const hue = courseHue(course.id);
+  const co = course.co_instructors;
   return (
     <aside aria-labelledby="instructor-title" className="rounded-xl border border-line bg-panel p-4 lg:sticky lg:top-4">
-      <h2 id="instructor-title" className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Your instructor</h2>
+      <h2 id="instructor-title" className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
+        {co.length ? "Your instructors" : "Your instructor"}
+      </h2>
       <div className="mt-3 flex items-center gap-3">
         <span aria-hidden="true"
           className="flex size-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
@@ -384,6 +424,26 @@ function InstructorCard({ course }: { course: Course }) {
       <Button as="a" size="sm" variant="secondary" href={`mailto:${course.instructor.email}`} data-ripple className="mt-4 w-full">
         <Mail size={13} aria-hidden="true" /> Send an email
       </Button>
+      {co.length > 0 && (
+        <ul className="mt-4 space-y-2 border-t border-line pt-3" aria-label="Co-instructors">
+          {co.map((p) => (
+            <li key={p.id} className="flex items-center gap-2.5">
+              <span aria-hidden="true"
+                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-[10px] font-semibold text-accent">
+                {initials(p.full_name, p.email)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium text-fg">{p.full_name || p.email}</span>
+                <span className="block text-[11px] text-fg-subtle">Co-instructor</span>
+              </span>
+              <a href={`mailto:${p.email}`} aria-label={`Email ${p.full_name || p.email}`} data-ripple
+                className="inline-flex shrink-0 items-center rounded p-1.5 text-accent hover:bg-accent-subtle">
+                <Mail size={13} aria-hidden="true" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
     </aside>
   );
 }
@@ -549,6 +609,124 @@ function JoinCodePanel({ course, busy, onChange, onToggle }: {
         Issue a new code
       </button>
       {error && <p role="alert" className="text-[11px] text-danger">{error}</p>}
+    </section>
+  );
+}
+
+// ── Teachers ─────────────────────────────────────────────────────────────────
+
+/**
+ * The course's instructor and co-instructors, beside the join code.  The
+ * instructor and administrators add co-instructors by email and remove them.
+ */
+function TeachersPanel({ course, onChange }: { course: Course; onChange: (course: Course) => void }) {
+  const confirm = useConfirm();
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const label = course.code || course.name;
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    if (!email.trim() || adding) return;
+    setAdding(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const added = await addCoInstructor(course.id, email.trim());
+      const person: CoursePerson = { id: added.id, full_name: added.full_name, email: added.email, role: added.role };
+      onChange({ ...course, co_instructors: [...course.co_instructors, person] });
+      setEmail("");
+      setNotice(`${added.full_name || added.email} now co-teaches this course.`);
+    } catch (err) {
+      setError(fieldErrors(err).email ?? errorText(err));
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  async function remove(person: CoursePerson) {
+    const name = person.full_name || person.email;
+    const ok = await confirm({
+      title: `Remove ${name}?`,
+      message: "They stop teaching this course and no longer see it. Assignments, grades and exams they set stay.",
+      confirmLabel: "Remove co-instructor",
+      tone: "danger",
+      from: { label: name, icon: GraduationCap },
+      to: { label, icon: UserMinus },
+      log: `%COURSE-5-TEACHER_DOWN: ${person.email} removed from ${label}`,
+    });
+    if (!ok) return;
+    setRemoving(person.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await removeCoInstructor(course.id, person.id);
+      onChange({ ...course, co_instructors: course.co_instructors.filter((p) => p.id !== person.id) });
+      setNotice(`Removed ${name}.`);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setRemoving(null);
+    }
+  }
+
+  const rows: { person: CoursePerson; lead: boolean }[] = [
+    { person: course.instructor, lead: true },
+    ...course.co_instructors.map((person) => ({ person, lead: false })),
+  ];
+
+  return (
+    <section className="space-y-3 rounded-xl border border-line bg-panel p-4" aria-labelledby="teachers-title">
+      <div className="flex items-center gap-2">
+        <GraduationCap size={14} className="text-accent" aria-hidden="true" />
+        <h2 id="teachers-title" className="flex-1 text-sm font-semibold text-fg">Teachers</h2>
+        <span className="text-[11px] tabular-nums text-fg-muted">{rows.length}</span>
+      </div>
+
+      <ul className="space-y-2">
+        {rows.map(({ person, lead }) => (
+          <li key={person.id} className="flex items-center gap-2.5">
+            <span aria-hidden="true"
+              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-[10px] font-semibold text-accent">
+              {initials(person.full_name, person.email)}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-medium text-fg">{person.full_name || person.email}</span>
+              <span className="block text-[11px] text-fg-subtle">{lead ? "Instructor" : "Co-instructor"}</span>
+            </span>
+            {!lead && course.can_administer && (
+              <button type="button" onClick={() => void remove(person)} disabled={removing === person.id} data-ripple
+                aria-label={`Remove ${person.full_name || person.email}`} title="Remove co-instructor"
+                className="shrink-0 rounded-md p-1.5 text-fg-muted hover:bg-danger/10 hover:text-danger disabled:opacity-50">
+                <UserMinus size={13} />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {course.can_administer && (
+        <form onSubmit={add} className="space-y-1.5" noValidate>
+          <div className="flex gap-2">
+            <label className="relative min-w-0 flex-1">
+              <span className="sr-only">Instructor email</span>
+              <UserPlus size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" aria-hidden="true" />
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                placeholder="Add a co-instructor by email" aria-invalid={error ? true : undefined}
+                className="w-full rounded-md border border-line bg-panel py-1.5 pl-8 pr-2 text-xs text-fg outline-none focus:border-accent aria-[invalid=true]:border-danger" />
+            </label>
+            <Button type="submit" size="sm" data-ripple disabled={!email.trim() || adding} loading={adding}>Add</Button>
+          </div>
+          <p className="text-[11px] text-fg-muted">
+            Co-instructors manage students, assignments, grades and exams. Only the instructor and administrators delete the course or choose co-instructors.
+          </p>
+          {error && <p role="alert" className="text-[11px] text-danger">{error}</p>}
+          {notice && !error && <p role="status" className="text-[11px] text-ok">{notice}</p>}
+        </form>
+      )}
     </section>
   );
 }

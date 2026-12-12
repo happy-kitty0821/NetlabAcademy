@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Assignment, Course, Enrollment, Submission
+from .models import Assignment, CoInstructor, Course, Enrollment, Submission
 
 
 class EnrollmentInline(admin.TabularInline):
@@ -10,13 +10,20 @@ class EnrollmentInline(admin.TabularInline):
     raw_id_fields = ["student", "added_by"]
 
 
+class CoInstructorInline(admin.TabularInline):
+    model = CoInstructor
+    fk_name = "course"
+    extra = 0
+    raw_id_fields = ["user", "added_by"]
+
+
 @admin.register(Course)
 class CourseAdmin(admin.ModelAdmin):
     list_display = ["name", "code", "instructor", "status", "join_enabled", "created_at"]
     list_filter = ["status", "join_enabled"]
     search_fields = ["name", "code", "instructor__email"]
     raw_id_fields = ["instructor"]
-    inlines = [EnrollmentInline]
+    inlines = [CoInstructorInline, EnrollmentInline]
 
 
 class SubmissionInline(admin.TabularInline):

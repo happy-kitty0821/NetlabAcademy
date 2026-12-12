@@ -13,12 +13,17 @@ Courses and enrolment, mounted at /api/v1/courses/.
     GET    /<id>/members/         the course's students
     POST   /<id>/members/         add a student by email
     DELETE /<id>/members/<user>/  remove a student; a student may remove themself
+    GET    /<id>/co-instructors/  the course's co-instructors (its teachers, admins)
+    POST   /<id>/co-instructors/  add an instructor by email (lead instructor, admins)
+    DELETE /<id>/co-instructors/<user>/  remove one; a co-instructor may leave
     GET    /admin/                every course, paginated (admins)
     GET    /admin/stats/          totals for the admin overview (admins)
     POST   /admin/enrol/          enrol many students, or move them between courses (admins)
 
-Someone who is neither the course's instructor, one of its students nor an
-admin gets 404 for it, so course ids reveal nothing.
+Someone who is neither one of the course's teachers (its instructor and
+co-instructors), one of its students nor an admin gets 404 for it, so course
+ids reveal nothing.  Co-instructors manage the course as its instructor does,
+except that only the instructor and admins delete it or choose co-instructors.
 """
 
 from __future__ import annotations
@@ -38,13 +43,16 @@ from apps.accounts.models import AccountStatus, Role, User
 from apps.accounts.permissions import IsInstructorOrAdmin, IsPlatformAdmin
 
 from . import notices
-from .models import Course, CourseStatus, Enrollment, generate_join_code
+from .models import CoInstructor, Course, CourseStatus, Enrollment, generate_join_code, taught_by
 from .serializers import (
+    AddCoInstructorSerializer,
     AddMemberSerializer,
     BulkEnrolSerializer,
+    CoInstructorSerializer,
     CourseSerializer,
     JoinCourseSerializer,
     MemberSerializer,
+    can_administer,
     can_manage,
 )
 
@@ -54,6 +62,7 @@ def course_queryset(user):
     joined = Enrollment.objects.filter(course=OuterRef("pk"), student=user).values("joined_at")[:1]
     return (
         Course.objects.select_related("instructor")
+        .prefetch_related("co_instructor_links__user")
         .annotate(
             student_count=Count("enrollments", distinct=True),
             joined_at=Subquery(joined),
@@ -64,7 +73,7 @@ def course_queryset(user):
 
 
 def visible_course(user, course_id) -> Course:
-    """The course, if ``user`` teaches it, is enrolled in it or is an admin."""
+    """The course, if ``user`` teaches or co-teaches it, is enrolled in it or is an admin."""
     course = get_object_or_404(course_queryset(user), pk=course_id)
     if can_manage(user, course) or course.joined_at is not None:
         return course
@@ -89,7 +98,7 @@ class CourseListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        qs = course_queryset(user).filter(Q(instructor=user) | Q(enrollments__student=user))
+        qs = course_queryset(user).filter(taught_by(user) | Q(enrollments__student=user))
         course_status = self.request.query_params.get("status")
         if course_status in CourseStatus.values:
             qs = qs.filter(status=course_status)
@@ -120,15 +129,22 @@ class CourseDetailView(generics.RetrieveUpdateDestroyAPIView):
         course_id = self.kwargs["course_id"]
         if self.request.method in SAFE_METHODS:
             return visible_course(user, course_id)
-        action = "delete" if self.request.method == "DELETE" else "change"
-        return managed_course(user, course_id, action)
+        if self.request.method == "DELETE":
+            course = managed_course(user, course_id, "delete")
+            if not can_administer(user, course):
+                raise PermissionDenied("Only the course's lead instructor can delete it.")
+            return course
+        return managed_course(user, course_id, "change")
 
     def perform_update(self, serializer):
         chosen = serializer.validated_data.get("instructor")
         if (chosen is not None and chosen != serializer.instance.instructor
                 and self.request.user.role != Role.ADMIN):
             raise PermissionDenied("Only an administrator can change a course's instructor.")
-        serializer.save()
+        with transaction.atomic():
+            course = serializer.save()
+            # The new lead instructor stops being one of its co-instructors.
+            course.co_instructor_links.filter(user_id=course.instructor_id).delete()
 
     def update(self, request, *args, **kwargs):
         kwargs["partial"] = True
@@ -222,6 +238,51 @@ class CourseMemberDetailView(APIView):
         deleted, _ = course.enrollments.filter(student_id=user_id).delete()
         if not deleted:
             raise NotFound("That student is not in this course.")
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CoInstructorsView(APIView):
+    """The course's co-instructors: its teachers see them, the lead instructor and admins add them."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, course_id):
+        course = managed_course(request.user, course_id, "see the co-instructors of")
+        links = course.co_instructor_links.select_related("user").order_by("added_at")
+        return Response(CoInstructorSerializer(links, many=True).data)
+
+    def post(self, request, course_id):
+        course = managed_course(request.user, course_id, "add co-instructors to")
+        if not can_administer(request.user, course):
+            raise PermissionDenied("Only the course's lead instructor can add co-instructors.")
+        serializer = AddCoInstructorSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        teacher = serializer.validated_data["email"]
+        if teacher.pk == course.instructor_id:
+            raise ValidationError({"email": [f"{teacher.email} is already this course's instructor."]})
+        already = ValidationError({"email": [f"{teacher.email} is already a co-instructor."]})
+        if course.co_instructor_links.filter(user=teacher).exists():
+            raise already
+        try:
+            with transaction.atomic():
+                link = CoInstructor.objects.create(course=course, user=teacher, added_by=request.user)
+        except IntegrityError:
+            raise already
+        notices.co_instructor_added(teacher, course, request.user)
+        return Response(CoInstructorSerializer(link).data, status=status.HTTP_201_CREATED)
+
+
+class CoInstructorDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, course_id, user_id):
+        course = visible_course(request.user, course_id)
+        leaving = user_id == request.user.pk
+        if not leaving and not can_administer(request.user, course):
+            raise PermissionDenied("Only the course's lead instructor can remove co-instructors.")
+        deleted, _ = course.co_instructor_links.filter(user_id=user_id).delete()
+        if not deleted:
+            raise NotFound("That instructor is not a co-instructor of this course.")
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
