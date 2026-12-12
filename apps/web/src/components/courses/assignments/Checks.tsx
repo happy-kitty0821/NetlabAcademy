@@ -178,7 +178,8 @@ export function ChecksEditor({ assignment, onSaved }: {
   return (
     <section className="rounded-xl border border-line bg-panel p-5" aria-labelledby="checks-title">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
+        {/* A real basis, so the buttons wrap below before the text is squeezed. */}
+        <div className="min-w-0 flex-1 basis-80">
           <h2 id="checks-title" className="flex items-center gap-1.5 text-sm font-semibold text-fg">
             <Gauge size={14} className="text-accent" aria-hidden="true" /> Automatic checks
           </h2>

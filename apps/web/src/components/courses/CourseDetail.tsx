@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  AlertTriangle, Archive, ArchiveRestore, ArrowLeft, BookOpen, CalendarDays, Check, CheckCircle2, ChevronRight, Clock, Copy, KeyRound,
+  AlertTriangle, Archive, ArchiveRestore, ArrowLeft, BookOpen, CalendarDays, Check, CheckCircle2, ChevronRight, Copy, KeyRound,
   GraduationCap, Link2, LogOut, Mail, MoreHorizontal, Pencil, RefreshCw, Search, ShieldCheck, Table2, Trash2, UserMinus,
   UserPlus, UserRound, Users, X, type LucideIcon,
 } from "lucide-react";
@@ -28,6 +28,7 @@ import {
 import { errorText, fieldErrors } from "@/lib/users-api";
 import { CourseBanner } from "./CourseCard";
 import { CourseFormDialog } from "./CourseDialogs";
+import { CourseStats, UpNext, useCourseWork } from "./CourseSummary";
 import { Announcements } from "./Announcements";
 import { AssignmentsSection } from "./assignments/AssignmentsSection";
 import { ExamsSection } from "@/components/exams/ExamsSection";
@@ -71,6 +72,7 @@ export function CourseDetail() {
   }, [courseId]);
 
   useEffect(() => { void load(); }, [load]);
+  const work = useCourseWork(courseId);
 
   // An administrator looking at someone else's course came from the admin list.
   const viaAdmin = Boolean(course && user?.role === "admin" && course.instructor.id !== user.id);
@@ -96,7 +98,7 @@ export function CourseDetail() {
   }
   if (!course) {
     return (
-      <div className="mx-auto max-w-5xl space-y-4" aria-busy="true">
+      <div className="mx-auto max-w-[100rem] space-y-4" aria-busy="true">
         <div className="h-48 animate-pulse rounded-xl bg-overlay" />
         <div className="h-64 animate-pulse rounded-xl bg-overlay" />
       </div>
@@ -208,7 +210,7 @@ export function CourseDetail() {
   const coTeaching = Boolean(user && course.co_instructors.some((p) => p.id === user.id));
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="mx-auto max-w-[100rem] space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
           <Link href={backHref} className="inline-flex items-center gap-1 hover:text-fg">
@@ -224,38 +226,42 @@ export function CourseDetail() {
         )}
       </div>
 
-      {/* Header */}
+      {/* Header: who and what the course is, then its numbers. */}
       <section className="overflow-hidden rounded-xl border border-line bg-panel">
-        <CourseBanner course={course} className="h-28 sm:h-36" />
-        <div className="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0 flex-1 space-y-2">
+        <CourseBanner course={course} className="h-16 sm:h-20" />
+        <div className="flex flex-col gap-4 px-5 pb-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-end sm:gap-4">
             <span aria-hidden="true"
-              className="-mt-9 flex size-[4.5rem] items-center justify-center rounded-2xl border-4 border-panel text-lg font-bold uppercase shadow-sm"
+              className="-mt-8 flex size-16 shrink-0 items-center justify-center rounded-2xl border-4 border-panel text-base font-bold uppercase shadow-sm sm:size-[4.5rem] sm:text-lg"
               style={{ background: `hsl(${hue} 45% 93%)`, color: `hsl(${hue} 60% 35%)` }}>
               {(course.code || course.name).replace(/[^A-Za-z0-9]/g, "").slice(0, 4)}
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {course.code && (
-                <span className="rounded-md bg-accent-subtle px-2 py-0.5 font-mono text-xs font-semibold text-accent">
-                  {course.code}
-                </span>
-              )}
-              {archived ? (
-                <span className="inline-flex items-center gap-1 rounded-md bg-overlay px-2 py-0.5 text-xs font-medium text-fg-muted">
-                  <Archive size={11} aria-hidden="true" /> Archived
-                </span>
-              ) : course.can_manage && (
-                <span className={"inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium " +
-                  (joinOpen ? "bg-ok/10 text-ok" : "bg-warn/10 text-warn")}>
-                  <span className={"size-1.5 rounded-full " + (joinOpen ? "bg-ok" : "bg-warn")} aria-hidden="true" />
-                  {joinOpen ? "Open for joining" : "Joining closed"}
-                </span>
-              )}
+            <div className="min-w-0 flex-1 space-y-1.5 sm:pt-4">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {course.code && (
+                  <span className="rounded-md bg-accent-subtle px-2 py-0.5 font-mono text-xs font-semibold text-accent">
+                    {course.code}
+                  </span>
+                )}
+                {archived ? (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-overlay px-2 py-0.5 text-xs font-medium text-fg-muted">
+                    <Archive size={11} aria-hidden="true" /> Archived
+                  </span>
+                ) : course.can_manage ? (
+                  <span className={"inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium " +
+                    (joinOpen ? "bg-ok/10 text-ok" : "bg-warn/10 text-warn")}>
+                    <span className={"size-1.5 rounded-full " + (joinOpen ? "bg-ok" : "bg-warn")} aria-hidden="true" />
+                    {joinOpen ? "Open for joining" : "Joining closed"}
+                  </span>
+                ) : course.joined_at && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-overlay px-2 py-0.5 text-xs text-fg-muted">
+                    <CalendarDays size={11} aria-hidden="true" /> Joined {formatDate(course.joined_at)}
+                  </span>
+                )}
+              </div>
+              <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{course.name}</h1>
+              <Teachers course={course} />
             </div>
-            <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{course.name}</h1>
-            {course.description && (
-              <p className="max-w-3xl whitespace-pre-line text-sm leading-relaxed text-fg-muted">{course.description}</p>
-            )}
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -286,37 +292,11 @@ export function CourseDetail() {
           </div>
         </div>
 
-        <dl className="grid grid-cols-2 border-t border-line sm:grid-cols-4">
-          <Fact label="Instructor" icon={UserRound} className="col-span-2 sm:col-span-1">
-            <span className="flex min-w-0 items-center gap-2">
-              <span aria-hidden="true"
-                className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-[10px] font-semibold text-accent">
-                {initials(course.instructor.full_name, course.instructor.email)}
-              </span>
-              <span className="truncate">{course.instructor.full_name || course.instructor.email}</span>
-              {course.co_instructors.length > 0 && (
-                <span className="shrink-0 rounded-full bg-overlay px-1.5 py-px text-[11px] font-medium text-fg-muted"
-                  title={`Co-instructors: ${course.co_instructors.map((p) => p.full_name || p.email).join(", ")}`}>
-                  +{course.co_instructors.length}
-                  <span className="sr-only"> co-instructor{course.co_instructors.length === 1 ? "" : "s"}</span>
-                </span>
-              )}
-              {!course.can_manage && (
-                <a href={`mailto:${course.instructor.email}`} aria-label={`Email ${course.instructor.full_name || "the instructor"}`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded p-1 text-accent hover:bg-accent-subtle">
-                  <Mail size={13} aria-hidden="true" />
-                </a>
-              )}
-            </span>
-          </Fact>
-          <Fact label="Students" icon={Users}>
-            <span className="tabular-nums">{course.student_count}</span>
-          </Fact>
-          <Fact label={course.joined_at ? "You joined" : "Created"} icon={CalendarDays}>
-            {formatDate(course.joined_at ?? course.created_at)}
-          </Fact>
-          <Fact label="Last updated" icon={Clock}>{formatDate(course.updated_at)}</Fact>
-        </dl>
+        {course.description && (
+          <p className="-mt-1 max-w-4xl whitespace-pre-line px-5 pb-4 text-sm leading-relaxed text-fg-muted">{course.description}</p>
+        )}
+
+        <CourseStats course={course} work={work} onStudents={() => showTab("students")} />
       </section>
 
       {notice && (
@@ -360,19 +340,16 @@ export function CourseDetail() {
             })}
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem]">
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_21rem]">
             <div id={`course-panel-${tab}`} role="tabpanel" aria-labelledby={`course-tab-${tab}`} className="min-w-0 space-y-5">
               {tab === "overview" ? (
-                <>
-                  <Announcements course={course} />
-                  <AssignmentsSection course={course} />
-                  <ExamsSection course={course} />
-                </>
+                <Overview course={course} />
               ) : (
                 <Roster course={course} onCountChange={(n) => setCourse((c) => (c ? { ...c, student_count: n } : c))} />
               )}
             </div>
             <div className="space-y-5 lg:sticky lg:top-4">
+              {tab === "overview" && <UpNext course={course} work={work} />}
               <JoinCodePanel course={course} busy={busy}
                 onChange={(c) => setCourse(c)}
                 onToggle={(on) => void patch({ join_enabled: on },
@@ -382,13 +359,14 @@ export function CourseDetail() {
           </div>
         </>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem]">
-          <div className="min-w-0 space-y-5">
-            <Announcements course={course} />
-            <AssignmentsSection course={course} />
-            <ExamsSection course={course} />
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_21rem]">
+          <div className="min-w-0">
+            <Overview course={course} />
           </div>
-          <InstructorCard course={course} />
+          <div className="space-y-5 lg:sticky lg:top-4">
+            <UpNext course={course} work={work} />
+            <InstructorCard course={course} />
+          </div>
         </div>
       )}
 
@@ -400,13 +378,52 @@ export function CourseDetail() {
   );
 }
 
+/** "Taught by" with the teachers' avatars, under the course name. */
+function Teachers({ course }: { course: Course }) {
+  const people = [course.instructor, ...course.co_instructors];
+  const names = people.map((p) => p.full_name || p.email);
+  const text = names.length <= 2 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-xs text-fg-muted">
+      <span className="flex shrink-0 -space-x-1.5" aria-hidden="true">
+        {people.slice(0, 3).map((p) => (
+          <span key={p.id} title={p.full_name || p.email}
+            className="flex size-6 items-center justify-center rounded-full border-2 border-panel bg-accent-subtle text-[9px] font-semibold text-accent">
+            {initials(p.full_name, p.email)}
+          </span>
+        ))}
+      </span>
+      <span className="truncate">Taught by <span className="font-medium text-fg">{text}</span></span>
+    </div>
+  );
+}
+
+/**
+ * The course's announcements, assignments and exams.  Stacked, announcements
+ * first; on very wide screens the work (assignments, exams) takes the wider
+ * column and announcements sit beside it, so the page uses the width.
+ */
+function Overview({ course }: { course: Course }) {
+  return (
+    <div className="grid grid-cols-1 items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]">
+      <div className="min-w-0 2xl:col-start-2 2xl:row-start-1">
+        <Announcements course={course} />
+      </div>
+      <div className="min-w-0 space-y-5 2xl:col-start-1 2xl:row-start-1">
+        <AssignmentsSection course={course} />
+        <ExamsSection course={course} />
+      </div>
+    </div>
+  );
+}
+
 /** A student's way to reach the instructor (and co-instructors), beside the course content. */
 function InstructorCard({ course }: { course: Course }) {
   const name = course.instructor.full_name || course.instructor.email;
   const hue = courseHue(course.id);
   const co = course.co_instructors;
   return (
-    <aside aria-labelledby="instructor-title" className="rounded-xl border border-line bg-panel p-4 lg:sticky lg:top-4">
+    <aside aria-labelledby="instructor-title" className="rounded-xl border border-line bg-panel p-4">
       <h2 id="instructor-title" className="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
         {co.length ? "Your instructors" : "Your instructor"}
       </h2>
@@ -445,20 +462,6 @@ function InstructorCard({ course }: { course: Course }) {
         </ul>
       )}
     </aside>
-  );
-}
-
-/** One fact in the strip under the course header. */
-function Fact({ label, icon: Icon, className = "", children }: {
-  label: string; icon?: LucideIcon; className?: string; children: React.ReactNode;
-}) {
-  return (
-    <div className={"min-w-0 border-line px-5 py-3 [&:not(:first-child)]:border-t sm:[&:not(:first-child)]:border-l sm:[&:not(:first-child)]:border-t-0 " + className}>
-      <dt className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-fg-subtle">
-        {Icon && <Icon size={12} aria-hidden="true" />}{label}
-      </dt>
-      <dd className="mt-1 text-sm font-medium text-fg">{children}</dd>
-    </div>
   );
 }
 
