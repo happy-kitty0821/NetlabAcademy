@@ -136,10 +136,10 @@ export function AssignmentDetail() {
   }
   if (!assignment || !course) {
     return (
-      <div className="mx-auto max-w-6xl space-y-4" aria-busy="true">
+      <div className="mx-auto max-w-[100rem] space-y-4" aria-busy="true">
         <div className="h-4 w-48 animate-pulse rounded bg-overlay" />
         <div className="h-52 animate-pulse rounded-xl bg-overlay" />
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_21rem]">
           <div className="h-72 animate-pulse rounded-xl bg-overlay" />
           <div className="h-56 animate-pulse rounded-xl bg-overlay" />
         </div>
@@ -207,7 +207,7 @@ export function AssignmentDetail() {
   const refresh = () => void getAssignment(assignment.id).then(setAssignment);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
+    <div className="mx-auto max-w-[100rem] space-y-4">
       <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-fg-muted">
         <Link href="/courses" className="hover:text-fg">Courses</Link>
         <ChevronRight size={12} className="shrink-0 text-fg-subtle" aria-hidden="true" />
@@ -298,12 +298,12 @@ export function AssignmentDetail() {
         </div>
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_21rem]">
         <div className="min-w-0 space-y-4">
           <section className={CARD + " p-5"} aria-labelledby="instructions-title">
             <SectionTitle icon={FileText} id="instructions-title">Instructions</SectionTitle>
             {assignment.instructions.trim() ? (
-              <Markdown className="mt-3">{assignment.instructions}</Markdown>
+              <Markdown className="mt-3 max-w-4xl">{assignment.instructions}</Markdown>
             ) : (
               <div className="mt-3 rounded-lg border border-dashed border-line px-4 py-6 text-center text-xs text-fg-muted">
                 No written instructions.
