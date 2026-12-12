@@ -80,7 +80,7 @@ export function CourseCard({ course }: { course: Course }) {
               style={{ background: `hsl(${hue} 45% 93%)`, color: `hsl(${hue} 60% 35%)` }}>
               {personInitials(course.instructor.full_name, course.instructor.email)}
             </span>
-            <span className="truncate">{course.can_manage ? "You teach" : teacher}</span>
+            <span className="truncate">{course.can_manage ? (course.can_administer ? "You teach" : "You co-teach") : teacher}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1">
             <Users size={12} aria-hidden="true" />

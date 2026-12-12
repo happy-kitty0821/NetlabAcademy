@@ -29,8 +29,13 @@ export interface Course {
   /** Only sent to people who can manage the course. */
   join_code: string | null;
   instructor: CoursePerson;
+  /** Instructors who teach the course alongside its instructor, oldest first. */
+  co_instructors: CoursePerson[];
   student_count: number;
+  /** The instructor, a co-instructor or an administrator. */
   can_manage: boolean;
+  /** The instructor or an administrator: may delete the course and choose co-instructors. */
+  can_administer: boolean;
   /** When the signed-in student joined; null for everyone else. */
   joined_at: string | null;
   created_at: string;
@@ -45,6 +50,14 @@ export interface CourseMember {
   joined_at: string;
   /** Who added the student; null when they joined with the code. */
   added_by: string | null;
+}
+
+export interface CoInstructor {
+  id: string;
+  full_name: string;
+  email: string;
+  role: Role;
+  added_at: string;
 }
 
 export interface CourseInput {
@@ -116,6 +129,18 @@ export function addMember(id: string, email: string): Promise<CourseMember> {
 /** Remove a student; a student passing their own id leaves the course. */
 export function removeMember(id: string, userId: string): Promise<void> {
   return apiFetch<void>(`/courses/${id}/members/${userId}/`, { method: "DELETE" });
+}
+
+export function addCoInstructor(id: string, email: string): Promise<CoInstructor> {
+  return apiFetch<CoInstructor>(`/courses/${id}/co-instructors/`, {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+/** Remove a co-instructor; a co-instructor passing their own id leaves the course. */
+export function removeCoInstructor(id: string, userId: string): Promise<void> {
+  return apiFetch<void>(`/courses/${id}/co-instructors/${userId}/`, { method: "DELETE" });
 }
 
 export function listAllCourses(filters: AdminCourseFilters = {}): Promise<PaginatedResponse<Course>> {

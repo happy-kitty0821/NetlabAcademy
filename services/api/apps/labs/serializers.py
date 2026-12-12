@@ -141,7 +141,7 @@ class _LabMetaMixin(serializers.Serializer):
             return None
         user = self._user()
         course = sub.assignment.course
-        manager = bool(user and (getattr(user, "role", None) == "admin" or course.instructor_id == user.pk))
+        manager = bool(user and (getattr(user, "role", None) == "admin" or course.is_taught_by(user)))
         if not (user and (obj.owner_id == user.pk or manager)):
             return None
         return {

@@ -4,7 +4,7 @@ apps.exams.notices
 The notifications exams send.
 
     exam published                        → the course's students
-    exam submitted by the student         → the instructor (grouped per exam)
+    exam submitted by the student         → the course's teachers (grouped per exam)
     extra time, attempts or later closing → that student
 """
 
@@ -42,7 +42,7 @@ def exam_submitted(attempt) -> None:
         return f"{who} submitted {exam.title}"
 
     notify(
-        [exam.course.instructor_id],
+        exam.course.teacher_ids(),
         kind=NotificationKind.EXAM_SUBMITTED,
         title=title,
         body=exam.course.name,

@@ -28,6 +28,8 @@ from .views import (
     AdminBulkEnrolView,
     AdminCourseListView,
     AdminCourseStatsView,
+    CoInstructorDetailView,
+    CoInstructorsView,
     CourseDetailView,
     CourseJoinCodeView,
     CourseJoinView,
@@ -50,6 +52,12 @@ urlpatterns = [
         "<uuid:course_id>/members/<uuid:user_id>/",
         CourseMemberDetailView.as_view(),
         name="course-member-detail",
+    ),
+    path("<uuid:course_id>/co-instructors/", CoInstructorsView.as_view(), name="course-co-instructors"),
+    path(
+        "<uuid:course_id>/co-instructors/<uuid:user_id>/",
+        CoInstructorDetailView.as_view(),
+        name="course-co-instructor-detail",
     ),
     # ── Assignments
     path("<uuid:course_id>/assignments/", AssignmentListCreateView.as_view(), name="assignment-list"),
