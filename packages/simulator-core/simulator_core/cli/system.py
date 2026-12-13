@@ -587,10 +587,12 @@ class SystemCommands:
             from simulator_core.cli.acl import acl_iface_lines
             from simulator_core.cli.nat import nat_iface_lines
             from simulator_core.cli.ipv6 import ipv6_iface_lines
+            from simulator_core.cli.ospfv3 import ospfv3_iface_lines
             lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), name)
                                         + nat_iface_lines(router, name)
                                         + ospf_iface_lines(self._route_owner(), name)
                                         + (ipv6_iface_lines(iface)
+                                           + ospfv3_iface_lines(router or switch, name)
                                            if getattr(router or switch, "ipv6", None) is not None
                                            else []))
         route_owner = self._route_owner()
@@ -608,7 +610,9 @@ class SystemCommands:
                 )
                 lines.append(f"ip route {r.network.network_address} {r.network.netmask} {target}")
         from simulator_core.cli.ipv6 import ipv6_route_lines
+        from simulator_core.cli.ospfv3 import ospfv3_running_config
         lines += ipv6_route_lines(router or switch)
+        lines += ospfv3_running_config(router or switch)
         from simulator_core.cli.acl import acl_running_config
         lines += acl_running_config(self._acl_owner())
         if switch is not None and switch.span_sessions:
@@ -655,11 +659,13 @@ class SystemCommands:
         from simulator_core.cli.acl import acl_iface_lines
         from simulator_core.cli.nat import nat_iface_lines
         from simulator_core.cli.ipv6 import ipv6_iface_lines
+        from simulator_core.cli.ospfv3 import ospfv3_iface_lines
+        v6_owner = self._get_router() or switch
         lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), matches[0])
                                     + nat_iface_lines(self._get_router(), matches[0])
                                     + ospf_iface_lines(self._route_owner(), matches[0])
-                                    + (ipv6_iface_lines(iface) if getattr(
-                                        self._get_router() or switch, "ipv6", None) is not None
+                                    + (ipv6_iface_lines(iface) + ospfv3_iface_lines(v6_owner, matches[0])
+                                       if getattr(v6_owner, "ipv6", None) is not None
                                        else []))
         lines += ["end"]
         return "\n".join(lines)

@@ -481,6 +481,7 @@ def _clean_ospf_neighbor(raw, check, devices):
     check["neighbor"] = neighbor
     check["interface"] = _interface(raw, "interface", "The local port", required=False)
     check["state"] = _choice(raw, "state", OSPF_STATES, "The state must be full, 2way or any.")
+    check["ipv6"] = bool(raw.get("ipv6"))
 
 
 def _clean_ospf_interface(raw, check, devices):
@@ -501,6 +502,7 @@ def _clean_ospf_interface(raw, check, devices):
     check["passive"] = _choice(raw, "passive", YES_NO, "Passive must be yes or no.")
     check["network"] = _choice(raw, "network", OSPF_NETWORKS,
                                "The network type must be broadcast or point-to-point.")
+    check["ipv6"] = bool(raw.get("ipv6"))
     if not (check["area"] or check["cost"] or check["role"] or check["passive"] or check["network"]):
         raise serializers.ValidationError(
             "Say what to check: the area, cost, DR/BDR role, passive or network type.")
@@ -511,6 +513,7 @@ def _clean_ospf_router(raw, check, devices):
     check["router_id"] = _ipv4(rid, "The router ID") if rid else ""
     check["abr"] = _choice(raw, "abr", YES_NO, "ABR must be yes or no.")
     check["asbr"] = _choice(raw, "asbr", YES_NO, "ASBR must be yes or no.")
+    check["ipv6"] = bool(raw.get("ipv6"))
     if not (check["router_id"] or check["abr"] or check["asbr"]):
         raise serializers.ValidationError("Say what to check: the router ID, ABR or ASBR.")
 
@@ -653,31 +656,32 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
         verb = "sees" if expect == "present" else "doesn't see"
         where = f" on {check['interface']}" if check.get("interface") else ""
         return f"{name} {verb} {other} by CDP{where}"
+    ospf = "OSPFv3" if check.get("ipv6") else "OSPF"
     if kind == "ospf_neighbor":
         other = hostnames.get(check["neighbor"], check["neighbor"])
         state = {"full": "a FULL", "2way": "a 2WAY"}.get(check.get("state"), "an")
         where = f" on {check['interface']}" if check.get("interface") else ""
         if expect == "absent":
-            return f"{name} has no OSPF adjacency with {other}{where}"
-        return f"{name} has {state} OSPF adjacency with {other}{where}"
+            return f"{name} has no {ospf} adjacency with {other}{where}"
+        return f"{name} has {state} {ospf} adjacency with {other}{where}"
     if kind == "ospf_interface":
         parts = []
         if check.get("area"):
-            parts.append(f"is in OSPF area {check['area']}")
+            parts.append(f"is in {ospf} area {check['area']}")
         if check.get("cost"):
-            parts.append(f"has OSPF cost {check['cost']}")
+            parts.append(f"has {ospf} cost {check['cost']}")
         if check.get("role"):
-            parts.append("is a point-to-point OSPF link" if check["role"] == "P2P"
+            parts.append(f"is a point-to-point {ospf} link" if check["role"] == "P2P"
                          else f"is the {check['role']}" if check["role"] != "DROTHER" else "is a DROTHER")
         if check.get("passive"):
             parts.append("is passive" if check["passive"] == "yes" else "is not passive")
         if check.get("network"):
-            parts.append(f"is OSPF network type {check['network']}")
+            parts.append(f"is {ospf} network type {check['network']}")
         return f"{check['interface']} on {name} " + ", ".join(parts)
     if kind == "ospf_router":
         parts = []
         if check.get("router_id"):
-            parts.append(f"has OSPF router ID {check['router_id']}")
+            parts.append(f"has {ospf} router ID {check['router_id']}")
         if check.get("abr"):
             parts.append("is an area border router" if check["abr"] == "yes" else "is not an ABR")
         if check.get("asbr"):
@@ -1047,23 +1051,28 @@ def _run_route_ipv6(ctx, check):
     if stack is None:
         return check["expect"] == "absent", "This device has no IPv6 routing table."
     prefix = ipaddress.IPv6Network(check["prefix"])
-    sources = {"C": "connected", "S": "static"}
+    sources = {"C": "connected", "S": "static", "O": "ospf_intra", "OI": "ospf_inter",
+               "OE1": "ospf_external", "OE2": "ospf_external"}
     routes = [{"source": sources.get(r.code, r.code),
                "next_hop": V6.fmt(r.next_hop) if r.next_hop is not None else ""}
               for r in stack.routes.routes if r.network == prefix and r.code != "L"]
     matching = [r for r in routes
                 if _source_ok(check.get("source", "any"), r["source"])
                 and (not check.get("next_hop") or r["next_hop"] == check["next_hop"])]
+    def name(r):
+        return _SOURCE_NAMES.get(r["source"], r["source"])
+
     if check["expect"] == "absent":
         if matching:
-            return False, f"The {matching[0]['source']} route is there"
+            return False, f"The {name(matching[0])} route is there"
         return True, "No such route"
     if matching:
         r = matching[0]
-        return True, r["source"].capitalize() + (f" via {r['next_hop']}" if r["next_hop"] else "")
+        text = name(r)
+        return True, text[:1].upper() + text[1:] + (f" via {r['next_hop']}" if r["next_hop"] else "")
     if routes:
         r = routes[0]
-        return False, f"Only a {r['source']} route" + (f" via {r['next_hop']}" if r["next_hop"] else "")
+        return False, f"Only a {name(r)} route" + (f" via {r['next_hop']}" if r["next_hop"] else "")
     return False, "No route to it"
 
 
@@ -1146,23 +1155,24 @@ def _run_dhcp(ctx, check):
     return True, f"Got {address}" + (f", gateway {gateway}" if gateway else "")
 
 
-def _ospf_of(ctx, device_id: str):
-    """The device's OSPF processes (router or multilayer switch), or []."""
+def _ospf_of(ctx, device_id: str, ipv6: bool = False):
+    """The device's OSPF (or OSPFv3) processes (router or multilayer switch), or []."""
     sim = ctx.session.simulation
     owner = sim._routers.get(device_id) or sim._switches.get(device_id)
-    st = owner.__dict__.get("ospf") if owner is not None else None
+    st = owner.__dict__.get("ospfv3" if ipv6 else "ospf") if owner is not None else None
     return [st.processes[k] for k in sorted(st.processes)] if st is not None else []
 
 
 def _run_ospf_neighbor(ctx, check):
     from simulator_core.naming import short_name
-    procs = [p for p in _ospf_of(ctx, check["device"]) if p.router_id is not None]
+    v6, ospf = bool(check.get("ipv6")), "OSPFv3" if check.get("ipv6") else "OSPF"
+    procs = [p for p in _ospf_of(ctx, check["device"], v6) if p.router_id is not None]
     if not procs:
-        return check["expect"] == "absent", "OSPF isn't running on this device."
+        return check["expect"] == "absent", f"{ospf} isn't running on this device."
     other = ctx.devices.get(check["neighbor"])
     if other is None:
         return check["expect"] == "absent", f"{ctx.name(check['neighbor'])} is not in the lab."
-    their_ids = {p.router_id for p in _ospf_of(ctx, check["neighbor"]) if p.router_id is not None}
+    their_ids = {p.router_id for p in _ospf_of(ctx, check["neighbor"], v6) if p.router_id is not None}
     seen = [(oi, n) for p in procs for oi in p.ifaces.values() for n in oi.neighbors.values()
             if n.rid in their_ids]
     if check.get("interface"):
@@ -1180,7 +1190,7 @@ def _run_ospf_neighbor(ctx, check):
     if seen:
         oi, n = seen[0]
         return False, f"Stuck in {n.state} on {short_name(oi.name)}"
-    return False, f"{other.hostname} is not an OSPF neighbor{where}"
+    return False, f"{other.hostname} is not an {ospf} neighbor{where}"
 
 
 def _run_ospf_interface(ctx, check):
@@ -1189,10 +1199,10 @@ def _run_ospf_interface(ctx, check):
     iface = _device_iface(device, check["interface"])
     if iface is None:
         return False, f"{ctx.name(check['device'])} has no port {check['interface']}."
-    procs = _ospf_of(ctx, check["device"])
+    procs = _ospf_of(ctx, check["device"], bool(check.get("ipv6")))
     proc = next((p for p in procs if iface.name in p.ifaces), None)
     if proc is None:
-        return False, f"OSPF isn't running on {check['interface']}."
+        return False, f"{'OSPFv3' if check.get('ipv6') else 'OSPF'} isn't running on {check['interface']}."
     oi = proc.ifaces[iface.name]
     problems, facts = [], []
     area = _ospf.area_text(oi.area, proc.area_dotted.get(oi.area, False))
@@ -1227,9 +1237,9 @@ def _run_ospf_interface(ctx, check):
 
 
 def _run_ospf_router(ctx, check):
-    procs = [p for p in _ospf_of(ctx, check["device"]) if p.router_id is not None]
+    procs = [p for p in _ospf_of(ctx, check["device"], bool(check.get("ipv6"))) if p.router_id is not None]
     if not procs:
-        return False, "OSPF isn't running on this device."
+        return False, f"{'OSPFv3' if check.get('ipv6') else 'OSPF'} isn't running on this device."
     p = procs[0]
     problems, facts = [], [f"router ID {p.router_id}"]
     if check.get("router_id") and str(p.router_id) != check["router_id"]:

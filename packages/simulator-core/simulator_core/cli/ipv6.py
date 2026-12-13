@@ -12,6 +12,8 @@ IPv6 commands (the protocol is l3/ipv6.py):
     ping [ipv6] <address>            (a link-local address asks for the
                                       output interface, as on IOS)
     traceroute [ipv6] <address>      (cli/traceroute.py; tracert on a PC)
+    OSPFv3: ipv6 router ospf, ipv6 ospf ..., show ipv6 ospf ...,
+    show ipv6 route ospf, show ipv6 protocols   (cli/ospfv3.py)
 
 Routers and multilayer switches (on SVIs and routed ports) take these.
     PC: ipv6config <address>/<len> [<gateway>] | ipv6config autoconfig |
@@ -25,6 +27,8 @@ from typing import Optional
 
 from simulator_core.cli.engine import Cmd, _invalid_at
 from simulator_core.cli.helpers import _cisco_mac, _join_iface_tokens, _match_iface
+from simulator_core.cli.ospfv3 import (ospfv3_clear_cmd, ospfv3_iface_cmd, ospfv3_router_cmd,
+                                       ospfv3_show_cmds)
 from simulator_core.l3 import ipv6 as V6
 from simulator_core.naming import long_name, short_name
 from simulator_core.types import InterfaceState
@@ -42,6 +46,7 @@ def ipv6_global_cmd(negate: bool) -> Cmd:
         Cmd("route", "Configure static routes",
             args_hint="<X:X:X:X::X/<0-128>> {<X:X:X:X::X> | <interface> [<X:X:X:X::X>]} [<1-254>]",
             handler=lambda s, t: s._cmd_ipv6_route(t, negate)),
+        ospfv3_router_cmd(negate),
         Cmd("unicast-routing", "Enable unicast routing",
             handler=lambda s, t: s._cmd_ipv6_unicast_routing(not negate)),
     ])
@@ -55,6 +60,7 @@ def ipv6_iface_cmd(negate: bool) -> Cmd:
             handler=lambda s, t: s._cmd_ipv6_address(t, negate)),
         Cmd("enable", "Enable IPv6 on interface",
             handler=lambda s, t: s._cmd_ipv6_enable(not negate)),
+        ospfv3_iface_cmd(negate),
         Cmd("nd", "IPv6 interface Neighbor Discovery subcommands", children=[
             Cmd("ra", "Router Advertisement control", children=[
                 Cmd("suppress", "Suppress IPv6 Router Advertisements", args_hint="[all]",
@@ -73,11 +79,15 @@ def ipv6_show_cmd() -> Cmd:
                           handler=lambda s, t: s._cmd_show_ipv6_interface_brief(t))]),
         Cmd("neighbors", "Show IPv6 neighbor cache entries",
             handler=lambda s, t: s._cmd_show_ipv6_neighbors(t)),
+        *ospfv3_show_cmds(),
         Cmd("route", "Show IPv6 route table entries", fallback=True,
-            args_hint="[static | <X:X:X:X::X> | <X:X:X:X::X/<0-128>>]",
+            args_hint="[static | ospf | <X:X:X:X::X> | <X:X:X:X::X/<0-128>>]",
             handler=lambda s, t: s._cmd_show_ipv6_route(t),
             children=[Cmd("static", "Static routes",
-                          handler=lambda s, t: s._cmd_show_ipv6_route(t, codes="S"))]),
+                          handler=lambda s, t: s._cmd_show_ipv6_route(t, codes=("S",))),
+                      Cmd("ospf", "Open Shortest Path First (OSPFv3)",
+                          handler=lambda s, t: s._cmd_show_ipv6_route(
+                              t, codes=("O", "OI", "OE1", "OE2")))]),
         Cmd("static", "Show static routes",
             handler=lambda s, t: s._cmd_show_ipv6_static(t)),
     ])
@@ -87,6 +97,7 @@ def ipv6_clear_cmd() -> Cmd:
     return Cmd("ipv6", "IPv6", children=[
         Cmd("neighbors", "Clear IPv6 neighbor discovery cache",
             handler=lambda s, t: s._cmd_clear_ipv6_neighbors(t)),
+        ospfv3_clear_cmd(),
     ])
 
 
@@ -493,7 +504,7 @@ class Ipv6Commands:
             return f"{iface}, directly connected"
         return V6.fmt(r.next_hop)
 
-    def _cmd_show_ipv6_route(self, tokens: list[str], codes: Optional[str] = None) -> str:
+    def _cmd_show_ipv6_route(self, tokens: list[str], codes: Optional[tuple] = None) -> str:
         stack = self._ipv6_stack()
         if stack is None or not stack.is_router:
             return "% IPv6 routing tables are shown on routers and multilayer switches."
@@ -529,10 +540,11 @@ class Ipv6Commands:
         if match is None:
             return "% Route not found"
         net, code, paths = match
-        known = {"C": "connected", "L": "connected", "S": "static"}.get(code, code)
+        known = {"C": "connected", "L": "connected", "S": "static"}.get(code, f"ospf {paths[0].process}")
+        kind = {"L": ", type receive", "O": ", type intra area", "OI": ", type inter area",
+                "OE1": ", type extern 1", "OE2": ", type extern 2"}.get(code, "")
         lines = [f"Routing entry for {V6.fmt(net.network_address)}/{net.prefixlen}",
-                 f'  Known via "{known}", distance {paths[0].distance}, metric {paths[0].metric}'
-                 + (", type receive" if code == "L" else ""),
+                 f'  Known via "{known}", distance {paths[0].distance}, metric {paths[0].metric}{kind}',
                  f"  Route count is {len(paths)}/{len(paths)}, share count 0",
                  "  Routing paths:"]
         for r in paths:

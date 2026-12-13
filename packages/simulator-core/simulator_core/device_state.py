@@ -94,10 +94,14 @@ def _reset_learned(proto) -> None:
         table = getattr(proto, "_routing_table", None) or proto.__dict__.get("_l3_table")
         if table is not None:
             table._routes = [r for r in table._routes if r.source != RouteSource.OSPF]
+    ospfv3 = proto.__dict__.get("ospfv3")
+    if ospfv3 is not None:
+        ospfv3.clear_runtime()
     ipv6 = proto.__dict__.get("ipv6")
     if ipv6 is not None:
-        # Neighbours, SLAAC addresses and RA timers are learned, not saved.
+        # Neighbours, SLAAC addresses, RA timers and OSPFv3 routes are learned, not saved.
         ipv6.clear_runtime()
+        ipv6.ospf_routes = []
     acl = proto.__dict__.get("acl")
     if acl is not None:
         # Access-list match counters and log timers restart at boot.

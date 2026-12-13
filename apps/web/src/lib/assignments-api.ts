@@ -112,6 +112,8 @@ export interface AssignmentCheck {
   router_id?: string;
   abr?: "" | "yes" | "no";
   asbr?: "" | "yes" | "no";
+  // ospf_neighbor, ospf_interface, ospf_router: OSPFv3 (IPv6) instead of OSPFv2
+  ipv6?: boolean;
   // acl: the packet the list applied to ``interface`` in ``direction`` is
   // checked against (an ICMP echo, or a new TCP / UDP connection)
   direction?: "in" | "out";
@@ -217,30 +219,32 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
         (check.interface ? ` on ${check.interface}` : "")
       );
     case "ospf_neighbor": {
+      const ospf = check.ipv6 ? "OSPFv3" : "OSPF";
       const where = check.interface ? ` on ${check.interface}` : "";
-      if (check.expect === "absent") return `${name} has no OSPF adjacency with ${hostname(check.neighbor)}${where}`;
+      if (check.expect === "absent") return `${name} has no ${ospf} adjacency with ${hostname(check.neighbor)}${where}`;
       const state = check.state === "full" ? "a FULL" : check.state === "2way" ? "a 2WAY" : "an";
-      return `${name} has ${state} OSPF adjacency with ${hostname(check.neighbor)}${where}`;
+      return `${name} has ${state} ${ospf} adjacency with ${hostname(check.neighbor)}${where}`;
     }
     case "ospf_interface": {
+      const ospf = check.ipv6 ? "OSPFv3" : "OSPF";
       const parts: string[] = [];
-      if (check.area) parts.push(`is in OSPF area ${check.area}`);
-      if (check.cost) parts.push(`has OSPF cost ${check.cost}`);
+      if (check.area) parts.push(`is in ${ospf} area ${check.area}`);
+      if (check.cost) parts.push(`has ${ospf} cost ${check.cost}`);
       if (check.role)
         parts.push(
           check.role === "P2P"
-            ? "is a point-to-point OSPF link"
+            ? `is a point-to-point ${ospf} link`
             : check.role === "DROTHER"
               ? "is a DROTHER"
               : `is the ${check.role}`,
         );
       if (check.passive) parts.push(check.passive === "yes" ? "is passive" : "is not passive");
-      if (check.network) parts.push(`is OSPF network type ${check.network}`);
+      if (check.network) parts.push(`is ${ospf} network type ${check.network}`);
       return `${check.interface} on ${name} ${parts.join(", ")}`;
     }
     case "ospf_router": {
       const parts: string[] = [];
-      if (check.router_id) parts.push(`has OSPF router ID ${check.router_id}`);
+      if (check.router_id) parts.push(`has ${check.ipv6 ? "OSPFv3" : "OSPF"} router ID ${check.router_id}`);
       if (check.abr) parts.push(check.abr === "yes" ? "is an area border router" : "is not an ABR");
       if (check.asbr) parts.push(check.asbr === "yes" ? "is an AS boundary router" : "is not an ASBR");
       return `${name} ${parts.join(", ")}`;
