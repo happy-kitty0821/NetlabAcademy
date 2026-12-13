@@ -572,6 +572,8 @@ class SystemCommands:
             lines += lldp.global_config_lines() + ["!"]
         from simulator_core.cli.ipv6 import ipv6_global_lines
         lines += ipv6_global_lines(router or switch)
+        from simulator_core.cli.raguard import raguard_global_lines
+        lines += raguard_global_lines(switch)
         # IOS lists port-channel interfaces before the physical ports.
         ordered = sorted(device.interfaces.items(), key=lambda kv: not kv[1].is_port_channel)
         for name, iface in ordered:

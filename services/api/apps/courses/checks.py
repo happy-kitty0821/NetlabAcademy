@@ -47,7 +47,7 @@ from apps.labs.services import simulation_adapter as adapter
 
 KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
          "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl",
-         "nat", "ipv6_address")
+         "nat", "ipv6_address", "ra_guard")
 MAX_CHECKS = 50
 MAX_TEXT = 200
 MAX_LINES = 10
@@ -74,6 +74,7 @@ EXPECT = {
     "acl": ("permit", "deny"),
     "nat": ("translated", "untranslated"),
     "ipv6_address": ("present", "absent"),
+    "ra_guard": ("blocks", "allows"),
 }
 
 # Which devices a kind can use: None = any.
@@ -94,6 +95,7 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "acl": ("router", "switch"),
     "nat": ("router",),
     "ipv6_address": ("router", "switch", "host"),
+    "ra_guard": ("switch",),
 }
 
 _DEVICE_ERRORS = {
@@ -365,6 +367,10 @@ def _clean_ipv6_address(raw, check, devices):
         check["address"] = V6.fmt(addr) + "/64"
 
 
+def _clean_ra_guard(raw, check, devices):
+    check["interface"] = _interface(raw, "interface", "The port")
+
+
 def _clean_interface(raw, check, devices):
     check["interface"] = _interface(raw, "interface", "The port")
     status = raw.get("status") or ""
@@ -565,6 +571,7 @@ _CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
     "ospf_neighbor": _clean_ospf_neighbor, "ospf_interface": _clean_ospf_interface,
     "ospf_router": _clean_ospf_router, "acl": _clean_acl, "nat": _clean_nat,
     "ipv6_address": _clean_ipv6_address,
+    "ra_guard": _clean_ra_guard,
 }
 
 
@@ -614,6 +621,10 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
         verb = "has" if expect == "present" else "doesn't have"
         where = f" under “{check['section']}”" if check.get("section") else ""
         return f"{name}'s configuration {verb} {_quote_lines(check['line'])}{where}"
+    if kind == "ra_guard":
+        if expect == "blocks":
+            return f"{check['interface']} on {name} blocks router advertisements (RA guard)"
+        return f"{check['interface']} on {name} lets router advertisements through"
     if kind == "ipv6_address":
         where = f"{check['interface']} on {name}" if check.get("interface") else name
         what = (f"an EUI-64 address in {check['address']}" if check.get("eui64")
@@ -928,6 +939,25 @@ def _run_address(ctx, check):
     if check.get("gateway"):
         detail += f", gateway {have_gw or 'not set'}"
     return ok, detail
+
+
+def _run_ra_guard(ctx, check):
+    """Whether RA guard drops router advertisements arriving on the switch port."""
+    from simulator_core.l2 import raguard as RG
+    device = ctx.devices[check["device"]]
+    iface = _device_iface(device, check["interface"])
+    if iface is None:
+        return False, f"{ctx.name(check['device'])} has no port {check['interface']}."
+    switch = ctx.session.simulation._switches.get(check["device"])
+    st = RG.peek(switch)
+    policy = st.policy_for(iface.name) if st is not None else None
+    if policy is None:
+        blocks, detail = False, "No RA guard policy on this port"
+    else:
+        blocks = policy.blocks
+        detail = (f"Policy {policy.name}, device-role {policy.device_role}"
+                  + (", trusted port" if policy.trusted else ""))
+    return blocks == (check["expect"] == "blocks"), detail
 
 
 def _run_ipv6_address(ctx, check):
@@ -1359,6 +1389,7 @@ _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "ospf_neighbor": _run_ospf_neighbor, "ospf_interface": _run_ospf_interface,
     "ospf_router": _run_ospf_router, "acl": _run_acl, "nat": _run_nat,
     "ipv6_address": _run_ipv6_address,
+    "ra_guard": _run_ra_guard,
 }
 
 

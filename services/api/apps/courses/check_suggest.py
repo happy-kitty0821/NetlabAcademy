@@ -118,6 +118,13 @@ class _Lab:
                  V6.fmt(r.next_hop) if r.next_hop is not None else "")
                 for r in stack.routes.routes if r.code == "S"}
 
+    def ra_guarded(self, device_id: str) -> set[str]:
+        """The switch ports where RA guard drops router advertisements."""
+        from simulator_core.l2 import raguard as RG
+        sim = self.session.simulation if self.session is not None else None
+        st = RG.peek(sim._switches.get(device_id)) if sim is not None else None
+        return {lab_checks.iface_name(p) for p in st.attached if st.blocks(p)} if st is not None else set()
+
     def ospf_routes6(self, device_id: str) -> list[dict[str, str]]:
         """Installed OSPFv3 routes, as checks._routes gives IPv4 ones: prefix and source."""
         from simulator_core.l3 import ipv6 as V6
@@ -279,6 +286,9 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
                 if any(lab_checks._norm(h).startswith(("spanning-tree vlan", "spanning-tree mst"))
                        for h, _ in solution.sections(t_id)):
                     out.append(("Spanning tree", {"kind": "stp_root", "device": s_id, "vlan": vid}))
+        guarded = solution.ra_guarded(t_id) - starter.ra_guarded(s_id)
+        for port in sorted(guarded, key=lambda n: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", n)]):
+            out.append(("Security", {"kind": "ra_guard", "device": s_id, "interface": port}))
 
     for prefix, next_hop in sorted(solution.static_routes(t_id) - starter.static_routes(s_id)):
         out.append(("Routing", {"kind": "route", "device": s_id, "prefix": prefix, "source": "static",
