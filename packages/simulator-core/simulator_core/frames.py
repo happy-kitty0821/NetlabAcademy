@@ -579,19 +579,24 @@ class ICMPv6Message:
 
 @dataclass(frozen=True)
 class IPv6Packet:
-    """An IPv6 packet header and payload (ICMPv6 in this model)."""
+    """An IPv6 packet header and payload: ICMPv6, or a traceroute UDP probe."""
 
     src: IPv6Address
     dst: IPv6Address
-    next_header: int        # 58 = ICMPv6
+    next_header: int        # 58 = ICMPv6, 17 = UDP
     hop_limit: int
-    payload: Optional[ICMPv6Message] = None
+    payload: Optional[Union[ICMPv6Message, UDPProbe]] = None
 
     NEXT_HEADER_ICMPV6: ClassVar[int] = 58
+    NEXT_HEADER_UDP: ClassVar[int] = 17
 
     @property
     def icmp(self) -> Optional[ICMPv6Message]:
         return self.payload if isinstance(self.payload, ICMPv6Message) else None
+
+    @property
+    def udp_probe(self) -> Optional[UDPProbe]:
+        return self.payload if isinstance(self.payload, UDPProbe) else None
 
 
 # ---------------------------------------------------------------------------

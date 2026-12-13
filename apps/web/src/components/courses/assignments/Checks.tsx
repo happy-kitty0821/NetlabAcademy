@@ -40,8 +40,8 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
   { value: "ping", label: "Ping", icon: Radar, hint: "A device can (or can't) reach an address or name." },
   { value: "address", label: "Address", icon: Network, models: ["host"],
     hint: "A PC or server has a static IPv4 or IPv6 address (and default gateway)." },
-  { value: "ipv6_address", label: "IPv6 address", icon: Hash, models: ["router", "host"],
-    hint: "A router port or a PC has an IPv6 address: a given one, a link-local one, or an EUI-64 one in a /64 prefix (SLAAC on a PC)." },
+  { value: "ipv6_address", label: "IPv6 address", icon: Hash, models: ["router", "switch", "host"],
+    hint: "A router port, a multilayer switch's SVI or routed port, or a PC has an IPv6 address: a given one, a link-local one, or an EUI-64 one in a /64 prefix (SLAAC on a PC)." },
   { value: "dhcp", label: "DHCP", icon: Waypoints, models: ["host"],
     hint: "A PC or server got its address from a DHCP server (in a subnet, with a gateway)." },
   { value: "interface", label: "Interface", icon: EthernetPort, models: ["router", "switch"],
@@ -624,7 +624,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
         {kind === "route" && (
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Network / prefix">
-              <input value={form.prefix} onChange={set("prefix")} placeholder="192.168.2.0/24 or 0.0.0.0/0"
+              <input value={form.prefix} onChange={set("prefix")} placeholder="192.168.2.0/24, 0.0.0.0/0 or 2001:DB8:3::/64"
                 className={mono} required />
             </Field>
             <Field label="Kind of route">
@@ -640,7 +640,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
             </Field>
             {!absent && (
               <Field label="Next hop" optional>
-                <input value={form.next_hop} onChange={set("next_hop")} placeholder="10.0.0.2" className={mono} />
+                <input value={form.next_hop} onChange={set("next_hop")} placeholder="10.0.0.2 or 2001:DB8:12::2" className={mono} />
               </Field>
             )}
           </div>
@@ -782,7 +782,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
         {kind === "ipv6_address" && (
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Interface" optional={hostDevice?.model === "host"}
-              note={hostDevice?.model === "host" ? "Empty: the PC's network port." : "Short or long names: Gi0/1, GigabitEthernet0/0.1."}>
+              note={hostDevice?.model === "host" ? "Empty: the PC's network port." : "Short or long names: Gi0/1, Gi0/0.10, Vlan10."}>
               <input value={form.interface} onChange={set("interface")} placeholder="Gi0/0" className={mono}
                 required={hostDevice?.model !== "host"} />
             </Field>

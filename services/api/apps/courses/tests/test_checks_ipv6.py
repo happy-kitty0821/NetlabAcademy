@@ -3,11 +3,12 @@ apps.courses.tests.test_checks_ipv6
 -----------------------------------
 IPv6 in assignment checks: a PC's IPv6 address (address check), an
 interface's IPv6 address including EUI-64 and link-local (ipv6_address),
-pinging an IPv6 address, and the checks suggested from a solution lab
-that adds IPv6.
+pinging an IPv6 address, IPv6 routes (route), and the checks suggested
+from a solution lab that adds IPv6.
 
 The lab: PC1 (SLAAC) - SW1 - R1 Gi0/0 (2001:DB8:1::1/64); R1 Gi0/1
-(2001:DB8:2::/64 eui-64, link-local FE80::1) - PC2 (2001:DB8:2::10/64).
+(2001:DB8:2::/64 eui-64, link-local FE80::1) - PC2 (2001:DB8:2::10/64);
+R1 has a static route to 2001:DB8:9::/64 via 2001:DB8:2::99.
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ from .check_lab import _edge, _node
 R1_V6 = ("ipv6 unicast-routing\n"
          "interface GigabitEthernet0/0\n ipv6 address 2001:DB8:1::1/64\n no shutdown\n"
          "interface GigabitEthernet0/1\n ipv6 address FE80::1 link-local\n"
-         " ipv6 address 2001:DB8:2::/64 eui-64\n no shutdown\n")
+         " ipv6 address 2001:DB8:2::/64 eui-64\n no shutdown\n"
+         "!\nipv6 route 2001:DB8:9::/64 2001:DB8:2::99\n")
 
 
 def _lab(with_v6: bool) -> dict:
@@ -53,6 +55,9 @@ CHECKS = [
     {"kind": "ipv6_address", "device": "r1", "interface": "Gi0/1", "address": "fe80::1"},
     {"kind": "ipv6_address", "device": "pc1", "address": "2001:db8:1::/64", "eui64": True},
     {"kind": "ping", "device": "pc1", "target": "2001:db8:2::10", "expect": "reach"},
+    {"kind": "route", "device": "r1", "prefix": "2001:db8:9::1/64", "source": "static",
+     "next_hop": "2001:db8:2::99"},
+    {"kind": "route", "device": "r1", "prefix": "2001:db8:1::/64", "source": "connected"},
 ]
 
 
@@ -80,6 +85,8 @@ class Ipv6CheckTests(SimpleTestCase):
         self.assertEqual(self.cleaned[2]["address"], "2001:DB8:2::/64")
         self.assertEqual(self.cleaned[3]["address"], "FE80::1/64")
         self.assertEqual(self.cleaned[5]["target"], "2001:DB8:2::10")
+        self.assertEqual((self.cleaned[6]["prefix"], self.cleaned[6]["next_hop"]),
+                         ("2001:DB8:9::/64", "2001:DB8:2::99"))
 
     def test_details_and_descriptions(self):
         self.assertEqual(self.done["results"][0]["detail"],
@@ -92,6 +99,17 @@ class Ipv6CheckTests(SimpleTestCase):
         self.assertEqual(lab_checks.describe(self.cleaned[1], names),
                          "Gi0/0 on R1 has IPv6 address 2001:DB8:1::1/64")
         self.assertEqual(lab_checks.describe(self.cleaned[5], names), "PC1 can ping 2001:DB8:2::10")
+        self.assertEqual(lab_checks.describe(self.cleaned[6], names),
+                         "R1 has static route to 2001:DB8:9::/64 via 2001:DB8:2::99")
+        self.assertEqual(self.done["results"][6]["detail"], "Static via 2001:DB8:2::99")
+        self.assertEqual(self.done["results"][7]["detail"], "Connected")
+        self.assertEqual(self.before["results"][6]["detail"], "No route to it")
+
+    def test_a_route_with_another_next_hop_fails(self):
+        check = lab_checks.clean_checks([{**CHECKS[6], "next_hop": "2001:db8:2::98"}], STARTER)
+        result = lab_checks.run_checks(check, SOLUTION, STARTER)["results"][0]
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["detail"], "Only a static route via 2001:DB8:2::99")
 
     def test_absent(self):
         check = lab_checks.clean_checks([{**CHECKS[1], "expect": "absent"}], STARTER)
@@ -104,7 +122,9 @@ class Ipv6CheckTests(SimpleTestCase):
             {"kind": "ipv6_address", "device": "r1", "interface": "Gi0/0", "address": "2001:db8::1"},
             {"kind": "ipv6_address", "device": "r1", "interface": "Gi0/0", "address": "2001:db8::/80",
              "eui64": True},
-            {"kind": "ipv6_address", "device": "sw1", "interface": "Fa0/1", "address": "2001:db8::1/64"},
+            {"kind": "route", "device": "r1", "prefix": "10.0.0.0/24", "next_hop": "2001:db8::1"},
+            {"kind": "route", "device": "r1", "prefix": "2001:db8::/64", "next_hop": "10.0.0.1"},
+            {"kind": "route", "device": "r1", "prefix": "2001:db8::/129"},
             {"kind": "ping", "device": "pc1", "target": "fe80::1"},
             {"kind": "ping", "device": "pc1", "target": "2001:db8::zz"},
             {"kind": "address", "device": "pc1", "address": "2001:db8::1/64", "gateway": "10.0.0.1"},
@@ -130,6 +150,15 @@ class Ipv6SuggestionTests(SimpleTestCase):
         # PC1 uses SLAAC: an EUI-64 address in the prefix R1 advertises.
         self.assertIn(("ipv6_address", "pc1", True, "2001:DB8:1::/64"),
                       [(c["kind"], c["device"], c.get("eui64"), c["address"]) for c in self.v6])
+
+    def test_suggests_the_static_route(self):
+        routes = [s["check"] for s in self.result["suggestions"] if s["check"]["kind"] == "route"]
+        self.assertIn({"kind": "route", "device": "r1", "prefix": "2001:DB8:9::/64", "source": "static",
+                       "next_hop": "2001:DB8:2::99"},
+                      [{k: c[k] for k in ("kind", "device", "prefix", "source", "next_hop")}
+                       for c in routes])
+        configs = [s["check"].get("line", "") for s in self.result["suggestions"]]
+        self.assertFalse(any("ipv6 route" in line for line in configs))
 
     def test_suggestions_pass_on_the_solution(self):
         checks = lab_checks.clean_checks(self.v6, STARTER)

@@ -2,9 +2,11 @@
 traceroute (routers and switches, IOS) and tracert (PCs, Windows), mixed
 into ``CLISession``.
 
-    traceroute [ip] <address> [numeric] [probe <1-10>] [timeout <0-3600>]
+    traceroute [ip | ipv6] <address> [numeric] [probe <1-10>] [timeout <0-3600>]
                [ttl <1-255> <1-255>]
     tracert [-d] [-h <max-hops>] [-w <timeout>] <address | name>
+
+An IPv6 address traces over IPv6 (l3/traceroute6.py, through cli/ipv6.py).
 """
 
 from __future__ import annotations
@@ -34,11 +36,18 @@ class TracerouteCommands:
         if self._is_host():
             return self._cmd_tracert(["tracert"] + tokens[1:])
         args = tokens[1:]
+        ipv6 = False
         if args and args[0].lower() == "ip":
             args = args[1:]
+        elif args and len(args[0]) >= 3 and "ipv6".startswith(args[0].lower()):
+            args, ipv6 = args[1:], True
         if not args:
             return "% Incomplete command."
-        dst, translated = _parse_ipv4(args[0]), ""
+        from simulator_core.l3.ipv6 import parse_address
+        dst6 = parse_address(args[0])
+        if ipv6 and dst6 is None:
+            return "% Unrecognized host or address, or protocol not running."
+        dst, translated = (dst6, "") if dst6 is not None else (_parse_ipv4(args[0]), "")
         if dst is None:
             translated, dst = self._ios_resolve(args[0])
         if dst is None:
@@ -73,6 +82,8 @@ class TracerouteCommands:
             # numeric: addresses are never resolved; timeout: the simulator
             # does not wait, so it is accepted with no effect.
             i += 1 + len(values)
+        if dst6 is not None:
+            return self._traceroute_ipv6(dst6, probes, ttl_min, ttl_max)
         tracer = self._tracer()
         if tracer is None or not hasattr(tracer, "trace_send"):
             return "% traceroute is not supported on this device type."
@@ -111,6 +122,10 @@ class TracerouteCommands:
                 return f"Bad parameter {args[i]}.\n{usage}"
         if target is None:
             return usage.lstrip("\n")
+        from simulator_core.l3.ipv6 import parse_address
+        dst6 = parse_address(target)
+        if dst6 is not None:
+            return self._tracert_ipv6(dst6, max_hops)
         dst = _parse_ipv4(target)
         if dst is None:
             _lookup, dst = self._resolve(target)
@@ -121,7 +136,7 @@ class TracerouteCommands:
                                           dst, target, max_hops=max_hops)
 
 
-_IOS_HINT = "<ip-address> [numeric] [probe <1-10>] [ttl <min> <max>]"
+_IOS_HINT = "[ipv6] <address> [numeric] [probe <1-10>] [ttl <min> <max>]"
 
 
 def traceroute_cmd() -> Cmd:

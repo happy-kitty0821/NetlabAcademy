@@ -93,7 +93,7 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "ospf_router": ("router", "switch"),
     "acl": ("router", "switch"),
     "nat": ("router",),
-    "ipv6_address": ("router", "host"),
+    "ipv6_address": ("router", "switch", "host"),
 }
 
 _DEVICE_ERRORS = {
@@ -102,6 +102,7 @@ _DEVICE_ERRORS = {
     ("switch",): "This kind of check needs a switch.",
     ("router",): "This kind of check needs a router.",
     ("router", "host"): "This kind of check needs a router or a PC.",
+    ("router", "switch", "host"): "This kind of check needs a router, a switch or a PC.",
 }
 
 INTERFACE_STATUS = ("", "up", "down", "admin-down")
@@ -408,14 +409,30 @@ def _clean_vlan(raw, check, devices):
 
 
 def _clean_route(raw, check, devices):
-    check["prefix"] = _network(_text(raw, "prefix", "The network"), "The network")
+    prefix = _text(raw, "prefix", "The network")
+    ipv6 = ":" in prefix
+    if ipv6:
+        # Stored as IOS prints it: 2001:DB8:3::/64.
+        text = _ipv6_prefixed(prefix, "The network")
+        net = ipaddress.IPv6Network(text, strict=False)
+        from simulator_core.l3 import ipv6 as V6
+        check["prefix"] = f"{V6.fmt(net.network_address)}/{net.prefixlen}"
+    else:
+        check["prefix"] = _network(prefix, "The network")
     source = raw.get("source") or "any"
     if source not in ROUTE_SOURCES:
         raise serializers.ValidationError(
             "The route source must be any, connected, static, ospf, ospf_intra, ospf_inter or ospf_external.")
     check["source"] = source
     next_hop = _text(raw, "next_hop", "The next hop", required=False)
-    check["next_hop"] = _ipv4(next_hop, "The next hop") if next_hop else ""
+    if not next_hop:
+        check["next_hop"] = ""
+    elif ipv6:
+        check["next_hop"] = _ipv6(next_hop, "The next hop")
+    elif ":" in next_hop:
+        raise serializers.ValidationError("An IPv4 network needs an IPv4 next hop.")
+    else:
+        check["next_hop"] = _ipv4(next_hop, "The next hop")
 
 
 def _clean_neighbor(raw, check, devices):
@@ -1021,7 +1038,38 @@ _SOURCE_NAMES = {"ospf_intra": "OSPF intra-area", "ospf_inter": "OSPF inter-area
                  "ospf_external": "OSPF external"}
 
 
+def _run_route_ipv6(ctx, check):
+    """An IPv6 route, read from the device's IPv6 routing table."""
+    from simulator_core.l3 import ipv6 as V6
+    sim = ctx.session.simulation
+    owner = sim._routers.get(check["device"]) or sim._switches.get(check["device"])
+    stack = getattr(owner, "ipv6", None)
+    if stack is None:
+        return check["expect"] == "absent", "This device has no IPv6 routing table."
+    prefix = ipaddress.IPv6Network(check["prefix"])
+    sources = {"C": "connected", "S": "static"}
+    routes = [{"source": sources.get(r.code, r.code),
+               "next_hop": V6.fmt(r.next_hop) if r.next_hop is not None else ""}
+              for r in stack.routes.routes if r.network == prefix and r.code != "L"]
+    matching = [r for r in routes
+                if _source_ok(check.get("source", "any"), r["source"])
+                and (not check.get("next_hop") or r["next_hop"] == check["next_hop"])]
+    if check["expect"] == "absent":
+        if matching:
+            return False, f"The {matching[0]['source']} route is there"
+        return True, "No such route"
+    if matching:
+        r = matching[0]
+        return True, r["source"].capitalize() + (f" via {r['next_hop']}" if r["next_hop"] else "")
+    if routes:
+        r = routes[0]
+        return False, f"Only a {r['source']} route" + (f" via {r['next_hop']}" if r["next_hop"] else "")
+    return False, "No route to it"
+
+
 def _run_route(ctx, check):
+    if ":" in check["prefix"]:
+        return _run_route_ipv6(ctx, check)
     out = adapter.run_device_command(ctx.session, check["device"], "show ip route")
     if out.lstrip().startswith("%"):
         return False, _first_error(out) or "This device has no routing table."
