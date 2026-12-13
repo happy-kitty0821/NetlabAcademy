@@ -53,7 +53,7 @@ class RoutingCommands:
                 f"   Subnet Mask.....................: {mask}",
                 f"   Default Gateway.................: {iface.default_gateway or '0.0.0.0'}",
                 "",
-            ])
+            ] + self._ipconfig_ipv6_tail(iface))
         args = tokens[1:]
         ip_str, sep, plen = args[0].partition("/")
         try:
@@ -251,6 +251,9 @@ class RoutingCommands:
     def _cmd_ping(self, tokens: list[str]) -> str:
         if len(tokens) < 2:
             return "% Incomplete command.\nUsage: ping <ip-address> [repeat <count>]"
+        ipv6 = self._cmd_ping_ipv6(tokens)          # cli/ipv6.py
+        if ipv6 is not None:
+            return ipv6
         target = tokens[1]
         repeat = 5
         for i, tok in enumerate(tokens):

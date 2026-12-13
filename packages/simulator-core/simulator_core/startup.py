@@ -82,6 +82,10 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
     state["gateway"] = iface.default_gateway
     state["dns"] = iface.dns_server
     state["dhcp"] = host.dhcp_enabled
+    from simulator_core.l3.ipv6 import host_settings
+    ipv6 = host_settings(iface)
+    if ipv6 is not None:
+        state["ipv6"] = ipv6
     if host.services is not None:
         full = host.services.to_dict(sim.lab_time)
         state["services"] = {
@@ -171,6 +175,17 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
                 host.call_manager.configure(cucm)
             except ValueError as exc:
                 errors.append(f"cucm: {exc}")
+    ipv6 = state.get("ipv6")
+    if ipv6 and device.model == DeviceModel.HOST and not (
+            getattr(device, "is_phone", False) or getattr(device, "is_cloud", False)
+            or getattr(device, "is_hub", False)):
+        from simulator_core.l3.ipv6 import apply_host_settings
+        try:
+            apply_host_settings(sim.get_host(device_id)._primary_interface(), ipv6)
+            sim.refresh_interface_states()
+            sim.run()
+        except ValueError as exc:
+            errors.append(f"ipv6: {exc}")
     cloud = state.get("cloud")
     if isinstance(cloud, dict) and getattr(device, "is_cloud", False):
         try:

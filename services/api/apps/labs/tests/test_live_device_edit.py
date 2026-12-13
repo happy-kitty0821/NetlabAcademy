@@ -98,3 +98,59 @@ class LiveDeviceEditTests(TestCase):
 
     def test_unknown_device(self):
         self.assertEqual(self.patch("nope", {"hostname": "X"}).status_code, 404)
+
+
+class LiveDeviceIpv6Tests(TestCase):
+    """A PC's IPv6 settings (static or SLAAC) set from the Edit dialog."""
+
+    def setUp(self):
+        user = User.objects.create_user(
+            email="student6@example.com", password="secret123",
+            first_name="Sam", last_name="Student",
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=user)
+        res = self.client.post("/api/v1/labs/simulations/", TOPOLOGY, format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        self.base = f"/api/v1/labs/simulations/{res.json()['id']}"
+        for command in ("", "enable", "configure terminal", "ipv6 unicast-routing", "interface gi0/0",
+                        "ipv6 address 2001:db8:1::1/64", "end"):
+            self.client.post(f"{self.base}/cli/", {"device_id": "r1", "command": command}, format="json")
+        from apps.labs.services import simulation_adapter as adapter
+        adapter.get_session(self.base.rsplit("/", 1)[1]).simulation.advance_time(40)   # STP forwarding
+
+    def patch(self, body: dict):
+        return self.client.patch(f"{self.base}/devices/pc1/", body, format="json")
+
+    def cli(self, command: str) -> str:
+        return self.client.post(f"{self.base}/cli/", {"device_id": "pc1", "command": command},
+                                format="json").json()["output"]
+
+    def test_static_then_automatic(self):
+        res = self.patch({"ipv6": {"address": "2001:db8:1::50/64", "gateway": "2001:db8:1::1"}})
+        self.assertEqual(res.status_code, 200, res.content)
+        v6 = res.json()["ipv6"]
+        self.assertEqual((v6["address"], v6["gateway"], v6["auto"]),
+                         ("2001:DB8:1::50/64", "2001:DB8:1::1", False))
+        self.assertIn("Success rate is 100 percent", self.cli("ping 2001:db8:1::1"))
+        auto = self.patch({"ipv6": {"auto": True}}).json()["ipv6"]
+        self.assertTrue(auto["auto"])
+        self.assertTrue(auto["current"]["addresses"][0].startswith("2001:DB8:1:0:"))
+        self.assertTrue(auto["current"]["gateway"].startswith("FE80::"))
+        live = self.client.get(f"{self.base}/live/").json()["devices"]["pc1"]
+        self.assertEqual(live["ipv6"]["current"], auto["current"])
+
+    def test_clearing_and_bad_values(self):
+        self.patch({"ipv6": {"address": "2001:db8:1::50/64"}})
+        cleared = self.patch({"ipv6": {}}).json()
+        self.assertNotIn("ipv6", cleared)
+        for body, words in (
+            ({"ipv6": {"address": "2001:db8::1"}}, "prefix length"),
+            ({"ipv6": {"address": "fe80::5/64"}}, "host address"),
+            ({"ipv6": {"address": "2001:db8::5/64", "gateway": "nope"}}, "gateway"),
+        ):
+            res = self.patch(body)
+            self.assertEqual(res.status_code, 400, body)
+            self.assertIn(words, res.json()["error"]["message"])
+        self.assertEqual(self.client.patch(f"{self.base}/devices/r1/", {"ipv6": {"auto": True}},
+                                           format="json").status_code, 400)

@@ -1144,6 +1144,8 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
             dns = sim.get_host(dev_id).dns_server()     # static, or from DHCP
             entry["dns"] = str(dns) if dns else None
             entry["dhcp"] = sim.get_host(dev_id).dhcp_enabled
+            if iface is not None:
+                entry.update(_host_ipv6_live(sim, dev_id, iface))
             if getattr(device, "is_phone", False):
                 entry["phone"] = _phone_live(sim.get_host(dev_id))
             if getattr(device, "is_cloud", False):
@@ -1163,6 +1165,35 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
 
 
 _HOSTNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,62}$")
+
+
+def _ipv6_stack(sim, device_id: str):
+    proto = sim._routers.get(device_id) or sim._hosts.get(device_id)
+    return getattr(proto, "ipv6", None) if proto is not None else None
+
+
+def _iface_ipv6(sim, device_id: str, iface) -> Optional[dict[str, Any]]:
+    """An interface's IPv6 addresses (None when it has no IPv6)."""
+    from simulator_core.l3 import ipv6 as V6
+    ll = V6.link_local(iface)
+    if ll is None:
+        return None
+    stack = _ipv6_stack(sim, device_id)
+    gateway = stack.gateway(iface) if stack is not None and not stack.is_router else None
+    return {
+        "link_local": V6.fmt(ll),
+        "addresses": [f"{V6.fmt(a.address)}/{a.prefix_len}" for a in V6.global_addresses(iface)],
+        "gateway": V6.fmt(gateway) if gateway is not None else None,
+    }
+
+
+def _host_ipv6_live(sim, device_id: str, iface) -> dict[str, Any]:
+    """A PC's IPv6 for the canvas: its settings and what it is using now."""
+    from simulator_core.l3.ipv6 import host_settings
+    settings = host_settings(iface)
+    if settings is None:
+        return {}
+    return {"ipv6": {**settings, "current": _iface_ipv6(sim, device_id, iface)}}
 
 
 def update_live_device(session: SimulationSession, device_id: str,
@@ -1247,7 +1278,21 @@ def update_live_device(session: SimulationSession, device_id: str,
             host.use_static_address()
         else:
             raise ValueError('addressing.mode must be "static" or "dhcp".')
+    ipv6 = data.get("ipv6")
+    if ipv6 is not None:
+        if (device.model != DeviceModel.HOST or getattr(device, "is_phone", False)
+                or getattr(device, "is_cloud", False) or getattr(device, "is_hub", False)):
+            raise ValueError("Only PCs and servers take IPv6 settings here: configure routers "
+                             "from their console.")
+        from simulator_core.l3.ipv6 import apply_host_settings
+        host = sim.get_host(device_id)
+        iface = host._primary_interface()
+        apply_host_settings(iface, ipv6)
+        host.ipv6.ra_router.pop(iface.name, None)
+        host.ipv6._solicited.discard(iface.name)
     sim.refresh_interface_states()
+    if ipv6 is not None:
+        sim.run()
     result.update(get_live_state(session)["devices"][device_id])
     return result
 
@@ -1274,6 +1319,7 @@ def get_device_state(session: SimulationSession, device_id: str) -> dict[str, An
             "oper_state": iface.oper_state.name,
             "ip": str(iface.ip_config) if iface.ip_config else None,
             "gateway": iface.default_gateway,
+            "ipv6": _iface_ipv6(sim, device_id, iface),
             "rx_frames": iface.rx_frames,
             "tx_frames": iface.tx_frames,
         }
@@ -1476,6 +1522,11 @@ def _frame_summary(frame) -> tuple[str, str]:
     if getattr(frame, "bpdu_payload", None) is not None:
         return "STP", f"BPDU{tag}"
     payload = frame.payload
+    from simulator_core.frames import IPv6Packet
+    if isinstance(payload, IPv6Packet):
+        from simulator_core.l3.ipv6 import describe
+        protocol, text = describe(payload)
+        return protocol, f"{text}{tag}"
     if isinstance(payload, ARPMessage):
         if payload.operation == ARPMessage.ARP_REQUEST:
             return "ARP", f"who-has {payload.target_ip} tell {payload.sender_ip}{tag}"

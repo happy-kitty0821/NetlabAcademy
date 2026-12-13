@@ -570,6 +570,8 @@ class SystemCommands:
         lldp = self._lldp()
         if lldp is not None and lldp.global_config_lines():
             lines += lldp.global_config_lines() + ["!"]
+        from simulator_core.cli.ipv6 import ipv6_global_lines
+        lines += ipv6_global_lines(router)
         # IOS lists port-channel interfaces before the physical ports.
         ordered = sorted(device.interfaces.items(), key=lambda kv: not kv[1].is_port_channel)
         for name, iface in ordered:
@@ -584,9 +586,11 @@ class SystemCommands:
                                         switch=switch)
             from simulator_core.cli.acl import acl_iface_lines
             from simulator_core.cli.nat import nat_iface_lines
+            from simulator_core.cli.ipv6 import ipv6_iface_lines
             lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), name)
                                         + nat_iface_lines(router, name)
-                                        + ospf_iface_lines(self._route_owner(), name))
+                                        + ospf_iface_lines(self._route_owner(), name)
+                                        + (ipv6_iface_lines(iface) if router is not None else []))
         route_owner = self._route_owner()
         lines += ospf_running_config(route_owner)
         from simulator_core.cli.nat import nat_running_config
@@ -646,9 +650,11 @@ class SystemCommands:
         from simulator_core.cli.ospf import insert_iface_lines, ospf_iface_lines
         from simulator_core.cli.acl import acl_iface_lines
         from simulator_core.cli.nat import nat_iface_lines
+        from simulator_core.cli.ipv6 import ipv6_iface_lines
         lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), matches[0])
                                     + nat_iface_lines(self._get_router(), matches[0])
-                                    + ospf_iface_lines(self._route_owner(), matches[0]))
+                                    + ospf_iface_lines(self._route_owner(), matches[0])
+                                    + (ipv6_iface_lines(iface) if self._get_router() is not None else []))
         lines += ["end"]
         return "\n".join(lines)
 

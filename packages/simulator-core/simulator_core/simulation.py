@@ -261,7 +261,28 @@ class Simulation:
         self.run_dhcp_clients()
         self.run_phones()
         self.run_ospf()
+        self.run_ipv6()
         self.deliver_syslog()
+
+    def _ipv6_stacks(self) -> list:
+        """IPv6 of every router and PC (l3/ipv6.py), in device order."""
+        stacks = []
+        for dev_id in self._topology.devices:
+            proto = self._routers.get(dev_id) or self._hosts.get(dev_id)
+            stack = getattr(proto, "ipv6", None) if proto is not None else None
+            if stack is not None and dev_id not in self._offline:
+                stacks.append(stack)
+        return stacks
+
+    def _refresh_ipv6(self) -> None:
+        for stack in self._ipv6_stacks():
+            stack.refresh()
+
+    def run_ipv6(self) -> None:
+        """IPv6 timers on lab time: RAs, neighbour states, DAD; then deliver."""
+        for stack in self._ipv6_stacks():
+            stack.tick()
+        self.run()
 
     def run_ospf(self, exchange: bool = True) -> None:
         """
@@ -810,6 +831,7 @@ class Simulation:
         self._log_native_vlan_mismatches()
         for router in self._routers.values():
             router.update_connected_routes()
+        self._refresh_ipv6()
         # A port going up or down changes the spanning tree too.
         self._trigger_stp()
         # A new trunk carries VTP advertisements.

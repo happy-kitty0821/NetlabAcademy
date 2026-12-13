@@ -114,6 +114,15 @@ export interface DeviceSavedState {
   cloud?: CloudConfig;
   /** A generic switch's or router's panel settings (simulator_core.generic). */
   generic?: Record<string, unknown>;
+  /** A PC's IPv6: a static address and gateway, or automatic (SLAAC). */
+  ipv6?: HostIpv6Settings;
+}
+
+/** A PC's IPv6 settings: ``auto`` builds the address from router advertisements. */
+export interface HostIpv6Settings {
+  address: string | null;
+  gateway: string | null;
+  auto: boolean;
 }
 
 /** A host on the simulated Internet; ``dns``: it answers DNS queries too. */

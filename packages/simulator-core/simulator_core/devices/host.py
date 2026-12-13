@@ -18,7 +18,7 @@ No host I/O, no socket imports.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from ipaddress import IPv4Address
 from typing import TYPE_CHECKING, Optional
 
@@ -213,6 +213,10 @@ class Host:
             CallManager(self) if getattr(device, "is_cucm", False) else None
         )
 
+        # IPv6 (l3/ipv6.py): static or SLAAC address, neighbour discovery, echo.
+        from simulator_core.l3.ipv6 import IPv6Stack
+        self.ipv6 = IPv6Stack(self, device, simulation, router=False)
+
         # CDP manager
         hostname = device.hostname if hasattr(device, "hostname") else device.id
         self.cdp_manager = CDPManager(
@@ -382,6 +386,12 @@ class Host:
         elif frame.ethertype == EthernetFrame.ETHERTYPE_IPV4:
             assert isinstance(frame.payload, IPv4Packet)
             self._handle_ipv4(event, frame.payload)
+        elif frame.ethertype == EthernetFrame.ETHERTYPE_IPV6:
+            self.ipv6.receive(event.interface_name, frame, event.time)
+
+    def ipv6_transmit(self, event: FrameTransmit) -> None:
+        """How l3/ipv6.py puts a frame on the wire (an IP phone tags it)."""
+        self._sim.schedule(replace(event, frame=self._egress(event.frame)))
 
     def _handle_arp(self, event: FrameArrival, arp: ARPMessage) -> None:
         """Process an arriving ARP message."""
