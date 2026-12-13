@@ -119,6 +119,41 @@ class InterfaceCommands:
         self.current_range = []
         return ""
 
+    def _cmd_no_interface(self, tokens: list[str]) -> str:
+        """
+        ``no interface g0/0.10``: delete a router subinterface, with its
+        address and settings.  Physical ports can't be deleted.
+        """
+        # tokens: ['no', 'interface', <name...>]
+        if len(tokens) < 3:
+            return "% Incomplete command."
+        typed = _join_iface_tokens(tokens, 2)[2]
+        device = self.simulation.topology.devices.get(self.device_id)
+        if device is None:
+            return "% Device not found."
+        matches = _match_iface(typed, list(device.interfaces))
+        if len(matches) > 1:
+            return f"% Ambiguous interface: {typed!r}\n  Matches: {', '.join(matches)}"
+        if not matches:
+            parsed = _split_iface_name(typed)
+            if parsed and "." in parsed[1]:
+                return ""          # IOS: deleting a subinterface that isn't there is silent
+            return f"% Invalid interface name: {typed!r}"
+        iface = device.interfaces[matches[0]]
+        if iface.is_svi or iface.is_loopback:
+            # Not modelled: loopbacks and SVIs are removed by hand, setting by setting.
+            return _invalid_at(" ".join(tokens[:3]), tokens[2])
+        if not iface.is_subinterface:
+            return "% Physical interfaces cannot be removed."
+        self._stop_dhcp_client(iface)
+        del device.interfaces[iface.name]
+        if self.current_iface == iface.name or iface.name in self.current_range:
+            self.mode = CLIMode.GLOBAL_CONFIG
+            self.current_iface = None
+            self.current_range = []
+        self._refresh_l3()
+        return ""
+
     def _cmd_enter_iface_range(self, tokens: list[str]) -> str:
         # tokens: ['interface', 'range', <spec...>]
         # e.g. "fa0/1 - 5", "fa0/1-5", "f0/1 - 2 , f0/5"
