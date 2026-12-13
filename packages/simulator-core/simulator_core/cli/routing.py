@@ -402,20 +402,17 @@ class RoutingCommands:
             gw_line = "Gateway of last resort is 0.0.0.0 to network 0.0.0.0"
         else:
             gw_line = "Gateway of last resort is not set"
-        from simulator_core.l3 import ospf as _ospf
-        if _ospf.has_ospf(router):
-            codes = [
-                "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP",
-                "       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area ",
-                "       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2",
-                "       E1 - OSPF external type 1, E2 - OSPF external type 2",
-                "       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2",
-                "       ia - IS-IS inter area, * - candidate default, U - per-user static route",
-                "       o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP",
-                "       + - replicated route, % - next hop override",
-            ]
-        else:
-            codes = ["Codes: L - local, C - connected, S - static, * - candidate default"]
+        # IOS prints the whole legend whatever the table holds.
+        codes = [
+            "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP",
+            "       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area ",
+            "       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2",
+            "       E1 - OSPF external type 1, E2 - OSPF external type 2",
+            "       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2",
+            "       ia - IS-IS inter area, * - candidate default, U - per-user static route",
+            "       o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP",
+            "       + - replicated route, % - next hop override",
+        ]
         lines = codes + [
             "",
             gw_line,
