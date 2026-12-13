@@ -65,9 +65,9 @@ def _load_balance_tree(negate: bool) -> "Cmd":
 
 
 def _no_interface_tree() -> "Cmd":
-    """``no interface port-channel <1-6>``; ``no interface <subinterface>``."""
+    """``no interface port-channel <1-6>``; ``no interface <subinterface|loopback|vlan>``."""
     return Cmd("interface", "Delete a logical interface", fallback=True,
-               args_hint="<subinterface e.g. g0/0.10> | port-channel",
+               args_hint="<subinterface e.g. g0/0.10> | loopback | vlan | port-channel",
                handler=lambda s, t: s._cmd_no_interface(t), children=[
         Cmd("port-channel", "Ethernet Channel of interfaces", children=[
             Cmd(f"<1-{MAX_GROUP}>", "Port-channel interface number",

@@ -254,12 +254,30 @@ class TestRouterOnAStick:
     def test_no_interface_refuses_what_it_cannot_delete(self) -> None:
         sim = roas_lab()
         out = _cli(sim, "r1", "conf t", "no interface g0/0", "no interface g0/0.99",
-                   "no interface", "int loopback 0", "exit", "no interface loopback 0", "end")
+                   "no interface loopback 7", "no interface", "end")
         assert out[1] == "% Physical interfaces cannot be removed."
-        assert out[2] == ""                         # not there: nothing to do, as on IOS
-        assert out[3] == "% Incomplete command."
-        assert "Invalid input" in out[6]            # loopbacks: not modelled, as before
+        assert out[2] == out[3] == ""               # not there: nothing to do, as on IOS
+        assert out[4] == "% Incomplete command."
         assert "Gi0/0" in sim.topology.devices["r1"].interfaces
+
+    def test_no_interface_deletes_a_loopback(self) -> None:
+        sim = roas_lab()
+        s = _session(sim, "r1")
+        _cli(sim, "r1", "conf t", "int loopback 0", "ip address 1.1.1.1 255.255.255.255",
+             "int lo1", "ip address 2.2.2.2 255.255.255.255", "end")
+        assert "1.1.1.1/32" in _cli(sim, "r1", "show ip route")[0]
+        s.execute("conf t")
+        s.execute("int loopback 0")
+        assert s.execute("no interface Loopback0") == ""
+        assert s.prompt() == "R1(config)#"
+        s.execute("end")
+        interfaces = sim.topology.devices["r1"].interfaces
+        assert "Loopback0" not in interfaces and "Loopback1" in interfaces
+        assert "1.1.1.1" not in _cli(sim, "r1", "show ip route")[0]
+        assert "interface Loopback0" not in _cli(sim, "r1", "show running-config")[0]
+        # The abbreviated, spaced form works too.
+        _cli(sim, "r1", "conf t", "no interface lo 1", "end")
+        assert "Loopback1" not in interfaces
 
     def test_native_vlan_subinterface_uses_untagged_frames(self) -> None:
         sim = _build(
