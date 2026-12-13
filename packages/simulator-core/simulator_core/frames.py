@@ -13,7 +13,7 @@ No host I/O, no socket imports.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv6Address, IPv6Network
 from typing import TYPE_CHECKING, ClassVar, Optional, Union
 
 from simulator_core.addresses import MACAddress
@@ -510,11 +510,96 @@ class IPv4Packet:
 
 
 # ---------------------------------------------------------------------------
+# IPv6 (l3/ipv6.py)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class RAPrefix:
+    """A prefix information option in a router advertisement."""
+
+    network: IPv6Network
+    valid: int = 2592000         # seconds (IOS default: 30 days)
+    preferred: int = 604800      # seconds (IOS default: 7 days)
+    autonomous: bool = True      # A flag: hosts may build an address from it (SLAAC)
+    on_link: bool = True         # L flag
+
+
+@dataclass(frozen=True)
+class ICMPv6Message:
+    """
+    An ICMPv6 message: echo, neighbour discovery (RS, RA, NS, NA) or an
+    error.  Only the fields the simulator's model uses are present.
+    """
+
+    type: int
+    code: int = 0
+    # Echo request / reply
+    identifier: int = 0
+    sequence: int = 0
+    # NS / NA: the address asked about or advertised
+    target: Optional[IPv6Address] = None
+    # Source (NS, RS, RA) or target (NA) link-layer address option
+    lladdr: Optional[MACAddress] = None
+    # NA flags
+    router: bool = False
+    solicited: bool = False
+    override: bool = False
+    # RA: router lifetime (0: not a default router), M / O flags, prefixes
+    router_lifetime: int = 0
+    managed: bool = False
+    other: bool = False
+    prefixes: tuple[RAPrefix, ...] = ()
+    # Errors: the packet that caused it
+    original: Optional["IPv6Packet"] = None
+
+    DEST_UNREACHABLE: ClassVar[int] = 1
+    TIME_EXCEEDED: ClassVar[int] = 3
+    ECHO_REQUEST: ClassVar[int] = 128
+    ECHO_REPLY: ClassVar[int] = 129
+    ROUTER_SOLICITATION: ClassVar[int] = 133
+    ROUTER_ADVERTISEMENT: ClassVar[int] = 134
+    NEIGHBOR_SOLICITATION: ClassVar[int] = 135
+    NEIGHBOR_ADVERTISEMENT: ClassVar[int] = 136
+
+    NAMES: ClassVar[dict] = {
+        1: "Destination unreachable", 3: "Time exceeded",
+        128: "Echo request", 129: "Echo reply",
+        133: "Router solicitation", 134: "Router advertisement",
+        135: "Neighbor solicitation", 136: "Neighbor advertisement",
+    }
+
+    @property
+    def name(self) -> str:
+        return self.NAMES.get(self.type, f"ICMPv6 type {self.type}")
+
+    @property
+    def is_error(self) -> bool:
+        return self.type < 128
+
+
+@dataclass(frozen=True)
+class IPv6Packet:
+    """An IPv6 packet header and payload (ICMPv6 in this model)."""
+
+    src: IPv6Address
+    dst: IPv6Address
+    next_header: int        # 58 = ICMPv6
+    hop_limit: int
+    payload: Optional[ICMPv6Message] = None
+
+    NEXT_HEADER_ICMPV6: ClassVar[int] = 58
+
+    @property
+    def icmp(self) -> Optional[ICMPv6Message]:
+        return self.payload if isinstance(self.payload, ICMPv6Message) else None
+
+
+# ---------------------------------------------------------------------------
 # Ethernet frame
 # ---------------------------------------------------------------------------
 
 # Type alias for payloads carried inside an Ethernet frame.
-EthernetPayload = Union[IPv4Packet, ARPMessage]
+EthernetPayload = Union[IPv4Packet, ARPMessage, IPv6Packet]
 
 
 @dataclass(frozen=True)
@@ -560,6 +645,7 @@ class EthernetFrame:
 
     ETHERTYPE_IPV4: int = 0x0800
     ETHERTYPE_ARP: int = 0x0806
+    ETHERTYPE_IPV6: ClassVar[int] = 0x86DD
     #: LLC-based STP BPDU sentinel ethertype (not a real EtherType II value;
     #: used as a unique discriminator within the simulator).
     ETHERTYPE_BPDU: int = 0x0027

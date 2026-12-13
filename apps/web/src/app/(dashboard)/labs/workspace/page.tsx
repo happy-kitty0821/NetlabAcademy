@@ -811,6 +811,8 @@ export default function WorkspacePage() {
             ? { mode: "dhcp" as const }
             : { mode: "static" as const, ip: patch.ip, gateway: patch.gateway, dns: patch.dns },
         } : {}),
+        // A PC's IPv6 (the dialog sends config only for PCs that take it).
+        ...(isHost && "config" in patch ? { ipv6: patch.config?.ipv6 ?? {} } : {}),
       });
       if (isHost && patch.dhcp && res.dhcp_bound === false) {
         setSimError(`${patch.hostname}: no DHCP server answered. Check the DHCP pool (and ` +

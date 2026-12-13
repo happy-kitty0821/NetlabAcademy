@@ -284,6 +284,10 @@ def _frame_to_dict(frame: EthernetFrame) -> dict[str, Any]:
         # BPDU frames carry no IP/ARP payload
         payload_dict = {}
         payload_type = "bpdu"
+    elif frame.ethertype == EthernetFrame.ETHERTYPE_IPV6:
+        from simulator_core.l3.ipv6 import packet_to_dict
+        payload_dict = packet_to_dict(frame.payload)  # type: ignore[arg-type]
+        payload_type = "ipv6"
     else:
         payload_dict = _ipv4_packet_to_dict(frame.payload)  # type: ignore[arg-type]
         payload_type = "ipv4"
@@ -319,6 +323,15 @@ def _untagged_frame_from_dict(d: dict[str, Any]) -> EthernetFrame:
             dst_mac=_mac_from_str(d["dst_mac"]),
             ethertype=d["ethertype"],
             payload=payload,
+            frame_id=d["frame_id"],
+        )
+    elif d["payload_type"] == "ipv6":
+        from simulator_core.l3.ipv6 import packet_from_dict
+        return EthernetFrame(
+            src_mac=_mac_from_str(d["src_mac"]),
+            dst_mac=_mac_from_str(d["dst_mac"]),
+            ethertype=d["ethertype"],
+            payload=packet_from_dict(d["payload"]),
             frame_id=d["frame_id"],
         )
     elif d["payload_type"] in ("cdp", "bpdu"):

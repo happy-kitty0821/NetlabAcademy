@@ -86,6 +86,10 @@ class _Lab:
                 "vlan": iface.vlan,
                 "ip": str(iface.ip_config) if iface.ip_config else "",
                 "gateway": iface.default_gateway or "",
+                "ipv6": _ipv6_configured(iface),
+                "ipv6_gateway": iface.ipv6_gateway or "",
+                "ipv6_auto": bool(iface.ipv6_autoconfig),
+                "ipv6_slaac": [a for a, _ in iface.ipv6_slaac],
             }
         return facts
 
@@ -107,6 +111,38 @@ class _Lab:
 
     def host(self, device_id: str):
         return self.session.simulation.get_host(device_id)
+
+
+def _ipv6_configured(iface) -> list[tuple[str, bool]]:
+    """An interface's configured IPv6 addresses: (address/len or prefix/64, eui-64)."""
+    from simulator_core.l3 import ipv6 as V6
+    from ipaddress import IPv6Address
+    return [(f"{V6.fmt(IPv6Address(t))}/{p}", eui) for t, p, eui in iface.ipv6_addresses]
+
+
+def _ipv6_suggestions(s_id: str, model: str, after: dict, before: dict) -> list[tuple[str, dict]]:
+    out: list[tuple[str, dict]] = []
+    for key, f in after.items():
+        old = set(before.get(key, {}).get("ipv6") or [])
+        for address, eui in f.get("ipv6") or []:
+            if (address, eui) in old:
+                continue
+            if model == "host" and not eui:
+                check = {"kind": "address", "device": s_id, "address": address,
+                         "gateway": f.get("ipv6_gateway") or ""}
+            else:
+                check = {"kind": "ipv6_address", "device": s_id, "address": address, "eui64": eui}
+                if model != "host":
+                    check["interface"] = f["name"]
+            out.append(("IPv6", check))
+        # A PC on SLAAC: an EUI-64 address in each prefix it built one from.
+        if model == "host" and f.get("ipv6_auto") and not before.get(key, {}).get("ipv6_auto"):
+            for address in f.get("ipv6_slaac") or []:
+                prefix = ipaddress.IPv6Network(f"{address}/64", strict=False)
+                from simulator_core.l3 import ipv6 as V6
+                out.append(("IPv6", {"kind": "ipv6_address", "device": s_id, "eui64": True,
+                                     "address": f"{V6.fmt(prefix.network_address)}/64"}))
+    return out
 
 
 def _match_devices(starter: _Lab, solution: _Lab, starter_models: dict[str, str]) -> dict[str, str]:
@@ -165,6 +201,9 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
         elif facts["ip"] and (facts["ip"], facts["gateway"]) != (before.get("ip"), before.get("gateway")):
             out.append(("Addressing", {"kind": "address", "device": s_id, "address": facts["ip"],
                                        "gateway": facts["gateway"]}))
+        first = next(iter(solution.iface_facts(t_id)), None)
+        out += _ipv6_suggestions(s_id, model, {first: facts} if first else {},
+                                 {first: before} if first else {})
         return out
 
     # Routers and switches.
@@ -174,6 +213,8 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
         out.append(("Configuration", {"kind": "config", "device": s_id, "line": f"hostname {t_hostname}"}))
 
     after, before = solution.iface_facts(t_id), starter.iface_facts(s_id)
+    if model == "router":
+        out += _ipv6_suggestions(s_id, model, after, before)
     for key, f in after.items():
         b = before.get(key, {})
         if f["ip"] and f["ip"] != b.get("ip"):

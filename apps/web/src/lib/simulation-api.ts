@@ -3,7 +3,7 @@
  */
 
 import { apiFetch, apiStream } from "./api";
-import type { CloudConfig, DeviceSavedState } from "./deviceTypes";
+import type { CloudConfig, DeviceSavedState, HostIpv6Settings } from "./deviceTypes";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -484,6 +484,10 @@ export interface LiveDevice {
   cucm?: { registered: number; phones: number; calls: number };
   /** The Internet cloud: the ISP address of each port. */
   cloud?: Pick<CloudConfig, "ports">;
+  /** PCs using IPv6: their settings and the addresses in use now (SLAAC included). */
+  ipv6?: HostIpv6Settings & {
+    current: { link_local: string; addresses: string[]; gateway: string | null } | null;
+  };
 }
 
 /**
@@ -630,6 +634,8 @@ export interface LiveDeviceEdit {
   hostname?: string;
   /** PCs and servers: static settings, or DHCP (asks for a lease now). */
   addressing?: { mode: "static"; ip?: string; gateway?: string; dns?: string } | { mode: "dhcp" };
+  /** PCs: IPv6 settings ({} turns IPv6 off). */
+  ipv6?: Partial<HostIpv6Settings>;
 }
 
 /** Apply the Edit dialog to the running device; rejects with the reason for a bad value. */

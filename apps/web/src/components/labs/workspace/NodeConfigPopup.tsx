@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, X } from "lucide-react";
-import { HUB_PORTS, isGenericDevice, type DeviceNode, type DeviceNodeData } from "@/lib/deviceTypes";
+import {
+  HUB_PORTS, isGenericDevice, type DeviceNode, type DeviceNodeData, type HostIpv6Settings,
+} from "@/lib/deviceTypes";
 import type { LiveDevice } from "@/lib/simulation-api";
 
 function validateAddress(ip: string): string {
@@ -21,6 +23,33 @@ function validateIp(ip: string): string {
   const octets = parts[0].split(".");
   if (octets.length !== 4 || octets.some((o) => o === "" || isNaN(Number(o)) || Number(o) > 255)) return "Invalid IP";
   return "";
+}
+
+/** An IPv6 address in any valid spelling (2001:db8::1, ::1, FE80::1). */
+function isIpv6(text: string): boolean {
+  const a = text.trim();
+  if (!/^[0-9a-fA-F:]+$/.test(a) || a.split("::").length > 2) return false;
+  const [head, tail] = a.includes("::") ? a.split("::") : [a, undefined];
+  const groups = (part: string) => (part === "" ? [] : part.split(":"));
+  const all = [...groups(head), ...(tail === undefined ? [] : groups(tail))];
+  if (all.some((g) => g.length === 0 || g.length > 4)) return false;
+  return tail === undefined ? all.length === 8 : all.length <= 7;
+}
+
+function validateIpv6Address(text: string): string {
+  if (!text.trim()) return "";
+  const [addr, plen, extra] = text.trim().split("/");
+  if (plen === undefined || extra !== undefined) return "Add the prefix length: 2001:DB8:1::10/64";
+  const n = Number(plen);
+  if (!/^\d+$/.test(plen) || n < 1 || n > 128) return "Prefix length must be 1–128";
+  if (!isIpv6(addr)) return "Invalid IPv6 address";
+  if (/^fe[89ab]/i.test(addr) || /^ff/i.test(addr)) return "Use a global or unique local address";
+  return "";
+}
+
+function validateIpv6Gateway(text: string): string {
+  if (!text.trim()) return "";
+  return isIpv6(text) ? "" : "Invalid IPv6 address";
 }
 
 const INPUT = "w-full rounded-md border bg-panel px-2.5 py-1.5 font-mono text-[13px] text-fg outline-none " +
@@ -56,6 +85,16 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
   const isCloud = node.data.catalogId === "internet-cloud";
   const isHub = node.data.catalogId === "generic-hub";
   const isHost = node.data.model === "host" && !isPhone && !isCloud && !isHub;
+  // IPv6 on PCs (the Server appliance and CUCM stay IPv4-only for now).
+  const takesIpv6 = isHost && node.data.catalogId !== "cisco-server" && node.data.catalogId !== "cisco-cucm";
+  const v6Saved: HostIpv6Settings | undefined = live ? (live.ipv6 ?? undefined) : node.data.config?.ipv6;
+  const [v6Mode, setV6Mode] = useState<"off" | "static" | "auto">(
+    !v6Saved ? "off" : v6Saved.auto ? "auto" : "static");
+  const [v6Address, setV6Address] = useState(v6Saved?.address ?? "");
+  const [v6Gateway, setV6Gateway] = useState(v6Saved?.gateway ?? "");
+  const v6AddrErr = v6Mode === "static" ? validateIpv6Address(v6Address) : "";
+  const v6GwErr = v6Mode === "static" ? validateIpv6Gateway(v6Gateway) : "";
+  const v6Current = live?.ipv6?.current ?? null;
   const [ports, setPorts] = useState<number>(node.data.ports ?? 8);
   const first  = useRef<HTMLInputElement>(null);
   const ids    = useId();
@@ -67,7 +106,8 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
 
-  const invalid = Boolean(isHost && !dhcp && ((ip && ipErr) || dnsErr || gwErr));
+  const invalid = Boolean(isHost && !dhcp && ((ip && ipErr) || dnsErr || gwErr))
+    || Boolean(takesIpv6 && (v6AddrErr || v6GwErr));
   function save() {
     if (invalid) return;
     const name = hostname.trim() || String(node.data.hostname);
@@ -79,11 +119,22 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
       onSave(node.id, { hostname: name });
       return;
     }
-    onSave(node.id, dhcp
-      // DHCP: the address, gateway and DNS server come from the DHCP server.
-      ? { hostname: name, dhcp: true, ip: undefined, gateway: undefined, dns: undefined }
-      : { hostname: name, dhcp: undefined, ip: ip.trim() || undefined,
-          gateway: gateway.trim() || undefined, dns: dns.trim() || undefined });
+    onSave(node.id, {
+      ...(dhcp
+        // DHCP: the address, gateway and DNS server come from the DHCP server.
+        ? { hostname: name, dhcp: true, ip: undefined, gateway: undefined, dns: undefined }
+        : { hostname: name, dhcp: undefined, ip: ip.trim() || undefined,
+            gateway: gateway.trim() || undefined, dns: dns.trim() || undefined }),
+      ...(takesIpv6 ? { config: withIpv6(node.data.config, ipv6Settings()) } : {}),
+    });
+  }
+
+  function ipv6Settings(): HostIpv6Settings | undefined {
+    if (v6Mode === "auto") return { address: null, gateway: null, auto: true };
+    if (v6Mode === "static" && (v6Address.trim() || v6Gateway.trim())) {
+      return { address: v6Address.trim() || null, gateway: v6Gateway.trim() || null, auto: false };
+    }
+    return undefined;
   }
 
   const model = node.data.catalogId === "cisco-server" ? "Server"
@@ -97,7 +148,7 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-fg/40"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-labelledby={`${ids}-title`}
-        className="w-80 rounded-xl border border-line bg-panel shadow-xl"
+        className="max-h-[calc(100%-2rem)] w-80 overflow-y-auto rounded-xl border border-line bg-panel shadow-xl"
         onKeyDown={(e) => { if (e.key === "Enter") save(); }}>
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div>
@@ -154,6 +205,50 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
               </Field>
             </>
           )}
+          {takesIpv6 && (
+            <>
+              <fieldset className="flex flex-col gap-1 border-t border-line pt-3">
+                <legend className="mb-1 text-[11px] font-semibold text-fg">IPv6 configuration</legend>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-fg">
+                  {(["off", "static", "auto"] as const).map((m) => (
+                    <label key={m} className="flex cursor-pointer items-center gap-1.5">
+                      <input type="radio" name={`${ids}-v6mode`} value={m} checked={v6Mode === m}
+                        onChange={() => setV6Mode(m)} className="accent-accent" />
+                      {m === "off" ? "Off" : m === "static" ? "Static" : "Automatic"}
+                    </label>
+                  ))}
+                </div>
+                {v6Mode === "auto" && (
+                  <span className="text-[11px] text-fg-subtle">
+                    SLAAC: the address is built from the prefix a router advertises (ipv6 unicast-routing),
+                    and that router becomes the default gateway.
+                  </span>
+                )}
+              </fieldset>
+              {v6Mode !== "off" && (
+                <>
+                  <Field id={`${ids}-v6ip`} label="IPv6 address" error={v6AddrErr}
+                    hint={v6Mode === "auto"
+                      ? (v6Current?.addresses.length ? "From router advertisements" : "Waiting for a router advertisement")
+                      : "e.g. 2001:DB8:1::10/64 — or use ipv6config in the console"}>
+                    <input id={`${ids}-v6ip`} type="text"
+                      value={v6Mode === "auto" ? (v6Current?.addresses.join(", ") ?? "") : v6Address}
+                      disabled={v6Mode === "auto"} aria-invalid={Boolean(v6AddrErr)}
+                      onChange={(e) => setV6Address(e.target.value)} placeholder="2001:DB8:1::10/64"
+                      className={INPUT + (v6AddrErr ? " border-danger" : " border-line")} />
+                  </Field>
+                  <Field id={`${ids}-v6gw`} label="IPv6 default gateway" error={v6GwErr}
+                    hint={v6Mode === "auto" ? "From router advertisements" : "Optional — the router's link-local or global address"}>
+                    <input id={`${ids}-v6gw`} type="text"
+                      value={v6Mode === "auto" ? (v6Current?.gateway ?? "") : v6Gateway}
+                      disabled={v6Mode === "auto"} aria-invalid={Boolean(v6GwErr)}
+                      onChange={(e) => setV6Gateway(e.target.value)} placeholder="FE80::1"
+                      className={INPUT + (v6GwErr ? " border-danger" : " border-line")} />
+                  </Field>
+                </>
+              )}
+            </>
+          )}
           {isHub && (
             <Field id={`${ids}-ports`} label="Ports"
               hint={running ? "Stop the lab to change the number of ports." : minPorts > 4
@@ -195,6 +290,14 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
       </div>
     </div>
   );
+}
+
+/** A PC's saved state with its IPv6 settings replaced (or removed). */
+function withIpv6(config: DeviceNodeData["config"], ipv6: HostIpv6Settings | undefined): DeviceNodeData["config"] {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { ipv6: _old, ...rest } = config ?? {};
+  const next = ipv6 ? { ...rest, ipv6 } : rest;
+  return Object.keys(next).length ? next : undefined;
 }
 
 function Field({ id, label, hint, error, children }: {

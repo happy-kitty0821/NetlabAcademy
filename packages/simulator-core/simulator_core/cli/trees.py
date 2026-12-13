@@ -96,6 +96,8 @@ class CommandTrees:
         if self._is_router_device():
             from simulator_core.cli.nat import nat_clear_cmd
             self._graft(tree, ("clear", "ip"), [nat_clear_cmd()])
+            from simulator_core.cli.ipv6 import ipv6_clear_cmd
+            self._graft(tree, ("clear",), [ipv6_clear_cmd()])
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_clear_cmd
             self._graft(tree, ("clear", "ip"), [ospf_clear_cmd()])
@@ -231,6 +233,9 @@ class CommandTrees:
             from simulator_core.cli.nat import nat_global_cmd
             self._graft(tree, ("ip",), [nat_global_cmd(negate=False)])
             self._graft(tree, ("no", "ip"), [nat_global_cmd(negate=True)])
+            from simulator_core.cli.ipv6 import ipv6_global_cmd
+            tree.append(ipv6_global_cmd(negate=False))
+            self._graft(tree, ("no",), [ipv6_global_cmd(negate=True)])
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_global_cmds
             tree += ospf_global_cmds(negate=False)
@@ -478,6 +483,9 @@ class CommandTrees:
             from simulator_core.cli.nat import nat_iface_cmd
             self._graft(tree, ("ip",), [nat_iface_cmd(negate=False)])
             self._graft(tree, ("no", "ip"), [nat_iface_cmd(negate=True)])
+            from simulator_core.cli.ipv6 import ipv6_iface_cmd
+            tree.append(ipv6_iface_cmd(negate=False))
+            self._graft(tree, ("no",), [ipv6_iface_cmd(negate=True)])
             # A router's ports are routed: no switchport, spanning-tree,
             # EtherChannel or storm control (IOS: "% Invalid input").
             tree = [c for c in tree if c.keyword not in _SWITCH_ONLY_IFACE]
@@ -787,6 +795,8 @@ class CommandTrees:
         if self._is_router_device():
             from simulator_core.cli.nat import nat_show_cmd
             self._graft(cmds, ("ip",), [nat_show_cmd()])
+            from simulator_core.cli.ipv6 import ipv6_show_cmd
+            cmds.append(ipv6_show_cmd())
         if self._ospf_capable():
             from simulator_core.cli.ospf import ospf_show_cmds
             self._graft(cmds, ("ip",), ospf_show_cmds())

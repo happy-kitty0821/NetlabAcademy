@@ -120,6 +120,9 @@ class Router:
         self.dhcp_clients = RouterDHCPClients(self)
         # Call server for IP phones ("telephony-service", Cisco CME).
         self.telephony = TelephonyService(self)
+        # IPv6 (l3/ipv6.py): addresses, neighbour discovery, RAs, echo.
+        from simulator_core.l3.ipv6 import IPv6Stack
+        self.ipv6 = IPv6Stack(self, device, simulation, router=True)
 
         # CDP manager
         hostname = device.hostname if hasattr(device, "hostname") else device.id
@@ -250,6 +253,13 @@ class Router:
             if not self._acl_permits(event, frame.payload, event.interface_name, "in"):
                 return
             self._handle_ipv4(event, frame.payload)
+
+        elif frame.ethertype == EthernetFrame.ETHERTYPE_IPV6:
+            self.ipv6.receive(event.interface_name, frame, event.time)
+
+    def ipv6_transmit(self, event: FrameTransmit) -> None:
+        """How l3/ipv6.py puts a frame on the wire (subinterfaces tag it)."""
+        self._schedule_tx(event)
 
     # ------------------------------------------------------------------
     # ARP

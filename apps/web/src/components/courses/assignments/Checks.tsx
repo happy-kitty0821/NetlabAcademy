@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Layers, Lightbulb, ListChecks, ListFilter, Network, Shuffle,
+  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, Shuffle,
   Pencil, Plus, Radar, Route, Router, Share2, Signpost, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -39,7 +39,9 @@ type Model = StarterDevice["model"];
 const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; models?: Model[] }[] = [
   { value: "ping", label: "Ping", icon: Radar, hint: "A device can (or can't) reach an address or name." },
   { value: "address", label: "Address", icon: Network, models: ["host"],
-    hint: "A PC or server has a static address (and default gateway)." },
+    hint: "A PC or server has a static IPv4 or IPv6 address (and default gateway)." },
+  { value: "ipv6_address", label: "IPv6 address", icon: Hash, models: ["router", "host"],
+    hint: "A router port or a PC has an IPv6 address: a given one, a link-local one, or an EUI-64 one in a /64 prefix (SLAAC on a PC)." },
   { value: "dhcp", label: "DHCP", icon: Waypoints, models: ["host"],
     hint: "A PC or server got its address from a DHCP server (in a subnet, with a gateway)." },
   { value: "interface", label: "Interface", icon: EthernetPort, models: ["router", "switch"],
@@ -84,6 +86,7 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   ospf_router: [{ value: "match", label: "matches" }],
   acl: [{ value: "deny", label: "is denied" }, { value: "permit", label: "is permitted" }],
   nat: [{ value: "translated", label: "translates the host" }, { value: "untranslated", label: "leaves it untranslated" }],
+  ipv6_address: [{ value: "present", label: "has the address" }, { value: "absent", label: "doesn't have it" }],
 };
 
 function kindIcon(kind?: CheckKind): LucideIcon {
@@ -355,6 +358,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     dst: check?.dst ?? "",
     port: check?.port ? String(check.port) : "",
     global_ip: check?.global_ip ?? "",
+    eui64: check?.eui64 ? "yes" : "",
     label: check?.label ?? "",
     hint: check?.hint ?? "",
     group: check?.group ?? "",
@@ -430,6 +434,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       port: form.protocol === "tcp" || form.protocol === "udp" ? (num("port") ?? null) : null,
       global_ip: expect === "untranslated" ? "" : t("global_ip"),
     },
+    ipv6_address: { interface: t("interface"), address: t("address"), eui64: form.eui64 === "yes" },
   };
   const group = form.group.split(/\s+/).filter(Boolean).join(" ");
   const draft: AssignmentCheck = {
@@ -509,7 +514,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
 
         {kind === "ping" && (
           <Field label="Ping this address or name">
-            <input value={form.target} onChange={set("target")} placeholder="192.168.2.10 or www.lab.local"
+            <input value={form.target} onChange={set("target")} placeholder="192.168.2.10, 2001:DB8:2::10 or www.lab.local"
               className={mono} required />
           </Field>
         )}
@@ -548,7 +553,8 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
           <div className="grid gap-3 sm:grid-cols-2">
             {kind === "address" ? (
               <Field label="Address / prefix">
-                <input value={form.address} onChange={set("address")} placeholder="192.168.1.10/24" className={mono} required />
+                <input value={form.address} onChange={set("address")} placeholder="192.168.1.10/24 or 2001:DB8:1::10/64"
+                  className={mono} required />
               </Field>
             ) : (
               <Field label="In the subnet" optional>
@@ -770,6 +776,29 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                   className={FIELD + " tabular-nums"} />
               </Field>
             )}
+          </div>
+        )}
+
+        {kind === "ipv6_address" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Interface" optional={hostDevice?.model === "host"}
+              note={hostDevice?.model === "host" ? "Empty: the PC's network port." : "Short or long names: Gi0/1, GigabitEthernet0/0.1."}>
+              <input value={form.interface} onChange={set("interface")} placeholder="Gi0/0" className={mono}
+                required={hostDevice?.model !== "host"} />
+            </Field>
+            <Field label="Kind of address">
+              <select value={form.eui64} onChange={set("eui64")} className={FIELD}>
+                <option value="">This address</option>
+                <option value="yes">EUI-64 in a /64 prefix</option>
+              </select>
+            </Field>
+            <Field label={form.eui64 === "yes" ? "Prefix" : "Address / prefix"} wide
+              note={form.eui64 === "yes"
+                ? "The interface ID comes from the port's MAC address (ipv6 address ... eui-64, or SLAAC)."
+                : "A link-local address needs no prefix length: FE80::1."}>
+              <input value={form.address} onChange={set("address")}
+                placeholder={form.eui64 === "yes" ? "2001:DB8:1::/64" : "2001:DB8:1::1/64"} className={mono} required />
+            </Field>
           </div>
         )}
 

@@ -35,6 +35,14 @@ export function withKeptState(data: DeviceNodeData, kept: DeviceKeptState): Devi
   if (kept.services) next.config = { services: kept.services };
   if (kept.cucm) next.config = { cucm: kept.cucm };
   if (kept.cloud) next.config = { cloud: kept.cloud };
+  // A PC's IPv6 settings (not the SLAAC address: it is learned again at start).
+  if (kept.ipv6) {
+    next.config = { ...(next.config ?? {}), ipv6: kept.ipv6 };
+  } else if (next.config?.ipv6) {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { ipv6, ...rest } = next.config;
+    next.config = Object.keys(rest).length ? rest : undefined;
+  }
   return next;
 }
 

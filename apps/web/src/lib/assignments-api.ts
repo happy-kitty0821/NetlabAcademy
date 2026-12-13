@@ -31,7 +31,8 @@ export type CheckKind =
   | "ospf_interface"
   | "ospf_router"
   | "acl"
-  | "nat";
+  | "nat"
+  | "ipv6_address";
 
 export type AclProtocol = "ip" | "icmp" | "tcp" | "udp";
 
@@ -121,6 +122,9 @@ export interface AssignmentCheck {
   // nat: the address the inside host (src) should be translated to, on
   // its way to dst; empty = any translation
   global_ip?: string;
+  // ipv6_address: ``address`` is the address/prefix, or with eui64 the /64
+  // prefix the interface builds its EUI-64 address in
+  eui64?: boolean;
 }
 
 const ROUTE_SOURCE_WORDS: Partial<Record<RouteSource, string>> = {
@@ -250,6 +254,11 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
       return check.expect === "untranslated"
         ? `${name} doesn't translate ${aclFlowText(check)}`
         : `${name} translates ${aclFlowText(check)}${check.global_ip ? ` to ${check.global_ip}` : ""}`;
+    case "ipv6_address": {
+      const where = check.interface ? `${check.interface} on ${name}` : name;
+      const what = check.eui64 ? `an EUI-64 address in ${check.address}` : `IPv6 address ${check.address}`;
+      return `${where} ${check.expect === "absent" ? "does not have" : "has"} ${what}`;
+    }
     case "stp_root":
       return `${name} ${check.expect === "not_root" ? "isn't" : "is"} the spanning-tree root for VLAN ${check.vlan}`;
     case "dhcp":

@@ -49,6 +49,7 @@ from simulator_core.cli.names import NameCommands
 from simulator_core.cli.ospf import OspfCommands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
+from simulator_core.cli.ipv6 import Ipv6Commands
 from simulator_core.cli.phone import PhoneCommands
 from simulator_core.cli.span import SpanCommands
 from simulator_core.cli.storm_control import StormControlCommands
@@ -123,6 +124,7 @@ class CLISession(
     OspfCommands,
     AclCommands,
     NatCommands,
+    Ipv6Commands,
     NameCommands,
 ):
     """
@@ -215,6 +217,7 @@ class CLISession(
             "copy_dest": "Destination filename [startup-config]? ",
             "conf_source": "Configuring from terminal, memory, or network [terminal]? ",
             "ospf_clear": "Reset ALL OSPF processes? [no]: ",
+            "ping6_iface": "Output Interface: ",
         }
         if self.pending_input in pending_prompts:
             return pending_prompts[self.pending_input]
@@ -593,6 +596,9 @@ class CLISession(
             Cmd("ipconfig", "Show or set this PC's IP configuration",
                 args_hint="[/all | /renew | /release | /dns <server> | <ip> <mask> [<gateway>]]",
                 handler=lambda s, t: s._cmd_ipconfig(t)),
+            Cmd("ipv6config", "Show or set this PC's IPv6 configuration",
+                args_hint="[<address>/<prefix-length> [<gateway>] | autoconfig | /clear]",
+                handler=lambda s, t: s._cmd_ipv6config(t)),
             Cmd("nslookup", "Look up a host name with the DNS server",
                 args_hint="<host-name>",
                 handler=lambda s, t: s._cmd_nslookup(t)),
@@ -936,6 +942,9 @@ class CLISession(
 
         if kind == "ospf_clear":
             return self._ospf_clear_confirm(value)
+
+        if kind == "ping6_iface":
+            return self._ping6_output_interface(value)
 
         if kind == "conf_source":
             self.pending_input = None

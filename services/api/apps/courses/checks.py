@@ -47,7 +47,7 @@ from apps.labs.services import simulation_adapter as adapter
 
 KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
          "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl",
-         "nat")
+         "nat", "ipv6_address")
 MAX_CHECKS = 50
 MAX_TEXT = 200
 MAX_LINES = 10
@@ -73,6 +73,7 @@ EXPECT = {
     "ospf_router": ("match",),
     "acl": ("permit", "deny"),
     "nat": ("translated", "untranslated"),
+    "ipv6_address": ("present", "absent"),
 }
 
 # Which devices a kind can use: None = any.
@@ -92,6 +93,7 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "ospf_router": ("router", "switch"),
     "acl": ("router", "switch"),
     "nat": ("router",),
+    "ipv6_address": ("router", "host"),
 }
 
 _DEVICE_ERRORS = {
@@ -99,6 +101,7 @@ _DEVICE_ERRORS = {
     ("host",): "This kind of check needs a PC or server.",
     ("switch",): "This kind of check needs a switch.",
     ("router",): "This kind of check needs a router.",
+    ("router", "host"): "This kind of check needs a router or a PC.",
 }
 
 INTERFACE_STATUS = ("", "up", "down", "admin-down")
@@ -223,10 +226,30 @@ def _ipv4(value: str, label: str) -> str:
         raise serializers.ValidationError(f"{label} must be an IPv4 address.") from None
 
 
+def _ipv6_prefixed(text: str, label: str) -> str:
+    """``2001:db8:1::10/64`` → ``2001:DB8:1::10/64`` (IOS spelling), or an error."""
+    from simulator_core.l3 import ipv6 as V6
+    parsed = V6.parse_prefixed(text)
+    if parsed is None:
+        raise serializers.ValidationError(f"{label}: give the address with its prefix length, "
+                                          "e.g. 2001:DB8:1::10/64.")
+    return f"{V6.fmt(parsed[0])}/{parsed[1]}"
+
+
+def _ipv6(text: str, label: str) -> str:
+    from simulator_core.l3 import ipv6 as V6
+    addr = V6.parse_address(text)
+    if addr is None:
+        raise serializers.ValidationError(f"{label} must be an IPv6 address.")
+    return V6.fmt(addr)
+
+
 def _host_address(raw: dict, required: bool) -> str:
     address = _text(raw, "address", "The address", required=required)
     if not address:
         return ""
+    if ":" in address:
+        return _ipv6_prefixed(address, "The address")
     try:
         iface = ipaddress.IPv4Interface(address)
     except ValueError:
@@ -281,8 +304,13 @@ def clean_check(raw: Any, devices: dict[str, dict[str, str]]) -> dict[str, Any]:
 
 def _clean_ping(raw, check, devices):
     target = _text(raw, "target", "The address or name to ping")
-    if not re.fullmatch(r"[A-Za-z0-9.\-]+", target):
-        raise serializers.ValidationError("Ping an IPv4 address or a host name.")
+    if ":" in target:
+        target = _ipv6(target, "The address to ping")
+        from simulator_core.l3 import ipv6 as V6
+        if V6.is_link_local(V6.parse_address(target)):
+            raise serializers.ValidationError("Ping a global IPv6 address, not a link-local one.")
+    elif not re.fullmatch(r"[A-Za-z0-9.\-]+", target):
+        raise serializers.ValidationError("Ping an IPv4 address or a host name, or an IPv6 address.")
     check["target"] = target
 
 
@@ -310,7 +338,30 @@ def _clean_config(raw, check, devices):
 def _clean_address(raw, check, devices):
     check["address"] = _host_address(raw, required=True)
     gateway = _text(raw, "gateway", "The gateway", required=False)
-    check["gateway"] = _ipv4(gateway, "The gateway") if gateway else ""
+    if ":" in check["address"]:
+        check["gateway"] = _ipv6(gateway, "The gateway") if gateway else ""
+    else:
+        check["gateway"] = _ipv4(gateway, "The gateway") if gateway else ""
+
+
+def _clean_ipv6_address(raw, check, devices):
+    model = devices[check["device"]]["model"]
+    check["interface"] = _interface(raw, "interface", "The port", required=model != "host")
+    check["eui64"] = bool(raw.get("eui64"))
+    address = _text(raw, "address", "The address")
+    from simulator_core.l3 import ipv6 as V6
+    bare = V6.parse_address(address)
+    if bare is not None and V6.is_link_local(bare):
+        address += "/64"                  # a link-local address is given without one
+    check["address"] = _ipv6_prefixed(address, "The address")
+    addr, plen = V6.parse_prefixed(check["address"])
+    if check["eui64"]:
+        if plen != 64:
+            raise serializers.ValidationError("An EUI-64 address needs a /64 prefix.")
+        net = ipaddress.IPv6Network(f"{addr}/64", strict=False)
+        check["address"] = f"{V6.fmt(net.network_address)}/64"
+    elif V6.is_link_local(addr):
+        check["address"] = V6.fmt(addr) + "/64"
 
 
 def _clean_interface(raw, check, devices):
@@ -493,6 +544,7 @@ _CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
     "neighbor": _clean_neighbor, "stp_root": _clean_stp_root, "dhcp": _clean_dhcp,
     "ospf_neighbor": _clean_ospf_neighbor, "ospf_interface": _clean_ospf_interface,
     "ospf_router": _clean_ospf_router, "acl": _clean_acl, "nat": _clean_nat,
+    "ipv6_address": _clean_ipv6_address,
 }
 
 
@@ -542,6 +594,11 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
         verb = "has" if expect == "present" else "doesn't have"
         where = f" under “{check['section']}”" if check.get("section") else ""
         return f"{name}'s configuration {verb} {_quote_lines(check['line'])}{where}"
+    if kind == "ipv6_address":
+        where = f"{check['interface']} on {name}" if check.get("interface") else name
+        what = (f"an EUI-64 address in {check['address']}" if check.get("eui64")
+                else f"IPv6 address {check['address']}")
+        return f"{where} {'has' if expect == 'present' else 'does not have'} {what}"
     if kind == "address":
         text = f"{name} has address {check['address']}"
         if check.get("gateway"):
@@ -835,12 +892,50 @@ def _run_config(ctx, check):
 def _run_address(ctx, check):
     state = adapter.get_device_state(ctx.session, check["device"])
     iface = next(iter(state.get("interfaces", {}).values()), {})
+    if ":" in check["address"]:
+        v6 = iface.get("ipv6") or {}
+        have = v6.get("addresses") or []
+        have_gw = v6.get("gateway")
+        ok = check["address"] in have and (not check.get("gateway") or have_gw == check["gateway"])
+        detail = f"IPv6 address {', '.join(have) or 'not set'}"
+        if check.get("gateway"):
+            detail += f", gateway {have_gw or 'not set'}"
+        return ok, detail
     have_ip, have_gw = iface.get("ip"), iface.get("gateway")
     ok = have_ip == check["address"] and (not check.get("gateway") or have_gw == check["gateway"])
     detail = f"Address {have_ip or 'not set'}"
     if check.get("gateway"):
         detail += f", gateway {have_gw or 'not set'}"
     return ok, detail
+
+
+def _run_ipv6_address(ctx, check):
+    from simulator_core.l3 import ipv6 as V6
+    device = ctx.devices[check["device"]]
+    if check.get("interface"):
+        iface = _device_iface(device, check["interface"])
+        if iface is None:
+            return False, f"{ctx.name(check['device'])} has no port {check['interface']}."
+    else:
+        iface = next((i for i in device.interfaces.values()
+                      if not (i.is_loopback or i.is_svi or i.is_subinterface)), None)
+        if iface is None:
+            return False, "No network port"
+    addr, plen = V6.parse_prefixed(check["address"])
+    ll = V6.link_local(iface)
+    have = V6.global_addresses(iface)
+    if check.get("eui64"):
+        wanted = V6.eui64_address(ipaddress.IPv6Network(check["address"]), iface.mac)
+        found = any(a.address == wanted and a.prefix_len == 64 for a in have)
+    elif V6.is_link_local(addr):
+        found = ll == addr
+    else:
+        found = any(a.address == addr and a.prefix_len == plen for a in have)
+    shown = [f"{V6.fmt(a.address)}/{a.prefix_len}" for a in have]
+    if ll is not None:
+        shown.insert(0, f"{V6.fmt(ll)} (link-local)")
+    detail = "IPv6 " + (", ".join(shown) if shown else "not enabled")
+    return found == (check["expect"] == "present"), detail
 
 
 def _run_interface(ctx, check):
@@ -1205,6 +1300,7 @@ _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "neighbor": _run_neighbor, "stp_root": _run_stp_root, "dhcp": _run_dhcp,
     "ospf_neighbor": _run_ospf_neighbor, "ospf_interface": _run_ospf_interface,
     "ospf_router": _run_ospf_router, "acl": _run_acl, "nat": _run_nat,
+    "ipv6_address": _run_ipv6_address,
 }
 
 

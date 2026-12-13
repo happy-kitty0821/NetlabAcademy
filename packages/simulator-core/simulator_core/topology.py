@@ -76,6 +76,25 @@ class Interface:
     lldp_transmit: bool = True
     lldp_receive: bool = True
 
+    # ── IPv6 (l3/ipv6.py) ────────────────────────────────────────────────────
+    # "ipv6 address 2001:DB8::1/64 [eui-64]" lines, in order: (text, prefix
+    # length, eui-64).  For eui-64 the text is the prefix.
+    ipv6_addresses: list = field(default_factory=list)
+    # "ipv6 address FE80::1 link-local"; otherwise FE80::<EUI-64 of the MAC>.
+    ipv6_link_local: Optional[str] = None
+    # "ipv6 enable": a link-local address with no global one.
+    ipv6_enable: bool = False
+    # "ipv6 address autoconfig" (router) / SLAAC on a PC: addresses built
+    # from router advertisements.
+    ipv6_autoconfig: bool = False
+    # What SLAAC built: (address text, prefix length).
+    ipv6_slaac: list = field(default_factory=list)
+    # A PC's IPv6 default gateway (static, or the router an RA came from).
+    ipv6_gateway: Optional[str] = None
+    # "ipv6 nd ra suppress [all]": "" (send RAs), "ra" (no periodic ones)
+    # or "all" (none, not even in answer to a solicitation).
+    ipv6_ra_suppress: str = ""
+
     # ── Port media type & speed ───────────────────────────────────────────────
     # "ethernet" (10 Mbps), "fastethernet" (100 Mbps), "gigabitethernet" (1 Gbps),
     # "tengigabitethernet" (10 Gbps), "loopback" (virtual, no speed)

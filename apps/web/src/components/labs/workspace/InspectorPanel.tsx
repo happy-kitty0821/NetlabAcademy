@@ -222,6 +222,31 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
           {node.data.dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {node.data.dns}</p>}
         </Section>
       )}
+      {node.data.model === "host" && !isCloud && (now?.ipv6 || (!running && node.data.config?.ipv6)) && (
+        <Section title={(now?.ipv6 ?? node.data.config?.ipv6)?.auto ? "IPv6 · automatic (SLAAC)" : "IPv6"}>
+          {running && now?.ipv6?.current ? (
+            <>
+              {now.ipv6.current.addresses.map((a) => <p key={a} className="font-mono text-xs">{a}</p>)}
+              {!now.ipv6.current.addresses.length && (
+                <p className="text-xs text-fg-muted">No address yet: waiting for a router advertisement.</p>
+              )}
+              <p className="mt-0.5 font-mono text-xs text-fg-muted">link-local {now.ipv6.current.link_local}</p>
+              {now.ipv6.current.gateway && (
+                <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {now.ipv6.current.gateway}</p>
+              )}
+            </>
+          ) : node.data.config?.ipv6?.auto ? (
+            <p className="text-xs text-fg-muted">Builds its address from router advertisements at Start.</p>
+          ) : (
+            <>
+              {node.data.config?.ipv6?.address && <p className="font-mono text-xs">{node.data.config.ipv6.address}</p>}
+              {node.data.config?.ipv6?.gateway && (
+                <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {node.data.config.ipv6.gateway}</p>
+              )}
+            </>
+          )}
+        </Section>
+      )}
       {isGeneric && !isHub && (
         <Section title="Settings">
           <p className="text-xs text-fg-muted">
