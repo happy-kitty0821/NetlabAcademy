@@ -221,6 +221,46 @@ class TestRouterOnAStick:
         assert "interface GigabitEthernet0/0.10\n encapsulation dot1Q 10\n ip address 192.168.10.1 255.255.255.0" in out
         assert "switchport" not in out
 
+    def test_subinterface_prompt_is_config_subif(self) -> None:
+        sim = roas_lab()
+        s = _session(sim, "r1")
+        s.execute("conf t")
+        s.execute("int g0/0.10")
+        assert s.prompt() == "R1(config-subif)#"
+        s.execute("int g0/0")
+        assert s.prompt() == "R1(config-if)#"
+        s.execute("end")
+
+    def test_no_interface_deletes_a_subinterface(self) -> None:
+        sim = roas_lab()
+        s = _session(sim, "r1")
+        s.execute("conf t")
+        s.execute("int g0/0.20")
+        # Typed from inside the subinterface itself, in the spaced form too.
+        assert s.execute("no interface GigabitEthernet 0/0.20") == ""
+        assert s.prompt() == "R1(config)#"
+        s.execute("end")
+        assert "Gi0/0.20" not in sim.topology.devices["r1"].interfaces
+        assert "Gi0/0.20" not in _cli(sim, "r1", "show running-config")[0].replace(
+            "GigabitEthernet", "Gi")
+        assert "192.168.20.0/24" not in _cli(sim, "r1", "show ip route")[0]
+        assert _ping(sim, "pc20", "192.168.20.1") == "....."
+        assert _ping(sim, "pc10", "192.168.10.1") == "!!!!!"     # the other one stays
+        # It can be made again from scratch.
+        _cli(sim, "r1", "conf t", "int g0/0.20", "encapsulation dot1Q 20",
+             "ip address 192.168.20.1 255.255.255.0", "end")
+        assert _ping(sim, "pc20", "192.168.20.1") == "!!!!!"
+
+    def test_no_interface_refuses_what_it_cannot_delete(self) -> None:
+        sim = roas_lab()
+        out = _cli(sim, "r1", "conf t", "no interface g0/0", "no interface g0/0.99",
+                   "no interface", "int loopback 0", "exit", "no interface loopback 0", "end")
+        assert out[1] == "% Physical interfaces cannot be removed."
+        assert out[2] == ""                         # not there: nothing to do, as on IOS
+        assert out[3] == "% Incomplete command."
+        assert "Invalid input" in out[6]            # loopbacks: not modelled, as before
+        assert "Gi0/0" in sim.topology.devices["r1"].interfaces
+
     def test_native_vlan_subinterface_uses_untagged_frames(self) -> None:
         sim = _build(
             [_pc("pc1", "192.168.1.10/24", "192.168.1.1"), _switch("sw1"), _router("r1")],

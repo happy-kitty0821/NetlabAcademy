@@ -234,6 +234,10 @@ class CLISession(
             return f"{hostname}{self._voice_prompt()}"
         if self.mode == CLIMode.ACL_CONFIG:
             return f"{hostname}{self._acl_prompt()}"
+        if self.mode == CLIMode.IFACE_CONFIG and device is not None:
+            iface = device.interfaces.get(self.current_iface or "")
+            if iface is not None and iface.is_subinterface:
+                return f"{hostname}(config-subif)#"
         return f"{hostname}{suffixes.get(self.mode, '>')}"
 
     def execute(self, raw: str) -> str:
