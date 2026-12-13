@@ -38,6 +38,7 @@ from ipaddress import IPv4Address
 
 from simulator_core.frames import ARPMessage, DHCPMessage, EthernetFrame, IPv4Packet
 from simulator_core.l2.dhcp_snooping import ArpInspection, DHCPSnooping, SnoopingBinding, ios_time
+from simulator_core.l2 import raguard as _raguard
 from simulator_core.l2.span import SpanSession, mirrorable, span_copy
 from simulator_core.l2.stp import STPManager, STPMode, PortState
 from simulator_core.naming import short_name
@@ -1083,6 +1084,9 @@ class Switch(L3Switching):
             frame = snooped
         elif (frame.ethertype == EthernetFrame.ETHERTYPE_ARP and self.dai.active(vlan)
               and not self._inspect_arp(arrive_time, frame, ingress_iface, vlan)):
+            return
+        elif (frame.ethertype == EthernetFrame.ETHERTYPE_IPV6
+              and _raguard.inspect(self, arrive_time, frame, ingress_iface, vlan)):
             return
 
         # Learn source MAC (only in forwarding state, already checked above)

@@ -48,6 +48,7 @@ from simulator_core.cli.lldp import LldpCommands
 from simulator_core.cli.names import NameCommands
 from simulator_core.cli.ospf import OspfCommands
 from simulator_core.cli.ospfv3 import Ospfv3Commands
+from simulator_core.cli.raguard import RaGuardCommands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
 from simulator_core.cli.ipv6 import Ipv6Commands
@@ -124,6 +125,7 @@ class CLISession(
     TelephonyCommands,
     OspfCommands,
     Ospfv3Commands,
+    RaGuardCommands,
     AclCommands,
     NatCommands,
     Ipv6Commands,
@@ -146,7 +148,7 @@ class CLISession(
     # ("voice-service", 0) or ("voice-sip", 0) in VOICE_CONFIG
     current_voice: Optional[tuple[str, int]] = None
     # "router ospf <pid>": the pid; "ipv6 router ospf <pid>": ("v3", pid)
-    current_router: Optional[int | tuple[str, int]] = None
+    current_router: Optional[int | tuple[str, int | str]] = None
     current_acl: Optional[str] = None     # "ip access-list standard | extended <name>"
     # Pending interactive input (IOS prompts that read the next line):
     #   "press_return"  — session ended; waiting for RETURN to start a new one
@@ -242,6 +244,8 @@ class CLISession(
         if self.mode == CLIMode.ACL_CONFIG:
             return f"{hostname}{self._acl_prompt()}"
         if self.mode == CLIMode.ROUTER_CONFIG and isinstance(self.current_router, tuple):
+            if self.current_router[0] == "raguard":
+                return f"{hostname}(config-ra-guard)#"
             return f"{hostname}(config-rtr)#"
         if self.mode == CLIMode.IFACE_CONFIG and device is not None:
             iface = device.interfaces.get(self.current_iface or "")
@@ -581,6 +585,8 @@ class CLISession(
             return self._voice_tree()
         if self.mode == CLIMode.ROUTER_CONFIG:
             if isinstance(self.current_router, tuple):
+                if self.current_router[0] == "raguard":
+                    return self._raguard_policy_tree()
                 return self._ospfv3_router_tree()
             return self._ospf_router_tree()
         if self.mode == CLIMode.ACL_CONFIG:

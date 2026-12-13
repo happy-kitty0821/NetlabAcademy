@@ -32,7 +32,8 @@ export type CheckKind =
   | "ospf_router"
   | "acl"
   | "nat"
-  | "ipv6_address";
+  | "ipv6_address"
+  | "ra_guard";
 
 export type AclProtocol = "ip" | "icmp" | "tcp" | "udp";
 
@@ -61,7 +62,8 @@ export interface AssignmentCheck {
    * ping: reach | fail; show: contains | absent; config, route, neighbor:
    * present | absent; vlan: exists | absent; stp_root: root | not_root;
    * ospf_neighbor: present | absent; ospf_interface, ospf_router: match;
-   * acl: permit | deny; nat: translated | untranslated.
+   * acl: permit | deny; nat: translated | untranslated; ipv6_address:
+   * present | absent; ra_guard: blocks | allows.
    */
   expect?: string;
   /** Shown to the student when the check fails. */
@@ -263,6 +265,10 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
       const what = check.eui64 ? `an EUI-64 address in ${check.address}` : `IPv6 address ${check.address}`;
       return `${where} ${check.expect === "absent" ? "does not have" : "has"} ${what}`;
     }
+    case "ra_guard":
+      return check.expect === "allows"
+        ? `${check.interface} on ${name} lets router advertisements through`
+        : `${check.interface} on ${name} blocks router advertisements (RA guard)`;
     case "stp_root":
       return `${name} ${check.expect === "not_root" ? "isn't" : "is"} the spanning-tree root for VLAN ${check.vlan}`;
     case "dhcp":

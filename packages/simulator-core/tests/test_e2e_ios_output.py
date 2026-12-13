@@ -233,7 +233,7 @@ class TestErrorsAndHelp:
         sim = access_lab()
         s = _session(sim, "sw1")
         s.execute("enable")
-        assert s.execute("show i?") == "ip  interfaces"
+        assert s.execute("show i?") == "ip  interfaces  ipv6"   # ipv6: show ipv6 nd raguard
         assert "interface" in s.execute("show ip ?")   # argument help still works
         assert s.execute("zz?") == "% Unrecognized command"
 

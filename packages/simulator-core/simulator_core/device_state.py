@@ -114,6 +114,10 @@ def _reset_learned(proto) -> None:
     if snooping is not None:
         snooping.bindings.clear()
         snooping._counts.clear()
+    raguard = proto.__dict__.get("raguard")
+    if raguard is not None:
+        # RA guard drop counters restart at boot; policies are configuration.
+        raguard.clear_runtime()
     dai = getattr(proto, "dai", None)
     if dai is not None:
         dai.stats.clear()

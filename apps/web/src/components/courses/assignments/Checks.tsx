@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, Shuffle,
+  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, ShieldBan, Shuffle,
   Pencil, Plus, Radar, Route, Router, Share2, Signpost, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -60,6 +60,8 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
     hint: "The access list applied to a port, in or out, permits or denies a packet: a ping, IP, or a TCP / UDP port. Any list that gives the same answer passes." },
   { value: "nat", label: "NAT", icon: Shuffle, models: ["router"],
     hint: "A router translates (or doesn't translate) an inside host on its way to an outside address: static, pool or PAT." },
+  { value: "ra_guard", label: "RA guard", icon: ShieldBan, models: ["switch"],
+    hint: "A switch port drops (or lets through) IPv6 router advertisements: an RA guard policy with device-role host is attached to it." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
     hint: "A device sees another one by CDP (on a port), so they're cabled and up." },
   { value: "stp_root", label: "STP root", icon: GitFork, models: ["switch"],
@@ -87,6 +89,7 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   acl: [{ value: "deny", label: "is denied" }, { value: "permit", label: "is permitted" }],
   nat: [{ value: "translated", label: "translates the host" }, { value: "untranslated", label: "leaves it untranslated" }],
   ipv6_address: [{ value: "present", label: "has the address" }, { value: "absent", label: "doesn't have it" }],
+  ra_guard: [{ value: "blocks", label: "blocks router advertisements" }, { value: "allows", label: "lets them through" }],
 };
 
 function kindIcon(kind?: CheckKind): LucideIcon {
@@ -443,6 +446,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       global_ip: expect === "untranslated" ? "" : t("global_ip"),
     },
     ipv6_address: { interface: t("interface"), address: t("address"), eui64: form.eui64 === "yes" },
+    ra_guard: { interface: t("interface") },
   };
   const group = form.group.split(/\s+/).filter(Boolean).join(" ");
   const draft: AssignmentCheck = {
@@ -817,6 +821,14 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                 : "A link-local address needs no prefix length: FE80::1."}>
               <input value={form.address} onChange={set("address")}
                 placeholder={form.eui64 === "yes" ? "2001:DB8:1::/64" : "2001:DB8:1::1/64"} className={mono} required />
+            </Field>
+          </div>
+        )}
+
+        {kind === "ra_guard" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Switch port" note="Where the hosts (or a rogue router) are cabled: Fa0/2, Gi1/0/5.">
+              <input value={form.interface} onChange={set("interface")} placeholder="Fa0/2" className={mono} required />
             </Field>
           </div>
         )}

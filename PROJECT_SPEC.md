@@ -390,12 +390,12 @@ Initial implementation stages:
 
 **Stage D — CCNA v2.0 completion**
 - OSPFv2 (done, including multi-area), DHCP server/relay, STP/Rapid-PVST+ and EtherChannel (done).
-- IPv6: addressing (including modified EUI-64 and SLAAC), neighbour discovery, static routes, forwarding, OSPFv3.
+- IPv6 (done): addressing (including modified EUI-64 and SLAAC), neighbour discovery, static routes, forwarding, OSPFv3.
 - IPv4 standard and extended ACLs with a clearly specified evaluation order and implicit deny.
 - NAT/PAT (static, dynamic, overload).
 - First-hop redundancy: HSRP and VRRP.
 - Management-plane services: SSH, AAA with TACACS+/RADIUS, SFTP/SCP, NTP, SNMP, syslog.
-- Layer 2 security: RA guard (alongside the existing port security, DHCP snooping, DAI, storm control and root/loop/BPDU guard).
+- Layer 2 security: RA guard (done; alongside the existing port security, DHCP snooping, DAI, storm control and root/loop/BPDU guard).
 - Wireless: simplified AP/WLC model (section 5.2).
 
 **Stage E — CCNP Enterprise (ENCOR)**
@@ -512,7 +512,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | :-- | :-- | :-- |
 | 1 Infrastructure and connectivity | Cabling faults (distance, pinout, signal) | Planned (link fault model) |
 | | IPv4 addressing and subnetting | Done |
-| | IPv6 unicast addressing, modified EUI-64 | Planned (Stage D) |
+| | IPv6 unicast addressing, modified EUI-64, SLAAC, neighbour discovery | Done |
 | | Wireless bands, channels, interference; client troubleshooting | Planned (Stage D, simplified RF) |
 | | DHCP client, server and relay | Done |
 | 2 Switching and network access | VLANs, 802.1Q, inter-VLAN routing, SVIs | Done |
@@ -523,9 +523,9 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | | ping, traceroute, logs, packet capture output | Partial (capture view planned) |
 | | Standalone and controller-based AP connections | Planned (Stage D) |
 | 3 IP routing | Routing table and next hop interpretation | Done |
-| | IPv4 static routing | Done; IPv6 static Planned |
+| | IPv4 and IPv6 static routing | Done |
 | | Single-area OSPFv2 | Done (multi-area too) |
-| | OSPFv3 | Planned (Stage D) |
+| | OSPFv3 | Done (multi-area, stub areas too) |
 | | HSRP and VRRP | Planned (Stage D) |
 | 4 Services and security | AAA client (TACACS+, RADIUS), SSH | Planned (Stage D) |
 | | SFTP and SCP | Planned (Stage D) |
@@ -535,7 +535,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | | DNS records (A, AAAA, CNAME, MX, NS, PTR) | Planned (DNS server host) |
 | | IPsec VPN | Concept |
 | | DHCP snooping, DAI, port security, storm control | Done |
-| | RA guard | Planned (with IPv6) |
+| | RA guard | Done |
 | 5 AI, operations and management | Agentic and generative AI, prompts | Concept (question type 14) |
 | | Management approaches, infrastructure as code, Ansible | Partial: questions now; a read-only automation API over device state later |
 | | SNMP and syslog | Partial (syslog done, SNMP planned) |
@@ -841,7 +841,7 @@ Phases 0, 1, 3 and 4 are largely done: the simulator core, lab workspace, saved 
 
 Deliverables (Stage D in section 6.4), ordered by exam weight and dependency:
 - IPv4 ACLs (done), then NAT/PAT (done), with a simulated Internet cloud to translate towards (done).
-- IPv6 addressing, ND, static routing and OSPFv3; RA guard.
+- IPv6 addressing, ND, static routing and OSPFv3; RA guard (done).
 - HSRP and VRRP.
 - Management plane: SSH, AAA (TACACS+/RADIUS), SFTP/SCP, NTP, SNMP; DNS, AAA and file servers as hosts.
 - Packet capture view of the trace; cabling fault model.

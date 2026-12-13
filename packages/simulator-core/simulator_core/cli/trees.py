@@ -249,6 +249,9 @@ class CommandTrees:
             tree += self._voice_cmds(voice_global_cmds(negate=False))
             no = next(c for c in tree if c.keyword == "no")
             no.children = no.children + self._voice_cmds(voice_global_cmds(negate=True))
+        if self._get_switch() is not None:
+            from simulator_core.cli.raguard import graft_global
+            graft_global(tree)
         return tree
 
     def _voice_cmds(self, cmds: list[Cmd]) -> list[Cmd]:
@@ -492,6 +495,9 @@ class CommandTrees:
             tree = [c for c in tree if c.keyword not in _SWITCH_ONLY_IFACE]
             no = next(c for c in tree if c.keyword == "no")
             no.children = [c for c in no.children if c.keyword not in _SWITCH_ONLY_IFACE]
+        if self._get_switch() is not None:
+            from simulator_core.cli.raguard import graft_iface
+            graft_iface(tree)
         return tree
 
     def _iface_tree_common(self) -> list[Cmd]:
@@ -804,6 +810,9 @@ class CommandTrees:
         if self._is_router_device():
             from simulator_core.cli.telephony import voice_show_cmds
             cmds += self._voice_cmds(voice_show_cmds())
+        if self._get_switch() is not None:
+            from simulator_core.cli.raguard import graft_show
+            graft_show(cmds)
         return cmds
 
     def _show_subcmds_all(self) -> list[Cmd]:
