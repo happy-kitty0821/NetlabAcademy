@@ -247,7 +247,7 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 309 | 56,923 | 11,075 | 10,780 | `█████████████░░░░░░░` 67.2% |
+| Python | 309 | 56,992 | 11,083 | 10,784 | `█████████████░░░░░░░` 67.3% |
 | TSX | 123 | 22,026 | 1,208 | 1,825 | `█████░░░░░░░░░░░░░░░` 26.0% |
 | TypeScript | 27 | 3,333 | 665 | 499 | `█░░░░░░░░░░░░░░░░░░░` 3.9% |
 | Markdown | 5 | 1,077 | 0 | 311 | `░░░░░░░░░░░░░░░░░░░░` 1.3% |
@@ -258,8 +258,8 @@ locally.
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **481** | **84,665** | **13,011** | **13,502** | |
-<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-12.</sub>
+| **Total** | **481** | **84,734** | **13,019** | **13,506** | |
+<sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-13.</sub>
 <!-- LOC:END -->
 
 ---
