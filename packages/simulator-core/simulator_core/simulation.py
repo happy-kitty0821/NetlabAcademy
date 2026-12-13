@@ -265,10 +265,11 @@ class Simulation:
         self.deliver_syslog()
 
     def _ipv6_stacks(self) -> list:
-        """IPv6 of every router and PC (l3/ipv6.py), in device order."""
+        """IPv6 of every router, multilayer switch and PC (l3/ipv6.py), in device order."""
         stacks = []
         for dev_id in self._topology.devices:
-            proto = self._routers.get(dev_id) or self._hosts.get(dev_id)
+            proto = (self._routers.get(dev_id) or self._hosts.get(dev_id)
+                     or self._switches.get(dev_id))
             stack = getattr(proto, "ipv6", None) if proto is not None else None
             if stack is not None and dev_id not in self._offline:
                 stacks.append(stack)

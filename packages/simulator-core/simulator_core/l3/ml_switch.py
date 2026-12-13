@@ -24,6 +24,8 @@ like a router whose interfaces are the VLANs.
   on an SVI or routed port whose subnet has a pool is answered there, as
   are requests relayed to one of the switch's addresses.  As on a router,
   a local pool takes precedence over the helper addresses.
+* IPv6 (l3/ipv6.py): the switch's IPv6 stack runs on its SVIs, routed
+  ports and loopbacks; its frames enter and leave through the VLAN.
 
 Mixed into :class:`simulator_core.devices.switch.Switch`; a switch without
 ``supports_l3_routing`` (a 2960) never routes.
@@ -242,6 +244,36 @@ class L3Switching:
             time=time, seq=self._sim.next_seq(), device_id=self._device.id,
             interface_name=iface, frame=frame, reason=reason,
         ))
+
+    # ------------------------------------------------------------------
+    # IPv6 (the stack is l3/ipv6.py)
+    # ------------------------------------------------------------------
+
+    def ipv6_interfaces(self):
+        """The interfaces IPv6 can run on: SVIs, routed ports and loopbacks."""
+        for name, iface in self._device.interfaces.items():
+            if iface.is_svi or iface.is_routed_port or iface.is_loopback:
+                yield name, iface
+
+    def ipv6_transmit(self, event) -> None:
+        """Send an IPv6 frame out of an SVI (into its VLAN) or a routed port."""
+        vlan = self.l3_vlan_of(event.interface_name)
+        if vlan is not None:
+            self._svi_send(event.time, event.frame, vlan)
+
+    def ipv6_receive(self, time: int, frame: EthernetFrame, vlan: int) -> bool:
+        """
+        An IPv6 frame in *vlan*: the VLAN's SVI (or routed port) takes it if
+        it runs IPv6.  True when it was sent to the interface's MAC, so it
+        goes no further; multicast is still flooded.
+        """
+        from simulator_core.l3 import ipv6 as V6
+        stack = getattr(self, "ipv6", None)
+        iface = self.l3_iface(vlan)
+        if stack is None or iface is None or not V6.is_active(iface) or not V6.usable(iface):
+            return False
+        stack.receive(iface.name, frame, time)
+        return frame.dst_mac == iface.mac
 
     # ------------------------------------------------------------------
     # DHCP relay (ip helper-address)

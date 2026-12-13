@@ -1168,7 +1168,8 @@ _HOSTNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,62}$")
 
 
 def _ipv6_stack(sim, device_id: str):
-    proto = sim._routers.get(device_id) or sim._hosts.get(device_id)
+    proto = (sim._routers.get(device_id) or sim._hosts.get(device_id)
+             or sim._switches.get(device_id))
     return getattr(proto, "ipv6", None) if proto is not None else None
 
 

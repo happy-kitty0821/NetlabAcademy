@@ -18,8 +18,14 @@ IPv6 on routers and PCs, beside IPv4 (which it does not touch):
   router solicitation ("ipv6 nd ra suppress [all]" stops them); its /64
   prefixes are what hosts build SLAAC addresses from, and the router's
   link-local address becomes their default gateway;
-- echo (ping) and, on a router, forwarding between its connected IPv6
-  networks (static routes, ICMPv6 errors and traceroute come later).
+- routing (routers and multilayer switches with "ipv6 unicast-routing"):
+  connected and local routes, static routes ("ipv6 route", recursive or
+  through an exit interface, with administrative distance for floating
+  routes), hop limit, and ICMPv6 time exceeded / destination unreachable;
+- echo (ping) and traceroute probes (l3/traceroute6.py).
+
+A multilayer switch runs IPv6 on its SVIs and routed ports: the switch
+lists them (``ipv6_interfaces``) and sends through the VLAN.
 
 Packets are real frames (ethertype 0x86DD, multicast to 33:33:xx:xx:xx:xx)
 so they show in the packet trace.  Deterministic: no randomness.
@@ -36,7 +42,9 @@ from typing import TYPE_CHECKING, Optional
 
 from simulator_core.addresses import MACAddress
 from simulator_core.events import FrameTransmit
-from simulator_core.frames import EthernetFrame, ICMPv6Message, IPv6Packet, RAPrefix
+from simulator_core.frames import EthernetFrame, ICMPv6Message, IPv6Packet, RAPrefix, UDPProbe
+from simulator_core.l3 import traceroute6
+from simulator_core.l3.traceroute import BASE_PORT, SOURCE_PORT, TRACERT_IDENTIFIER, ProbeTracker
 from simulator_core.types import InterfaceState
 
 if TYPE_CHECKING:
@@ -69,6 +77,11 @@ HOP_LIMIT = 64
 ECHO_IDENTIFIER = 0x0601
 #: Ticks between successive echoes of one ping (as for IPv4).
 ECHO_SPACING = 6
+
+#: Static routes: administrative distance 1 unless given (1-254).
+STATIC_DISTANCE = 1
+#: How deep a recursive static route may resolve (a loop stops here).
+MAX_RECURSION = 8
 
 DROP_NO_ROUTE = "no route to the destination (no matching IPv6 route, prefix or gateway)"
 DROP_NO_NA = ("no neighbor advertisement from the next hop - check its address, "
@@ -179,17 +192,31 @@ def usable(iface: "Interface") -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Routing table (connected and local routes; static routes come later)
+# Routing table
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Route6:
     network: IPv6Network
     code: str                         # "C", "L", "S"
-    interface: str                    # "Null0" for FF00::/8
+    interface: str                    # "Null0" for FF00::/8; "" recursive static
     next_hop: Optional[IPv6Address] = None
     distance: int = 0
     metric: int = 0
+
+
+@dataclass(frozen=True)
+class StaticRoute6:
+    """An "ipv6 route" line: kept as configured, installed when it resolves."""
+
+    prefix: IPv6Network
+    interface: Optional[str] = None
+    next_hop: Optional[IPv6Address] = None
+    distance: int = STATIC_DISTANCE
+
+    def same_path(self, other: "StaticRoute6") -> bool:
+        return (self.prefix, self.interface, self.next_hop) == (
+            other.prefix, other.interface, other.next_hop)
 
 
 class IPv6RoutingTable:
@@ -201,12 +228,15 @@ class IPv6RoutingTable:
         return sorted(self._routes, key=lambda r: (int(r.network.network_address),
                                                    r.network.prefixlen, r.code))
 
-    def lookup(self, dst: IPv6Address) -> Optional[Route6]:
+    def lookup(self, dst: IPv6Address, skip: Optional[IPv6Network] = None) -> Optional[Route6]:
+        """Longest match for *dst* (lowest distance among equals), not via *skip*."""
         best: Optional[Route6] = None
         for r in self._routes:
-            if r.interface == "Null0" or dst not in r.network:
+            if r.interface == "Null0" or dst not in r.network or r.network == skip:
                 continue
-            if best is None or r.network.prefixlen > best.network.prefixlen:
+            if (best is None or r.network.prefixlen > best.network.prefixlen
+                    or (r.network.prefixlen == best.network.prefixlen
+                        and r.distance < best.distance)):
                 best = r
         return best
 
@@ -245,6 +275,10 @@ class IPv6Stack:
         #: "ipv6 unicast-routing" (routers)
         self.unicast_routing = False
         self.routes = IPv6RoutingTable()
+        #: "ipv6 route" lines, in the order configured
+        self.static_routes: list[StaticRoute6] = []
+        #: traceroute probes this device sent and the answers
+        self.trace = ProbeTracker()
         #: (interface, address) -> Neighbor
         self.neighbors: dict[tuple[str, IPv6Address], Neighbor] = {}
         #: packets waiting for neighbour discovery: (interface, next hop) -> [packets]
@@ -280,6 +314,7 @@ class IPv6Stack:
         self._ra_burst.clear()
         self._solicited.clear()
         self.ra_router.clear()
+        self.trace.clear()
         for iface in self._device.interfaces.values():
             iface.ipv6_slaac = []
 
@@ -290,7 +325,11 @@ class IPv6Stack:
     # ── helpers ─────────────────────────────────────────────────────────────
 
     def _ifaces(self):
-        """A router's interfaces; a PC's one network port."""
+        """A router's interfaces; a switch's SVIs and routed ports; a PC's one port."""
+        listed = getattr(self.owner, "ipv6_interfaces", None)
+        if listed is not None:
+            yield from listed()
+            return
         for name, iface in self._device.interfaces.items():
             if self.is_router:
                 yield name, iface
@@ -381,11 +420,60 @@ class IPv6Stack:
         if self.is_router:
             if any(is_active(i) for _, i in self._ifaces()):
                 routes.append(Route6(MULTICAST_NET, "L", "Null0"))
-            self.routes._routes = routes
+            self.routes._routes = routes + self._resolved_statics(routes)
         if not self.unicast_routing:
             self._ra_due.clear()
         for name in [n for n in self._ra_burst if n not in self._ra_due]:
             del self._ra_burst[name]
+
+    def _resolved_statics(self, connected: list[Route6]) -> list[Route6]:
+        """
+        The static routes that can be used now: through an exit interface
+        that is up with IPv6, or to a next hop another route reaches
+        (recursively).  For each prefix only the lowest administrative
+        distance is installed, so a floating static waits behind a better
+        route, and a connected network is never overridden.
+        """
+        table = IPv6RoutingTable()
+        table._routes = list(connected)
+        found: list[Route6] = []
+        pending = []
+        for s in self.static_routes:
+            if s.interface:
+                iface = self._device.interfaces.get(s.interface)
+                if iface is not None and usable(iface) and is_active(iface):
+                    found.append(Route6(s.prefix, "S", s.interface, s.next_hop, s.distance))
+            elif s.next_hop is not None:
+                pending.append(s)
+        table._routes += found
+        progress = True
+        while pending and progress:
+            progress = False
+            for s in list(pending):
+                if table.lookup(s.next_hop, skip=s.prefix) is not None:
+                    route = Route6(s.prefix, "S", "", s.next_hop, s.distance)
+                    found.append(route)
+                    table._routes.append(route)
+                    pending.remove(s)
+                    progress = True
+        best: dict[IPv6Network, int] = {}
+        for r in connected + found:
+            best[r.network] = min(best.get(r.network, 255), r.distance)
+        return [r for r in found if r.distance == best[r.network]]
+
+    def resolve(self, route: Route6, depth: int = 0) -> Optional[tuple[str, Optional[IPv6Address]]]:
+        """(egress interface, next hop or None for on-link) of an installed route."""
+        if route.interface:
+            return route.interface, route.next_hop
+        if depth >= MAX_RECURSION or route.next_hop is None:
+            return None
+        via = self.routes.lookup(route.next_hop, skip=route.network)
+        if via is None:
+            return None
+        hop = self.resolve(via, depth + 1)
+        if hop is None:
+            return None
+        return hop[0], hop[1] or route.next_hop
 
     def _start_dad(self, name: str, iface: "Interface", addr: IPv6Address) -> None:
         self._tentative[(name, addr)] = self._now()
@@ -482,9 +570,10 @@ class IPv6Stack:
             return iface_hint, dst
         if self.is_router:
             r = self.routes.lookup(dst)
-            if r is None:
+            hop = self.resolve(r) if r is not None else None
+            if hop is None:
                 return None
-            return r.interface, (r.next_hop or dst)
+            return hop[0], (hop[1] or dst)
         for name, iface in self._ifaces():
             if not usable(iface) or not is_active(iface):
                 return None
@@ -521,34 +610,63 @@ class IPv6Stack:
         groups = {ALL_NODES} | {solicited_node(a) for a in mine}
         if self.is_router and self.unicast_routing:
             groups.add(ALL_ROUTERS)
-        icmp = pkt.icmp
         if pkt.dst in mine or pkt.dst in groups:
-            if icmp is not None:
-                self._icmp_in(name, iface, frame, pkt, icmp, time)
+            self._local(name, iface, frame, pkt, time)
             return
         if pkt.dst in MULTICAST_NET:
             return
+        if any(pkt.dst in own_addresses(other) for _, other in self._ifaces()):
+            # Another of this device's addresses.
+            self._local(name, iface, frame, pkt, time)
+            return
         # Addressed to another station: route it (a router only).
         if self.is_router and self.unicast_routing and frame.dst_mac == iface.mac:
-            self._forward(pkt)
+            self._forward(pkt, name)
 
-    def _forward(self, pkt: IPv6Packet) -> None:
-        for _, other in self._ifaces():
-            if pkt.dst in own_addresses(other):
-                if pkt.icmp is not None and pkt.icmp.type == ICMPv6Message.ECHO_REQUEST:
-                    self._echo_reply(pkt)
-                return
-        if pkt.hop_limit <= 1 or is_link_local(pkt.dst) or is_link_local(pkt.src):
+    def _local(self, name: str, iface: "Interface", frame: EthernetFrame,
+               pkt: IPv6Packet, time: int) -> None:
+        """A packet for this device."""
+        if pkt.icmp is not None:
+            self._icmp_in(name, iface, frame, pkt, pkt.icmp, time)
+        elif pkt.udp_probe is not None and pkt.dst not in MULTICAST_NET:
+            # A traceroute probe: no service on that port, so the trace has
+            # arrived (the answer comes from the address probed).
+            self._send_error(pkt, ICMPv6Message.DEST_UNREACHABLE,
+                             traceroute6.PORT_UNREACHABLE, name, src=pkt.dst)
+
+    def _forward(self, pkt: IPv6Packet, ingress: str) -> None:
+        if is_link_local(pkt.dst) or is_link_local(pkt.src):
+            return                      # link-local packets never leave the link
+        if pkt.hop_limit <= 1:
+            self._send_error(pkt, ICMPv6Message.TIME_EXCEEDED, 0, ingress)
             return
         hop = self.route(pkt.dst)
-        if hop is None:
-            return
-        egress = self._device.interfaces.get(hop[0])
+        egress = self._device.interfaces.get(hop[0]) if hop is not None else None
         if egress is None or not usable(egress):
+            self._send_error(pkt, ICMPv6Message.DEST_UNREACHABLE, traceroute6.NO_ROUTE, ingress)
             return
         self._deliver(hop[0], hop[1], IPv6Packet(
             src=pkt.src, dst=pkt.dst, next_header=pkt.next_header,
             hop_limit=pkt.hop_limit - 1, payload=pkt.payload))
+
+    def _send_error(self, pkt: IPv6Packet, icmp_type: int, code: int, ingress: str,
+                    src: Optional[IPv6Address] = None) -> None:
+        """
+        ICMPv6 error about *pkt* back to its sender, from the interface it
+        came in on (RFC 4443: never about an error, nor to multicast or ::).
+        """
+        if pkt.icmp is not None and pkt.icmp.is_error:
+            return
+        if pkt.src == UNSPECIFIED or pkt.src in MULTICAST_NET or pkt.dst in MULTICAST_NET:
+            return
+        if src is None:
+            iface = self._device.interfaces.get(ingress)
+            src = self._source_for(iface, pkt.src) if iface is not None else None
+            if src is None:
+                return
+        error = ICMPv6Message(type=icmp_type, code=code, original=pkt)
+        self.send(self._icmp(src, pkt.src, error, HOP_LIMIT),
+                  ingress if is_link_local(pkt.src) else None)
 
     def _learn(self, name: str, addr: IPv6Address, mac: Optional[MACAddress],
                state: str, is_router: Optional[bool] = None) -> None:
@@ -623,6 +741,8 @@ class IPv6Stack:
                 self._learn(name, pkt.src, frame.src_mac, "STALE")
             self._echo_reply(pkt, name if on_link else None)
         elif t == ICMPv6Message.ECHO_REPLY:
+            if traceroute6.answer(self.trace, pkt, time):
+                return
             echo = self._echoes.pop((msg.sequence, msg.identifier), None)
             if echo is not None:
                 from simulator_core.devices.host import EchoResult
@@ -630,6 +750,28 @@ class IPv6Stack:
                 echo.result.results.append(EchoResult(
                     sequence=msg.sequence, success=True,
                     rtt_ticks=time - echo.sent, drop_reason=None))
+        elif msg.is_error:
+            self._error_in(pkt, msg, time)
+
+    def _error_in(self, pkt: IPv6Packet, msg: ICMPv6Message, time: int) -> None:
+        """An ICMPv6 error for this device: a traceroute answer, or about a ping."""
+        if traceroute6.answer(self.trace, pkt, time):
+            return
+        quoted = msg.original.icmp if msg.original is not None else None
+        if quoted is None or quoted.type != ICMPv6Message.ECHO_REQUEST:
+            return
+        echo = self._echoes.pop((quoted.sequence, quoted.identifier), None)
+        if echo is None:
+            return
+        from simulator_core.devices.host import EchoResult
+        if msg.type == ICMPv6Message.TIME_EXCEEDED:
+            reason = (f"the hop limit ran out at {fmt(pkt.src)} "
+                      "(a routing loop, or too many hops)")
+        else:
+            reason = f"{fmt(pkt.src)} has no route to {fmt(msg.original.dst)}"
+        echo.result.results.append(EchoResult(
+            sequence=quoted.sequence, success=False, rtt_ticks=None, drop_reason=reason,
+            unreachable=msg.type == ICMPv6Message.DEST_UNREACHABLE))
 
     def _duplicate(self, name: str, addr: IPv6Address) -> None:
         if (name, addr) in self.duplicates:
@@ -727,6 +869,35 @@ class IPv6Stack:
         for key in list(self._waiting):
             del self._waiting[key]
 
+    # ── traceroute ──────────────────────────────────────────────────────────
+
+    def trace_send(self, dst: IPv6Address, ttl: int, n: int):
+        """
+        Send traceroute probe *n* with hop limit *ttl* (a UDP probe from a
+        router or switch, an echo request from a PC); returns its key, or
+        why it cannot be sent.
+        """
+        hop = self.route(dst)
+        iface = self._device.interfaces.get(hop[0]) if hop is not None else None
+        if iface is None:
+            return "no route to the destination" if self.is_router else \
+                "Transmit error: code 1231."
+        if not usable(iface) or not is_active(iface):
+            return "egress interface down" if self.is_router else \
+                "Unable to contact IP driver. General failure."
+        src = self._source_for(iface, dst)
+        if self.is_router:
+            probe = IPv6Packet(src=src, dst=dst, next_header=IPv6Packet.NEXT_HEADER_UDP,
+                               hop_limit=ttl,
+                               payload=UDPProbe(src_port=SOURCE_PORT, dst_port=BASE_PORT + n))
+        else:
+            probe = self._icmp(src, dst, ICMPv6Message(
+                type=ICMPv6Message.ECHO_REQUEST, identifier=TRACERT_IDENTIFIER, sequence=n), ttl)
+        key = traceroute6.probe_key(probe)
+        self.trace.sent(key, self._sim.clock + 1)
+        self._deliver(hop[0], hop[1], probe)
+        return key
+
 
 # ---------------------------------------------------------------------------
 # Packet trace
@@ -735,9 +906,15 @@ class IPv6Stack:
 def describe(pkt: IPv6Packet) -> tuple[str, str]:
     """(protocol, one-line description) of an IPv6 packet, as a capture shows it."""
     route = f"{fmt(pkt.src)} → {fmt(pkt.dst)}"
+    probe = pkt.udp_probe
+    if probe is not None:
+        return "UDP", f"traceroute probe {route} port {probe.dst_port} hlim={pkt.hop_limit}"
     m = pkt.icmp
     if m is None:
         return "IPv6", route
+    if t_error := _ERROR_TEXT.get((m.type, m.code)):
+        about = f" (about {fmt(m.original.dst)})" if m.original is not None else ""
+        return "ICMPv6", f"{t_error}{about} {route}"
     t = m.type
     if t == ICMPv6Message.NEIGHBOR_SOLICITATION:
         if pkt.src == UNSPECIFIED:
@@ -761,9 +938,19 @@ def describe(pkt: IPv6Packet) -> tuple[str, str]:
     return "ICMPv6", f"{m.name.lower()} {route}"
 
 
+_ERROR_TEXT = {
+    (ICMPv6Message.TIME_EXCEEDED, 0): "time exceeded (hop limit)",
+    (ICMPv6Message.DEST_UNREACHABLE, 0): "destination unreachable (no route)",
+    (ICMPv6Message.DEST_UNREACHABLE, 1): "destination unreachable (administratively prohibited)",
+    (ICMPv6Message.DEST_UNREACHABLE, 3): "destination unreachable (address)",
+    (ICMPv6Message.DEST_UNREACHABLE, 4): "destination unreachable (port)",
+}
+
+
 def packet_to_dict(pkt: IPv6Packet) -> dict:
     m = pkt.icmp
-    return {
+    probe = pkt.udp_probe
+    d = {
         "src": str(pkt.src), "dst": str(pkt.dst), "next_header": pkt.next_header,
         "hop_limit": pkt.hop_limit,
         "icmp": None if m is None else {
@@ -773,8 +960,12 @@ def packet_to_dict(pkt: IPv6Packet) -> dict:
             "router": m.router, "solicited": m.solicited, "override": m.override,
             "router_lifetime": m.router_lifetime,
             "prefixes": [str(p.network) for p in m.prefixes],
+            "original": packet_to_dict(m.original) if m.original is not None else None,
         },
     }
+    if probe is not None:
+        d["udp"] = {"src_port": probe.src_port, "dst_port": probe.dst_port}
+    return d
 
 
 def packet_from_dict(d: dict) -> IPv6Packet:
@@ -788,9 +979,13 @@ def packet_from_dict(d: dict) -> IPv6Packet:
             lladdr=MACAddress(m["lladdr"]) if m.get("lladdr") else None,
             router=m.get("router", False), solicited=m.get("solicited", False),
             override=m.get("override", False), router_lifetime=m.get("router_lifetime", 0),
-            prefixes=tuple(RAPrefix(network=IPv6Network(p)) for p in m.get("prefixes", [])))
+            prefixes=tuple(RAPrefix(network=IPv6Network(p)) for p in m.get("prefixes", [])),
+            original=packet_from_dict(m["original"]) if m.get("original") else None)
+    payload = icmp
+    if d.get("udp"):
+        payload = UDPProbe(src_port=d["udp"]["src_port"], dst_port=d["udp"]["dst_port"])
     return IPv6Packet(src=IPv6Address(d["src"]), dst=IPv6Address(d["dst"]),
-                      next_header=d["next_header"], hop_limit=d["hop_limit"], payload=icmp)
+                      next_header=d["next_header"], hop_limit=d["hop_limit"], payload=payload)
 
 
 # ---------------------------------------------------------------------------

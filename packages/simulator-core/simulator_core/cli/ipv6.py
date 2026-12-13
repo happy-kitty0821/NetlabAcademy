@@ -2,13 +2,18 @@
 IPv6 commands (the protocol is l3/ipv6.py):
 
     (config)# [no] ipv6 unicast-routing
+    (config)# [no] ipv6 route <prefix> {<next-hop> | <interface> [<next-hop>]} [<distance>]
     (config-if)# ipv6 address 2001:DB8:1::1/64 | 2001:DB8:1::/64 eui-64
     (config-if)# ipv6 address FE80::1 link-local | ipv6 address autoconfig
     (config-if)# ipv6 enable | ipv6 nd ra suppress [all]     (and the no forms)
     show ipv6 interface [brief | <interface>], show ipv6 neighbors,
-    show ipv6 route, clear ipv6 neighbors
+    show ipv6 route [static | <address> | <prefix>], show ipv6 static,
+    clear ipv6 neighbors
     ping [ipv6] <address>            (a link-local address asks for the
                                       output interface, as on IOS)
+    traceroute [ipv6] <address>      (cli/traceroute.py; tracert on a PC)
+
+Routers and multilayer switches (on SVIs and routed ports) take these.
     PC: ipv6config <address>/<len> [<gateway>] | ipv6config autoconfig |
         ipv6config /clear; ipconfig shows the IPv6 addresses too
 """
@@ -32,8 +37,11 @@ _INCOMPLETE = "% Incomplete command."
 # ---------------------------------------------------------------------------
 
 def ipv6_global_cmd(negate: bool) -> Cmd:
-    """``[no] ipv6 unicast-routing``."""
+    """``[no] ipv6 unicast-routing``, ``[no] ipv6 route ...``."""
     return Cmd("ipv6", "Global IPv6 configuration commands", children=[
+        Cmd("route", "Configure static routes",
+            args_hint="<X:X:X:X::X/<0-128>> {<X:X:X:X::X> | <interface> [<X:X:X:X::X>]} [<1-254>]",
+            handler=lambda s, t: s._cmd_ipv6_route(t, negate)),
         Cmd("unicast-routing", "Enable unicast routing",
             handler=lambda s, t: s._cmd_ipv6_unicast_routing(not negate)),
     ])
@@ -65,8 +73,13 @@ def ipv6_show_cmd() -> Cmd:
                           handler=lambda s, t: s._cmd_show_ipv6_interface_brief(t))]),
         Cmd("neighbors", "Show IPv6 neighbor cache entries",
             handler=lambda s, t: s._cmd_show_ipv6_neighbors(t)),
-        Cmd("route", "Show IPv6 route table entries",
-            handler=lambda s, t: s._cmd_show_ipv6_route(t)),
+        Cmd("route", "Show IPv6 route table entries", fallback=True,
+            args_hint="[static | <X:X:X:X::X> | <X:X:X:X::X/<0-128>>]",
+            handler=lambda s, t: s._cmd_show_ipv6_route(t),
+            children=[Cmd("static", "Static routes",
+                          handler=lambda s, t: s._cmd_show_ipv6_route(t, codes="S"))]),
+        Cmd("static", "Show static routes",
+            handler=lambda s, t: s._cmd_show_ipv6_static(t)),
     ])
 
 
@@ -101,6 +114,24 @@ def ipv6_global_lines(router) -> list[str]:
     return ["ipv6 unicast-routing", "!"] if stack is not None and stack.unicast_routing else []
 
 
+def ipv6_route_lines(owner) -> list[str]:
+    """``ipv6 route`` lines, as configured (after the ``ip route`` lines)."""
+    stack = getattr(owner, "ipv6", None) if owner is not None else None
+    if stack is None or not stack.static_routes:
+        return []
+    lines = []
+    for r in stack.static_routes:
+        parts = [f"{V6.fmt(r.prefix.network_address)}/{r.prefix.prefixlen}"]
+        if r.interface:
+            parts.append(long_name(r.interface))
+        if r.next_hop is not None:
+            parts.append(V6.fmt(r.next_hop))
+        if r.distance != V6.STATIC_DISTANCE:
+            parts.append(str(r.distance))
+        lines.append("ipv6 route " + " ".join(parts))
+    return ["!"] + lines
+
+
 _ROUTE_CODES = [
     "Codes: C - Connected, L - Local, S - Static, U - Per-user Static route",
     "       B - BGP, R - RIP, H - NHRP, I1 - ISIS L1",
@@ -129,8 +160,13 @@ class Ipv6Commands:
             return self.simulation.get_host(self.device_id).ipv6
         except KeyError:
             pass
-        router = self._get_router()
-        return getattr(router, "ipv6", None) if router is not None else None
+        owner = self._get_router() or self._get_switch()
+        return getattr(owner, "ipv6", None) if owner is not None else None
+
+    def _ipv6_l2_port(self, iface) -> bool:
+        """A multilayer switch's switchport: IPv6 belongs on its SVI instead."""
+        return (self._get_switch() is not None
+                and not (iface.is_svi or iface.is_routed_port or iface.is_loopback))
 
     def _ipv6_changed(self) -> None:
         self._refresh_l3()
@@ -141,7 +177,7 @@ class Ipv6Commands:
     def _cmd_ipv6_unicast_routing(self, enabled: bool) -> str:
         stack = self._ipv6_stack()
         if stack is None or not stack.is_router:
-            return "% IPv6 routing is only available on routers in this simulator."
+            return "% IPv6 routing is only available on routers and multilayer switches."
         stack.unicast_routing = enabled
         if not enabled:
             stack.routes._routes = [r for r in stack.routes._routes if r.code != "S"]
@@ -163,6 +199,8 @@ class Ipv6Commands:
                 self._ipv6_changed()
                 return ""
             return _INCOMPLETE
+        if not negate and self._ipv6_l2_port(iface):
+            return "% IPv6 addresses may not be configured on L2 links."
         word = args[0].lower()
         shown = " ".join(tokens[: len(tokens) - len(args) + 1])
         if "autoconfig".startswith(word) and len(word) >= 2:
@@ -234,7 +272,78 @@ class Ipv6Commands:
         iface = self._get_current_iface()
         if iface is None:
             return "% No interface selected."
+        if enabled and self._ipv6_l2_port(iface):
+            return "% IPv6 addresses may not be configured on L2 links."
         iface.ipv6_enable = enabled
+        self._ipv6_changed()
+        return ""
+
+    def _cmd_ipv6_route(self, tokens: list[str], negate: bool) -> str:
+        """[no] ipv6 route <prefix> {<next-hop> | <interface> [<next-hop>]} [<distance>]"""
+        args = tokens[3:] if negate else tokens[2:]
+        typed = " ".join(tokens)
+        stack = self._ipv6_stack()
+        if stack is None or not stack.is_router:
+            return "% IPv6 routing is only available on routers and multilayer switches."
+        if not args:
+            return _INCOMPLETE
+        parsed = V6.parse_prefixed(args[0])
+        if parsed is None:
+            return _invalid_at(" ".join(tokens[: len(tokens) - len(args) + 1]), args[0])
+        prefix = IPv6Network(f"{parsed[0]}/{parsed[1]}", strict=False)
+        rest = _join_iface_tokens(args, 1)[1:]
+        device = self.simulation.topology.devices[self.device_id]
+        iface_name: Optional[str] = None
+        next_hop: Optional[IPv6Address] = None
+        i = 0
+        if rest:
+            next_hop = V6.parse_address(rest[0])
+            if next_hop is None:
+                found = _match_iface(rest[0], list(device.interfaces))
+                if len(found) != 1:
+                    return _invalid_at(typed, rest[0])
+                iface_name = found[0]
+                if len(rest) > 1 and V6.parse_address(rest[1]) is not None:
+                    next_hop = V6.parse_address(rest[1])
+                    i = 1
+            i += 1
+        distance = V6.STATIC_DISTANCE
+        if i < len(rest):
+            if not (rest[i].isdigit() and 1 <= int(rest[i]) <= 254):
+                return _invalid_at(typed, rest[i])
+            distance = int(rest[i])
+            i += 1
+        if i < len(rest):
+            return _invalid_at(typed, rest[i])
+        if negate:
+            if iface_name is None and next_hop is None:
+                stack.static_routes = [r for r in stack.static_routes if r.prefix != prefix]
+            else:
+                gone = V6.StaticRoute6(prefix, iface_name, next_hop)
+                stack.static_routes = [r for r in stack.static_routes if not r.same_path(gone)]
+            self._ipv6_changed()
+            return ""
+        if iface_name is None and next_hop is None:
+            return _INCOMPLETE
+        if next_hop is not None:
+            if next_hop.is_multicast or next_hop.is_unspecified or next_hop.is_loopback:
+                return "% Invalid next hop address"
+            if V6.is_link_local(next_hop) and iface_name is None:
+                return "% Interface has to be specified for a link-local nexthop"
+            # A link-local address belongs to one link: only the exit
+            # interface's own one is "this router".
+            mine = (V6.own_addresses(device.interfaces[iface_name]) if V6.is_link_local(next_hop)
+                    else [a for _, own in stack._ifaces() for a in V6.own_addresses(own)])
+            if next_hop in mine:
+                return "% Invalid next hop address (it's this router)"
+        route = V6.StaticRoute6(prefix, iface_name, next_hop, distance)
+        routes = list(stack.static_routes)
+        same = next((k for k, r in enumerate(routes) if r.same_path(route)), None)
+        if same is None:
+            routes.append(route)
+        else:
+            routes[same] = route
+        stack.static_routes = routes
         self._ipv6_changed()
         return ""
 
@@ -266,7 +375,7 @@ class Ipv6Commands:
         lines = []
         for name, iface in self._ipv6_ifaces():
             status, proto = _status(iface)
-            lines.append(f"{long_name(name):<23}[{status}/{proto}]")
+            lines.append(f"{long_name(name):<22} [{status}/{proto}]")
             addrs = V6.own_addresses(iface)
             if not addrs:
                 lines.append("    unassigned")
@@ -359,22 +468,103 @@ class Ipv6Commands:
                          f"{nbr.state:<5} {short_name(name)}")
         return "\n".join(lines)
 
-    def _cmd_show_ipv6_route(self, tokens: list[str]) -> str:
+    @staticmethod
+    def _ipv6_route_groups(stack) -> list[tuple]:
+        """(network, code, [routes]): equal-cost paths share one entry."""
+        groups: list[tuple] = []
+        for r in stack.routes.routes:
+            if groups and groups[-1][0] == r.network and groups[-1][1] == r.code:
+                groups[-1][2].append(r)
+            else:
+                groups.append((r.network, r.code, [r]))
+        return groups
+
+    @staticmethod
+    def _ipv6_via(r) -> str:
+        """The "via" text of one path in show ipv6 route."""
+        iface = long_name(r.interface) if r.interface not in ("", "Null0") else r.interface
+        if r.code == "C":
+            return f"{iface}, directly connected"
+        if r.code == "L":
+            return f"{iface}, receive"
+        if r.interface and r.next_hop is not None:
+            return f"{V6.fmt(r.next_hop)}, {iface}"
+        if r.interface:
+            return f"{iface}, directly connected"
+        return V6.fmt(r.next_hop)
+
+    def _cmd_show_ipv6_route(self, tokens: list[str], codes: Optional[str] = None) -> str:
         stack = self._ipv6_stack()
         if stack is None or not stack.is_router:
-            return "% IPv6 routing tables are shown on routers."
-        routes = stack.routes.routes
-        lines = [f"IPv6 Routing Table - default - {len(routes)} entries", *_ROUTE_CODES]
-        for r in routes:
-            lines.append(f"{r.code:<4}{V6.fmt(r.network.network_address)}/{r.network.prefixlen} "
-                         f"[{r.distance}/{r.metric}]")
-            if r.code == "C":
-                lines.append(f"     via {long_name(r.interface)}, directly connected")
-            elif r.code == "L":
-                lines.append(f"     via {long_name(r.interface) if r.interface != 'Null0' else 'Null0'}, receive")
+            return "% IPv6 routing tables are shown on routers and multilayer switches."
+        if codes is None and len(tokens) > 3:
+            return self._show_ipv6_route_entry(stack, tokens)
+        groups = self._ipv6_route_groups(stack)
+        lines = [f"IPv6 Routing Table - default - {len(groups)} entries", *_ROUTE_CODES]
+        for net, code, paths in groups:
+            if codes is not None and code not in codes:
+                continue
+            lines.append(f"{code:<4}{V6.fmt(net.network_address)}/{net.prefixlen} "
+                         f"[{paths[0].distance}/{paths[0].metric}]")
+            lines += [f"     via {self._ipv6_via(r)}" for r in paths]
+        return "\n".join(lines)
+
+    def _show_ipv6_route_entry(self, stack, tokens: list[str]) -> str:
+        """show ipv6 route <address> (longest match) | <prefix> (exact)."""
+        arg = tokens[3]
+        if len(tokens) > 4:
+            return _invalid_at(" ".join(tokens), tokens[4])
+        groups = self._ipv6_route_groups(stack)
+        parsed = V6.parse_prefixed(arg)
+        if parsed is not None:
+            net = IPv6Network(f"{parsed[0]}/{parsed[1]}", strict=False)
+            match = next((g for g in groups if g[0] == net), None)
+        else:
+            addr = V6.parse_address(arg)
+            if addr is None:
+                return _invalid_at(" ".join(tokens), arg)
+            best = stack.routes.lookup(addr)
+            match = next((g for g in groups if best is not None
+                          and g[0] == best.network and g[1] == best.code), None)
+        if match is None:
+            return "% Route not found"
+        net, code, paths = match
+        known = {"C": "connected", "L": "connected", "S": "static"}.get(code, code)
+        lines = [f"Routing entry for {V6.fmt(net.network_address)}/{net.prefixlen}",
+                 f'  Known via "{known}", distance {paths[0].distance}, metric {paths[0].metric}'
+                 + (", type receive" if code == "L" else ""),
+                 f"  Route count is {len(paths)}/{len(paths)}, share count 0",
+                 "  Routing paths:"]
+        for r in paths:
+            if code == "C" or (code == "S" and r.interface and r.next_hop is None):
+                lines.append(f"    directly connected via {long_name(r.interface)}")
+            elif code == "L":
+                lines.append(f"    receive via {self._ipv6_via(r).split(',')[0]}")
+            elif r.interface:
+                lines.append(f"    {V6.fmt(r.next_hop)}, {long_name(r.interface)}")
             else:
-                via = V6.fmt(r.next_hop) if r.next_hop is not None else long_name(r.interface)
-                lines.append(f"     via {via}")
+                lines.append(f"    {V6.fmt(r.next_hop)}")
+        return "\n".join(lines)
+
+    def _cmd_show_ipv6_static(self, tokens: list[str]) -> str:
+        stack = self._ipv6_stack()
+        if stack is None or not stack.is_router:
+            return "% IPv6 routing tables are shown on routers and multilayer switches."
+        lines = ["IPv6 Static routes Table - default",
+                 "Codes: * - installed in RIB, u/m - Unicast/Multicast only",
+                 "       U - Per-user Static route",
+                 "       N - ANCP Static route",
+                 "       B - BFD Static route",
+                 "       O - SRL Static route"]
+        installed = {(r.network, r.interface or None, r.next_hop, r.distance)
+                     for r in stack.routes.routes if r.code == "S"}
+        for r in stack.static_routes:
+            mark = "*" if (r.prefix, r.interface, r.next_hop, r.distance) in installed else " "
+            via = ", ".join(part for part in (
+                V6.fmt(r.next_hop) if r.next_hop is not None else "",
+                long_name(r.interface) if r.interface else "") if part)
+            lines.append(f"{mark}   {V6.fmt(r.prefix.network_address)}/{r.prefix.prefixlen} "
+                         f"via {via}, distance {r.distance}")
         return "\n".join(lines)
 
     def _cmd_clear_ipv6_neighbors(self, tokens: list[str]) -> str:
@@ -400,10 +590,12 @@ class Ipv6Commands:
         self.simulation.run()
         stack.finish_ping(result)
         replied = {r.sequence for r in result.results if r.success}
+        unreachable = {r.sequence for r in result.results if r.unreachable}
         lines = [
             "Type escape sequence to abort.",
             f"Sending {result.sent}, 100-byte ICMP Echos to {V6.fmt(dst)}, timeout is 2 seconds:",
-            "".join("!" if seq in replied else "." for seq in range(result.sent)),
+            "".join("!" if seq in replied else "U" if seq in unreachable else "."
+                    for seq in range(result.sent)),
         ]
         pct = int(result.received / result.sent * 100) if result.sent else 0
         summary = f"Success rate is {pct} percent ({result.received}/{result.sent})"
@@ -451,6 +643,22 @@ class Ipv6Commands:
         if len(found) != 1:
             return "% Invalid interface. Use full interface name without spaces (e.g. Serial0/1)"
         return self._ping_ipv6(dst, repeat, found[0])
+
+    # ── traceroute (called from cli/traceroute.py) ─────────────────────────
+
+    def _traceroute_ipv6(self, dst: IPv6Address, probes: int, ttl_min: int, ttl_max: int) -> str:
+        from simulator_core.l3 import traceroute6
+        stack = self._ipv6_stack()
+        if stack is None:
+            return "% IPv6 is not available on this device type."
+        return traceroute6.ios_traceroute(self.simulation, stack.trace, stack.trace_send, dst,
+                                          probes=probes, ttl_min=ttl_min, ttl_max=ttl_max)
+
+    def _tracert_ipv6(self, dst: IPv6Address, max_hops: int) -> str:
+        from simulator_core.l3 import traceroute6
+        stack = self._ipv6_stack()
+        return traceroute6.windows_tracert(self.simulation, stack.trace, stack.trace_send, dst,
+                                           max_hops=max_hops)
 
     # ── PC: ipv6config ──────────────────────────────────────────────────────
 

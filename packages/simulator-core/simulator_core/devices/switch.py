@@ -186,6 +186,11 @@ class Switch(L3Switching):
         from simulator_core.l3.traceroute import ProbeTracker
         self.trace = ProbeTracker()
         self._mgmt_pending_echo: dict = {}   # (seq, ident) -> (send_tick, result)
+        # IPv6 on the SVIs and routed ports of a multilayer switch
+        # (l3/ipv6.py; ipv6_interfaces / ipv6_transmit in l3/ml_switch.py).
+        if device.supports_l3_routing:
+            from simulator_core.l3.ipv6 import IPv6Stack
+            self.ipv6 = IPv6Stack(self, device, simulation, router=True)
 
     # ------------------------------------------------------------------
     # STP port registration
@@ -1475,6 +1480,8 @@ class Switch(L3Switching):
         """
         from simulator_core.frames import ARPMessage, ICMPMessage, IPv4Packet
 
+        if frame.ethertype == EthernetFrame.ETHERTYPE_IPV6:
+            return self.ipv6_receive(time, frame, vlan)    # l3/ml_switch.py
         svi = self._active_svi(vlan)
         if svi is None:
             return False

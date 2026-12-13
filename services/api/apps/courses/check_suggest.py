@@ -49,7 +49,7 @@ _SECRET = re.compile(r"\b(password|secret|key-string|key)\b", re.IGNORECASE)
 # suggestions already cover.
 _SKIP_TOP = re.compile(
     r"^(building configuration|current configuration|version |service timestamps|"
-    r"logging buffered|end$|interface |vlan \d|ip route |spanning-tree (vlan|mode pvst|extend)|"
+    r"logging buffered|end$|interface |vlan \d|ip route |ipv6 route |spanning-tree (vlan|mode pvst|extend)|"
     r"hostname |line (con|vty|aux)|no ip address|boot-start|boot-end|"
     r"access-list |ip access-list |ip nat |!)", re.IGNORECASE)
 
@@ -105,6 +105,18 @@ class _Lab:
     def static_routes(self, device_id: str) -> set[tuple[str, str]]:
         return {(r["prefix"], r["next_hop"]) for r in lab_checks._routes(self.run(device_id, "show ip route"))
                 if r["source"] == "static"}
+
+    def static_routes6(self, device_id: str) -> set[tuple[str, str]]:
+        """Installed IPv6 static routes: (prefix, next hop or "")."""
+        from simulator_core.l3 import ipv6 as V6
+        sim = self.session.simulation if self.session is not None else None
+        owner = (sim._routers.get(device_id) or sim._switches.get(device_id)) if sim else None
+        stack = getattr(owner, "ipv6", None)
+        if stack is None:
+            return set()
+        return {(f"{V6.fmt(r.network.network_address)}/{r.network.prefixlen}",
+                 V6.fmt(r.next_hop) if r.next_hop is not None else "")
+                for r in stack.routes.routes if r.code == "S"}
 
     def sections(self, device_id: str) -> list[tuple[str, list[str]]]:
         return lab_checks.config_sections(self.run(device_id, "show running-config"))
@@ -213,8 +225,7 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
         out.append(("Configuration", {"kind": "config", "device": s_id, "line": f"hostname {t_hostname}"}))
 
     after, before = solution.iface_facts(t_id), starter.iface_facts(s_id)
-    if model == "router":
-        out += _ipv6_suggestions(s_id, model, after, before)
+    out += _ipv6_suggestions(s_id, model, after, before)
     for key, f in after.items():
         b = before.get(key, {})
         if f["ip"] and f["ip"] != b.get("ip"):
@@ -253,6 +264,9 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
                     out.append(("Spanning tree", {"kind": "stp_root", "device": s_id, "vlan": vid}))
 
     for prefix, next_hop in sorted(solution.static_routes(t_id) - starter.static_routes(s_id)):
+        out.append(("Routing", {"kind": "route", "device": s_id, "prefix": prefix, "source": "static",
+                                "next_hop": next_hop}))
+    for prefix, next_hop in sorted(solution.static_routes6(t_id) - starter.static_routes6(s_id)):
         out.append(("Routing", {"kind": "route", "device": s_id, "prefix": prefix, "source": "static",
                                 "next_hop": next_hop}))
 
