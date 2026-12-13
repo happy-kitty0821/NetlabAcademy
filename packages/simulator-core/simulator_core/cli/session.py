@@ -47,6 +47,7 @@ from simulator_core.cli.interfaces import InterfaceCommands
 from simulator_core.cli.lldp import LldpCommands
 from simulator_core.cli.names import NameCommands
 from simulator_core.cli.ospf import OspfCommands
+from simulator_core.cli.ospfv3 import Ospfv3Commands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
 from simulator_core.cli.ipv6 import Ipv6Commands
@@ -122,6 +123,7 @@ class CLISession(
     PhoneCommands,
     TelephonyCommands,
     OspfCommands,
+    Ospfv3Commands,
     AclCommands,
     NatCommands,
     Ipv6Commands,
@@ -143,7 +145,8 @@ class CLISession(
     # ("telephony", 0), ("ephone-dn", n), ("ephone", n), ("dial-peer", n),
     # ("voice-service", 0) or ("voice-sip", 0) in VOICE_CONFIG
     current_voice: Optional[tuple[str, int]] = None
-    current_router: Optional[int] = None  # "router ospf <pid>"
+    # "router ospf <pid>": the pid; "ipv6 router ospf <pid>": ("v3", pid)
+    current_router: Optional[int | tuple[str, int]] = None
     current_acl: Optional[str] = None     # "ip access-list standard | extended <name>"
     # Pending interactive input (IOS prompts that read the next line):
     #   "press_return"  — session ended; waiting for RETURN to start a new one
@@ -217,6 +220,7 @@ class CLISession(
             "copy_dest": "Destination filename [startup-config]? ",
             "conf_source": "Configuring from terminal, memory, or network [terminal]? ",
             "ospf_clear": "Reset ALL OSPF processes? [no]: ",
+            "ospfv3_clear": "Reset ALL OSPF processes? [no]: ",
             "ping6_iface": "Output Interface: ",
         }
         if self.pending_input in pending_prompts:
@@ -237,6 +241,8 @@ class CLISession(
             return f"{hostname}{self._voice_prompt()}"
         if self.mode == CLIMode.ACL_CONFIG:
             return f"{hostname}{self._acl_prompt()}"
+        if self.mode == CLIMode.ROUTER_CONFIG and isinstance(self.current_router, tuple):
+            return f"{hostname}(config-rtr)#"
         if self.mode == CLIMode.IFACE_CONFIG and device is not None:
             iface = device.interfaces.get(self.current_iface or "")
             if iface is not None and iface.is_subinterface:
@@ -574,6 +580,8 @@ class CLISession(
         if self.mode == CLIMode.VOICE_CONFIG:
             return self._voice_tree()
         if self.mode == CLIMode.ROUTER_CONFIG:
+            if isinstance(self.current_router, tuple):
+                return self._ospfv3_router_tree()
             return self._ospf_router_tree()
         if self.mode == CLIMode.ACL_CONFIG:
             return self._acl_mode_tree()
@@ -942,6 +950,9 @@ class CLISession(
 
         if kind == "ospf_clear":
             return self._ospf_clear_confirm(value)
+
+        if kind == "ospfv3_clear":
+            return self._ospfv3_clear_confirm(value)
 
         if kind == "ping6_iface":
             return self._ping6_output_interface(value)

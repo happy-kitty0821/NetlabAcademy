@@ -578,17 +578,49 @@ class ICMPv6Message:
 
 
 @dataclass(frozen=True)
+class OSPFv3Hello:
+    """
+    An OSPFv3 Hello packet (IPv6 next header 89), sent every hello interval
+    from the interface's link-local address to FF02::5.
+
+    As in OSPFv2, neighbours only form when area, hello / dead intervals
+    and the stub flag agree.  Unlike OSPFv2 there is no subnet mask, and
+    DR and BDR are the router IDs of those routers (0.0.0.0 for none).
+    ``iface_id`` is the sender's interface ID on this link.
+    """
+
+    router_id: IPv4Address
+    area: int
+    iface_id: int
+    hello: int
+    dead: int
+    priority: int
+    dr: IPv4Address
+    bdr: IPv4Address
+    neighbors: tuple = ()
+    stub: bool = False              # E-bit clear: the area is a stub area
+
+    @property
+    def summary(self) -> str:
+        area = str(IPv4Address(self.area)) if self.area > 255 else str(self.area)
+        dr = f", DR {self.dr}" if int(self.dr) else ""
+        bdr = f", BDR {self.bdr}" if int(self.bdr) else ""
+        return f"Hello from {self.router_id}, area {area}{dr}{bdr}"
+
+
+@dataclass(frozen=True)
 class IPv6Packet:
-    """An IPv6 packet header and payload: ICMPv6, or a traceroute UDP probe."""
+    """An IPv6 packet header and payload: ICMPv6, a traceroute UDP probe or an OSPFv3 hello."""
 
     src: IPv6Address
     dst: IPv6Address
-    next_header: int        # 58 = ICMPv6, 17 = UDP
+    next_header: int        # 58 = ICMPv6, 17 = UDP, 89 = OSPF
     hop_limit: int
-    payload: Optional[Union[ICMPv6Message, UDPProbe]] = None
+    payload: Optional[Union[ICMPv6Message, UDPProbe, OSPFv3Hello]] = None
 
     NEXT_HEADER_ICMPV6: ClassVar[int] = 58
     NEXT_HEADER_UDP: ClassVar[int] = 17
+    NEXT_HEADER_OSPF: ClassVar[int] = 89
 
     @property
     def icmp(self) -> Optional[ICMPv6Message]:
@@ -597,6 +629,10 @@ class IPv6Packet:
     @property
     def udp_probe(self) -> Optional[UDPProbe]:
         return self.payload if isinstance(self.payload, UDPProbe) else None
+
+    @property
+    def ospfv3(self) -> Optional[OSPFv3Hello]:
+        return self.payload if isinstance(self.payload, OSPFv3Hello) else None
 
 
 # ---------------------------------------------------------------------------

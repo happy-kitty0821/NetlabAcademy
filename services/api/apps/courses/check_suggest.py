@@ -118,6 +118,23 @@ class _Lab:
                  V6.fmt(r.next_hop) if r.next_hop is not None else "")
                 for r in stack.routes.routes if r.code == "S"}
 
+    def ospf_routes6(self, device_id: str) -> list[dict[str, str]]:
+        """Installed OSPFv3 routes, as checks._routes gives IPv4 ones: prefix and source."""
+        from simulator_core.l3 import ipv6 as V6
+        sim = self.session.simulation if self.session is not None else None
+        owner = (sim._routers.get(device_id) or sim._switches.get(device_id)) if sim else None
+        stack = getattr(owner, "ipv6", None)
+        if stack is None:
+            return []
+        sources = {"O": "ospf_intra", "OI": "ospf_inter", "OE1": "ospf_external", "OE2": "ospf_external"}
+        seen, out = set(), []
+        for r in stack.routes.routes:
+            prefix = f"{V6.fmt(r.network.network_address)}/{r.network.prefixlen}"
+            if r.code in sources and prefix not in seen:
+                seen.add(prefix)
+                out.append({"prefix": prefix, "source": sources[r.code]})
+        return out
+
     def sections(self, device_id: str) -> list[tuple[str, list[str]]]:
         return lab_checks.config_sections(self.run(device_id, "show running-config"))
 
@@ -330,30 +347,33 @@ def _ping_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], mo
 _OSPF_ROUTES_PER_DEVICE = 4
 
 
-def _ospf(lab: _Lab, device_id: str) -> list:
-    """The device's running OSPF processes in a started lab."""
+def _ospf(lab: _Lab, device_id: str, ipv6: bool = False) -> list:
+    """The device's running OSPF (or OSPFv3) processes in a started lab."""
     if lab.session is None or device_id not in lab.devices:
         return []
     sim = lab.session.simulation
     owner = sim._routers.get(device_id) or sim._switches.get(device_id)
-    st = owner.__dict__.get("ospf") if owner is not None else None
+    st = owner.__dict__.get("ospfv3" if ipv6 else "ospf") if owner is not None else None
     if st is None:
         return []
     return [st.processes[k] for k in sorted(st.processes) if st.processes[k].router_id is not None]
 
 
-def _ospf_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], models: dict[str, str]):
-    """Adjacencies, router roles, interface settings and OSPF routes of the solution."""
+def _ospf_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], models: dict[str, str],
+                      ipv6: bool = False):
+    """Adjacencies, router roles, interface settings and OSPF (or OSPFv3) routes of the solution."""
     out: list[tuple[str, dict]] = []
+    group = "OSPFv3" if ipv6 else "OSPF"
+    extra = {"ipv6": True} if ipv6 else {}
     back = {t: s for s, t in mapping.items()}
-    rid_owner = {p.router_id: t for t in mapping.values() for p in _ospf(solution, t)}
+    rid_owner = {p.router_id: t for t in mapping.values() for p in _ospf(solution, t, ipv6)}
     for s_id, t_id in mapping.items():
         if models.get(s_id) not in ("router", "switch"):
             continue
-        procs = _ospf(solution, t_id)
+        procs = _ospf(solution, t_id, ipv6)
         if not procs:
             continue
-        before = _ospf(starter, s_id)
+        before = _ospf(starter, s_id, ipv6)
         old_full = {n.rid for p in before for oi in p.ifaces.values()
                     for n in oi.neighbors.values() if n.state == "FULL"}
         for p in procs:
@@ -362,26 +382,27 @@ def _ospf_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], mo
                     other = back.get(rid_owner.get(n.rid))
                     if n.state != "FULL" or other is None or other <= s_id or n.rid in old_full:
                         continue
-                    out.append(("OSPF", {"kind": "ospf_neighbor", "device": s_id, "neighbor": other,
-                                         "interface": lab_checks.iface_name(oi.name), "state": "full",
-                                         "points": 2}))
+                    out.append((group, {"kind": "ospf_neighbor", "device": s_id, "neighbor": other,
+                                        "interface": lab_checks.iface_name(oi.name), "state": "full",
+                                        "points": 2, **extra}))
         p = procs[0]
-        check = {"kind": "ospf_router", "device": s_id}
+        check = {"kind": "ospf_router", "device": s_id, **extra}
         if p.router_id_cfg is not None:
             check["router_id"] = str(p.router_id_cfg)
         if p.is_abr:
             check["abr"] = "yes"
         if p.is_asbr:
             check["asbr"] = "yes"
-        if len(check) > 2:
-            out.append(("OSPF", check))
+        if len(check) > 2 + len(extra):
+            out.append((group, check))
         st = solution.session.simulation
         owner = st._routers.get(t_id) or st._switches.get(t_id)
-        cfgs = owner.__dict__["ospf"].iface_cfg
+        cfgs = owner.__dict__[group.lower()].iface_cfg
         for proc in procs:
             for name, oi in sorted(proc.ifaces.items()):
                 cfg = cfgs.get(name)
-                check = {"kind": "ospf_interface", "device": s_id, "interface": lab_checks.iface_name(name)}
+                check = {"kind": "ospf_interface", "device": s_id, "interface": lab_checks.iface_name(name),
+                         **extra}
                 if oi.passive and oi.kind != "LOOPBACK":
                     check["passive"] = "yes"
                 if cfg is not None and cfg.cost is not None:
@@ -390,12 +411,16 @@ def _ospf_suggestions(starter: _Lab, solution: _Lab, mapping: dict[str, str], mo
                     check["network"] = "point-to-point"
                 if cfg is not None and cfg.priority != 1 and oi.state in ("DR", "BDR", "DROTHER"):
                     check["role"] = oi.state
-                if len(check) > 3:
-                    out.append(("OSPF", check))
-        old_routes = {r["prefix"] for r in lab_checks._routes(starter.run(s_id, "show ip route"))
-                      if r["source"].startswith("ospf")}
+                if len(check) > 3 + len(extra):
+                    out.append((group, check))
+        if ipv6:
+            old, new = starter.ospf_routes6(s_id), solution.ospf_routes6(t_id)
+        else:
+            old = lab_checks._routes(starter.run(s_id, "show ip route"))
+            new = lab_checks._routes(solution.run(t_id, "show ip route"))
+        old_routes = {r["prefix"] for r in old if r["source"].startswith("ospf")}
         added = 0
-        for r in lab_checks._routes(solution.run(t_id, "show ip route")):
+        for r in new:
             if (not r["source"].startswith("ospf") or r["prefix"] in old_routes
                     or added >= _OSPF_ROUTES_PER_DEVICE):
                 continue
@@ -597,6 +622,10 @@ def suggest(starter_canvas: dict | None, solution_canvas: dict | None,
     try:
         raw += _ospf_suggestions(starter, solution, mapping, models)
     except Exception:  # suggestions are a convenience: never fail them on OSPF
+        pass
+    try:
+        raw += _ospf_suggestions(starter, solution, mapping, models, ipv6=True)
+    except Exception:  # nor on OSPFv3
         pass
     try:
         raw += _acl_suggestions(starter, solution, mapping, models)

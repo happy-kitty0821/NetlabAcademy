@@ -287,7 +287,7 @@ class Simulation:
 
     def run_ospf(self, exchange: bool = True) -> None:
         """
-        OSPF on lab time (l3/ospf.py): hellos due since the last run, dead
+        OSPF and OSPFv3 on lab time (l3/ospf.py, l3/ospfv3.py): hellos due since the last run, dead
         and wait timers, DR elections, then SPF and routes.  Without
         *exchange* (a configuration or link change) no hellos are sent:
         interfaces, adjacencies on interfaces that went down and routes
@@ -297,8 +297,9 @@ class Simulation:
             return
         self._in_ospf = True
         try:
-            from simulator_core.l3 import ospf
+            from simulator_core.l3 import ospf, ospfv3
             ospf.run(self, exchange=exchange)
+            ospfv3.run(self, exchange=exchange)
         finally:
             self._in_ospf = False
 

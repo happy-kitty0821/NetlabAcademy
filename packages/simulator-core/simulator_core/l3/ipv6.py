@@ -21,7 +21,8 @@ IPv6 on routers and PCs, beside IPv4 (which it does not touch):
 - routing (routers and multilayer switches with "ipv6 unicast-routing"):
   connected and local routes, static routes ("ipv6 route", recursive or
   through an exit interface, with administrative distance for floating
-  routes), hop limit, and ICMPv6 time exceeded / destination unreachable;
+  routes), OSPFv3 routes (l3/ospfv3.py, distance 110), hop limit, and
+  ICMPv6 time exceeded / destination unreachable;
 - echo (ping) and traceroute probes (l3/traceroute6.py).
 
 A multilayer switch runs IPv6 on its SVIs and routed ports: the switch
@@ -42,7 +43,8 @@ from typing import TYPE_CHECKING, Optional
 
 from simulator_core.addresses import MACAddress
 from simulator_core.events import FrameTransmit
-from simulator_core.frames import EthernetFrame, ICMPv6Message, IPv6Packet, RAPrefix, UDPProbe
+from simulator_core.frames import (EthernetFrame, ICMPv6Message, IPv6Packet, OSPFv3Hello, RAPrefix,
+                                   UDPProbe)
 from simulator_core.l3 import traceroute6
 from simulator_core.l3.traceroute import BASE_PORT, SOURCE_PORT, TRACERT_IDENTIFIER, ProbeTracker
 from simulator_core.types import InterfaceState
@@ -56,6 +58,8 @@ if TYPE_CHECKING:
 UNSPECIFIED = IPv6Address("::")
 ALL_NODES = IPv6Address("FF02::1")
 ALL_ROUTERS = IPv6Address("FF02::2")
+ALL_SPF_ROUTERS = IPv6Address("FF02::5")      # OSPFv3
+ALL_DR_ROUTERS = IPv6Address("FF02::6")
 LINK_LOCAL_NET = IPv6Network("FE80::/10")
 MULTICAST_NET = IPv6Network("FF00::/8")
 
@@ -198,11 +202,12 @@ def usable(iface: "Interface") -> bool:
 @dataclass(frozen=True)
 class Route6:
     network: IPv6Network
-    code: str                         # "C", "L", "S"
+    code: str                         # "C", "L", "S", "O", "OI", "OE1", "OE2"
     interface: str                    # "Null0" for FF00::/8; "" recursive static
     next_hop: Optional[IPv6Address] = None
     distance: int = 0
     metric: int = 0
+    process: int = 0                  # OSPFv3 process ID (OSPF routes)
 
 
 @dataclass(frozen=True)
@@ -277,6 +282,8 @@ class IPv6Stack:
         self.routes = IPv6RoutingTable()
         #: "ipv6 route" lines, in the order configured
         self.static_routes: list[StaticRoute6] = []
+        #: routes OSPFv3 computed (l3/ospfv3.py); installed when no lower distance has the prefix
+        self.ospf_routes: list[Route6] = []
         #: traceroute probes this device sent and the answers
         self.trace = ProbeTracker()
         #: (interface, address) -> Neighbor
@@ -426,16 +433,25 @@ class IPv6Stack:
         for name in [n for n in self._ra_burst if n not in self._ra_due]:
             del self._ra_burst[name]
 
+    def rebuild_routes(self) -> None:
+        """Re-select static and OSPF routes after OSPFv3 changed its routes."""
+        if not self.is_router:
+            return
+        connected = [r for r in self.routes._routes if r.code in ("C", "L")]
+        self.routes._routes = connected + self._resolved_statics(connected)
+
     def _resolved_statics(self, connected: list[Route6]) -> list[Route6]:
         """
         The static routes that can be used now: through an exit interface
         that is up with IPv6, or to a next hop another route reaches
-        (recursively).  For each prefix only the lowest administrative
-        distance is installed, so a floating static waits behind a better
-        route, and a connected network is never overridden.
+        (recursively), and the OSPF routes.  For each prefix only the
+        lowest administrative distance is installed, so a floating static
+        waits behind a better route, and a connected network is never
+        overridden.
         """
+        ospf = [r for r in self.ospf_routes if self.unicast_routing]
         table = IPv6RoutingTable()
-        table._routes = list(connected)
+        table._routes = list(connected) + ospf
         found: list[Route6] = []
         pending = []
         for s in self.static_routes:
@@ -457,9 +473,9 @@ class IPv6Stack:
                     pending.remove(s)
                     progress = True
         best: dict[IPv6Network, int] = {}
-        for r in connected + found:
+        for r in connected + found + ospf:
             best[r.network] = min(best.get(r.network, 255), r.distance)
-        return [r for r in found if r.distance == best[r.network]]
+        return [r for r in found + ospf if r.distance == best[r.network]]
 
     def resolve(self, route: Route6, depth: int = 0) -> Optional[tuple[str, Optional[IPv6Address]]]:
         """(egress interface, next hop or None for on-link) of an installed route."""
@@ -609,7 +625,7 @@ class IPv6Stack:
         mine = own_addresses(iface)
         groups = {ALL_NODES} | {solicited_node(a) for a in mine}
         if self.is_router and self.unicast_routing:
-            groups.add(ALL_ROUTERS)
+            groups |= {ALL_ROUTERS, ALL_SPF_ROUTERS, ALL_DR_ROUTERS}
         if pkt.dst in mine or pkt.dst in groups:
             self._local(name, iface, frame, pkt, time)
             return
@@ -628,6 +644,10 @@ class IPv6Stack:
         """A packet for this device."""
         if pkt.icmp is not None:
             self._icmp_in(name, iface, frame, pkt, pkt.icmp, time)
+        elif pkt.ospfv3 is not None:
+            if is_link_local(pkt.src):
+                from simulator_core.l3 import ospfv3
+                ospfv3.receive(self._sim, self.owner, name, pkt.src, pkt.ospfv3)
         elif pkt.udp_probe is not None and pkt.dst not in MULTICAST_NET:
             # A traceroute probe: no service on that port, so the trace has
             # arrived (the answer comes from the address probed).
@@ -909,6 +929,8 @@ def describe(pkt: IPv6Packet) -> tuple[str, str]:
     probe = pkt.udp_probe
     if probe is not None:
         return "UDP", f"traceroute probe {route} port {probe.dst_port} hlim={pkt.hop_limit}"
+    if pkt.ospfv3 is not None:
+        return "OSPFv3", f"{pkt.ospfv3.summary} {route}"
     m = pkt.icmp
     if m is None:
         return "IPv6", route
@@ -965,6 +987,12 @@ def packet_to_dict(pkt: IPv6Packet) -> dict:
     }
     if probe is not None:
         d["udp"] = {"src_port": probe.src_port, "dst_port": probe.dst_port}
+    h = pkt.ospfv3
+    if h is not None:
+        d["ospfv3"] = {"router_id": str(h.router_id), "area": h.area, "iface_id": h.iface_id,
+                       "hello": h.hello, "dead": h.dead, "priority": h.priority,
+                       "dr": str(h.dr), "bdr": str(h.bdr),
+                       "neighbors": [str(n) for n in h.neighbors], "stub": h.stub}
     return d
 
 
@@ -984,6 +1012,14 @@ def packet_from_dict(d: dict) -> IPv6Packet:
     payload = icmp
     if d.get("udp"):
         payload = UDPProbe(src_port=d["udp"]["src_port"], dst_port=d["udp"]["dst_port"])
+    if d.get("ospfv3"):
+        from ipaddress import IPv4Address
+        h = d["ospfv3"]
+        payload = OSPFv3Hello(
+            router_id=IPv4Address(h["router_id"]), area=h["area"], iface_id=h["iface_id"],
+            hello=h["hello"], dead=h["dead"], priority=h["priority"], dr=IPv4Address(h["dr"]),
+            bdr=IPv4Address(h["bdr"]), neighbors=tuple(IPv4Address(n) for n in h["neighbors"]),
+            stub=h["stub"])
     return IPv6Packet(src=IPv6Address(d["src"]), dst=IPv6Address(d["dst"]),
                       next_header=d["next_header"], hop_limit=d["hop_limit"], payload=payload)
 

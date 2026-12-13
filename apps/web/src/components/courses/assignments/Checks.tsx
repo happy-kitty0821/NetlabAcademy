@@ -359,6 +359,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     port: check?.port ? String(check.port) : "",
     global_ip: check?.global_ip ?? "",
     eui64: check?.eui64 ? "yes" : "",
+    ospf6: check?.ipv6 ? "yes" : "",
     label: check?.label ?? "",
     hint: check?.hint ?? "",
     group: check?.group ?? "",
@@ -405,7 +406,12 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     route: { prefix: t("prefix"), source: form.source as AssignmentCheck["source"], next_hop: t("next_hop") },
     neighbor: { neighbor, interface: t("interface") },
     stp_root: { vlan: num("vlan") },
-    ospf_neighbor: { neighbor, interface: t("interface"), state: form.state as AssignmentCheck["state"] },
+    ospf_neighbor: {
+      neighbor,
+      interface: t("interface"),
+      state: form.state as AssignmentCheck["state"],
+      ipv6: form.ospf6 === "yes",
+    },
     ospf_interface: {
       interface: t("interface"),
       area: t("area"),
@@ -413,11 +419,13 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       role: form.role as AssignmentCheck["role"],
       passive: form.passive as AssignmentCheck["passive"],
       network: form.network as AssignmentCheck["network"],
+      ipv6: form.ospf6 === "yes",
     },
     ospf_router: {
       router_id: t("router_id"),
       abr: form.abr as AssignmentCheck["abr"],
       asbr: form.asbr as AssignmentCheck["asbr"],
+      ipv6: form.ospf6 === "yes",
     },
     acl: {
       interface: t("interface"),
@@ -634,8 +642,8 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                 <option value="static">Static</option>
                 <option value="ospf">OSPF (any type)</option>
                 <option value="ospf_intra">OSPF intra-area (O)</option>
-                <option value="ospf_inter">OSPF inter-area (O IA)</option>
-                <option value="ospf_external">OSPF external (O E1/E2)</option>
+                <option value="ospf_inter">OSPF inter-area (O IA, IPv6 OI)</option>
+                <option value="ospf_external">OSPF external (O E1/E2, IPv6 OE1/OE2)</option>
               </select>
             </Field>
             {!absent && (
@@ -656,6 +664,17 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
             </Field>
             <Field label="On the port" optional>
               <input value={form.interface} onChange={set("interface")} placeholder="Gi0/1" className={mono} />
+            </Field>
+          </div>
+        )}
+
+        {kind.startsWith("ospf_") && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="OSPF version">
+              <select value={form.ospf6} onChange={set("ospf6")} className={FIELD}>
+                <option value="">OSPFv2 (IPv4)</option>
+                <option value="yes">OSPFv3 (IPv6)</option>
+              </select>
             </Field>
           </div>
         )}
