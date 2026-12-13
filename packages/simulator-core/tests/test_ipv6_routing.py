@@ -373,3 +373,15 @@ def test_probes_and_errors_round_trip_through_the_trace():
     assert any(t.startswith("time exceeded (hop limit)") for t in texts)
     assert any(t.startswith("destination unreachable (port)") for t in texts)
     assert IPv6Network("2001:db8:3::/64") in {r.network for r in statics(sim, "r1")}
+
+
+def test_show_ip_route_prints_the_whole_codes_legend_without_ospf():
+    from tests.test_ospf import build, conf as conf4
+    sim = build(["r1"], [], l3_switches=["ml"])
+    conf4(sim, "r1", "interface gi0/0", "ip address 10.0.12.1 255.255.255.0", "no shutdown", ok=False)
+    conf4(sim, "ml", "ip routing", ok=False)
+    for dev in ("r1", "ml"):
+        out = show(sim, dev, "show ip route")
+        assert out.startswith("Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n"
+                              "       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area \n"), dev
+        assert "       + - replicated route, % - next hop override\n\nGateway of last resort is not set" in out, dev
