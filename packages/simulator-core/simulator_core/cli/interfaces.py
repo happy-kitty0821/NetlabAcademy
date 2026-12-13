@@ -121,8 +121,9 @@ class InterfaceCommands:
 
     def _cmd_no_interface(self, tokens: list[str]) -> str:
         """
-        ``no interface g0/0.10``: delete a router subinterface, with its
-        address and settings.  Physical ports can't be deleted.
+        ``no interface g0/0.10`` / ``loopback 0`` / ``vlan 10``: delete a
+        subinterface, loopback or SVI, with its address and settings.
+        Physical ports can't be deleted.
         """
         # tokens: ['no', 'interface', <name...>]
         if len(tokens) < 3:
@@ -136,14 +137,13 @@ class InterfaceCommands:
             return f"% Ambiguous interface: {typed!r}\n  Matches: {', '.join(matches)}"
         if not matches:
             parsed = _split_iface_name(typed)
-            if parsed and "." in parsed[1]:
-                return ""          # IOS: deleting a subinterface that isn't there is silent
+            word = typed.lower().rstrip("0123456789")
+            if ((parsed and "." in parsed[1])
+                    or (len(word) >= 2 and ("loopback".startswith(word) or "vlan".startswith(word)))):
+                return ""          # IOS: deleting one that isn't there is silent
             return f"% Invalid interface name: {typed!r}"
         iface = device.interfaces[matches[0]]
-        if iface.is_svi or iface.is_loopback:
-            # Not modelled: loopbacks and SVIs are removed by hand, setting by setting.
-            return _invalid_at(" ".join(tokens[:3]), tokens[2])
-        if not iface.is_subinterface:
+        if not (iface.is_subinterface or iface.is_loopback or iface.is_svi):
             return "% Physical interfaces cannot be removed."
         self._stop_dhcp_client(iface)
         del device.interfaces[iface.name]

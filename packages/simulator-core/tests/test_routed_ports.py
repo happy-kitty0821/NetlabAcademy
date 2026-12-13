@@ -221,3 +221,24 @@ def test_an_internal_vlan_cannot_be_created(sim):
     outs = config(sim, "core", "vlan 1006")
     assert outs[1] == "% Failed to create VLANs 1006\nVLAN(s) not available in Port Manager."
     assert 1006 not in sim.get_switch("core").vlans
+
+
+def test_no_interface_vlan_deletes_the_svi():
+    sim = build()
+    assert ping(sim, "pc2", "10.0.20.1").startswith("Success rate is 100")
+    s = cli(sim, "core")
+    s.execute("configure terminal")
+    s.execute("interface vlan 20")
+    assert s.execute("no interface vlan 20") == ""
+    assert s.prompt() == "CORE(config)#"
+    s.execute("end")
+    sim.run()
+    core = sim.topology.devices["core"]
+    assert "Vlan20" not in core.interfaces and "Vlan10" in core.interfaces
+    assert "10.0.20.0/24" not in s.execute("show ip route")
+    assert "interface Vlan20" not in s.execute("show running-config")
+    assert ping(sim, "pc2", "10.0.20.1").startswith("Success rate is 0")
+    assert config(sim, "core", "no interface vlan 99")[1] == ""     # not there: silent
+    # Made again, it routes again.
+    config(sim, "core", "interface vlan 20", "ip address 10.0.20.1 255.255.255.0", "no shutdown")
+    assert ping(sim, "pc2", "10.0.20.1").startswith("Success rate is 100")
