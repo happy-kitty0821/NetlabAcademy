@@ -225,11 +225,21 @@ class L3Switching:
             from simulator_core.l3 import dns_client
             dns_client.resolver(self).receive(pkt.dns)
             return
+        if pkt.tcp is not None or pkt.ntp is not None:
+            from simulator_core.l3 import ntp, tcp
+            if pkt.tcp is not None:
+                tcp.receive(self._sim, self, pkt)
+            else:
+                ntp.receive(self._sim, self, pkt)
+            return
         icmp = pkt.icmp
         if icmp is None:
             return
         if icmp.is_error:
             self.trace.on_icmp(pkt, time)
+            if "tcp" in self.__dict__:
+                from simulator_core.l3 import tcp
+                tcp.on_icmp_error(self, pkt)
         elif icmp.type == ICMPMessage.ECHO_REQUEST:
             self._mgmt_send(IPv4Packet(
                 src=pkt.dst, dst=pkt.src, protocol=IPv4Packet.PROTOCOL_ICMP, ttl=255,

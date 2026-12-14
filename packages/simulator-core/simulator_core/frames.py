@@ -512,10 +512,62 @@ class GLBPMessage:
 FHRP_MESSAGES = (HSRPMessage, VRRPMessage, GLBPMessage)
 
 
+# ---------------------------------------------------------------------------
+# TCP (l3/tcp.py) and NTP (l3/ntp.py)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class TCPSegment:
+    """
+    A TCP segment of a Telnet or SSH connection (l3/tcp.py).  The simulator
+    has no byte stream: the handshake (SYN, SYN-ACK, ACK), one data segment
+    and its ACK per command line, and the close (FIN, RST) travel through
+    the network, so routing, ACLs and NAT apply to them.  ``app`` names
+    what the connection carries ("ssh", "telnet") for the packet trace;
+    ``data`` describes a data segment ("SSH-2.0 key exchange", "command").
+    No real cryptography is involved.
+    """
+
+    src_port: int
+    dst_port: int
+    flags: str                      # "SYN", "SYN-ACK", "ACK", "PSH", "FIN", "RST"
+    app: str = ""
+    data: str = ""
+    seq: int = 0                    # the client's initial sequence number on a SYN
+
+    @property
+    def summary(self) -> str:
+        if self.data:
+            label = {"ssh": "SSH", "telnet": "Telnet"}.get(self.app, "TCP")
+            return f"{label} {self.data}, port {self.src_port} → {self.dst_port}"
+        return f"TCP {self.src_port} → {self.dst_port} [{self.flags}]"
+
+
+@dataclass(frozen=True)
+class NTPMessage:
+    """
+    An NTP packet (UDP 123): a client request or a server reply.
+    ``transmit`` is the sender's clock (UTC seconds since 1900) and
+    ``stratum`` its stratum (16 = not synchronized).  ``ref_id`` is the
+    reference the server is synchronized to (its own address for a master:
+    ".LOCL." on IOS).
+    """
+
+    mode: str                       # "client" or "server"
+    stratum: int
+    transmit: float
+    ref_id: str = ""
+
+    @property
+    def summary(self) -> str:
+        return f"NTP {self.mode.capitalize()}, stratum {self.stratum}"
+
+
 # Type alias for payloads carried inside an IPv4 packet.  DHCP, DNS and
 # syslog messages each stand for a UDP datagram carrying them.
 IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe,
-                    VoiceMessage, SipMessage, OSPFHello, HSRPMessage, VRRPMessage, GLBPMessage]
+                    VoiceMessage, SipMessage, OSPFHello, HSRPMessage, VRRPMessage, GLBPMessage,
+                    TCPSegment, NTPMessage]
 
 
 @dataclass(frozen=True)
@@ -590,6 +642,16 @@ class IPv4Packet:
     def fhrp(self):
         """The HSRP, VRRP or GLBP message this packet carries, if any."""
         return self.payload if isinstance(self.payload, FHRP_MESSAGES) else None
+
+    @property
+    def tcp(self) -> Optional[TCPSegment]:
+        """The Telnet / SSH segment this packet carries, if any."""
+        return self.payload if isinstance(self.payload, TCPSegment) else None
+
+    @property
+    def ntp(self) -> Optional[NTPMessage]:
+        """The NTP message this packet carries, if any."""
+        return self.payload if isinstance(self.payload, NTPMessage) else None
 
     @property
     def icmp(self) -> Optional[ICMPMessage]:

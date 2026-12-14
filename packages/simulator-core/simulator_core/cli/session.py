@@ -49,6 +49,8 @@ from simulator_core.cli.names import NameCommands
 from simulator_core.cli.ospf import OspfCommands
 from simulator_core.cli.ospfv3 import Ospfv3Commands
 from simulator_core.cli.raguard import RaGuardCommands
+from simulator_core.cli.remote import RemoteCommands, host_cmds as _remote_host_cmds
+from simulator_core.cli.ntp import NtpCommands
 from simulator_core.cli.fhrp import FhrpCommands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
@@ -120,6 +122,8 @@ def _format_pipe_help(items) -> str:
 
 @dataclass
 class CLISession(
+    RemoteCommands,
+    NtpCommands,
     CommandTrees,
     BootCommands,
     SystemCommands,
@@ -193,6 +197,20 @@ class CLISession(
     history: list[str] = field(default_factory=list)
     # Interfaces selected by 'interface range'; empty for a single interface.
     current_range: list[str] = field(default_factory=list)
+    # The terminal line this session runs on: ("con", 0), or ("vty", n) for
+    # a Telnet / SSH login (cli/remote.py); "transport" is "telnet" / "ssh".
+    line: tuple = ("con", 0)
+    transport: str = ""
+    # A Telnet / SSH session opened from here: every line goes to it.
+    remote: Optional["CLISession"] = None
+    _remote_conn: object = None
+    _remote_label: str = ""
+    _depth: int = 0
+    # On a vty session: the server end of its connection, and whether it ended.
+    _vty_key: Optional[tuple] = None
+    _peer_address: str = ""
+    _ssh_local: bool = True
+    _closed: bool = False
     # Console output produced without a command (a boot that finished on
     # its own), printed by the next drain_console.
     _console_backlog: list[str] = field(default_factory=list)
@@ -226,9 +244,13 @@ class CLISession(
     @property
     def input_hidden(self) -> bool:
         """True while the terminal must not echo what the user types."""
+        if self.remote is not None:
+            return self.remote.input_hidden
         return self.pending_input in ("login_pw", "enable_pw")
 
     def prompt(self) -> str:
+        if self.remote is not None:
+            return self.remote.prompt()
         if self.boot_loader is not None:
             return self._loader_prompt()
         pending_prompts = {
@@ -242,6 +264,9 @@ class CLISession(
             "ospf_clear": "Reset ALL OSPF processes? [no]: ",
             "ospfv3_clear": "Reset ALL OSPF processes? [no]: ",
             "ping6_iface": "Output Interface: ",
+            "rsa_modulus": "How many bits in the modulus [512]: ",
+            "rsa_replace": "% Do you really want to replace them? [yes/no]: ",
+            "rsa_zeroize": "% Do you really want to remove these keys? [yes/no]: ",
         }
         if self.pending_input in pending_prompts:
             return pending_prompts[self.pending_input]
@@ -282,6 +307,9 @@ class CLISession(
         Invalid-input errors are rendered IOS-style here, at the outermost
         call, with the caret aligned to the prompt the user typed at.
         """
+        if self.remote is not None:
+            # A Telnet / SSH session is open: the line is for the remote device.
+            return self._remote_execute(raw)
         device = self.simulation.topology.devices.get(self.device_id)
         if device is not None and getattr(device, "is_cloud", False):
             return "% The Internet cloud has no console: it is the ISP and the hosts beyond it."
@@ -395,6 +423,8 @@ class CLISession(
         if output.startswith("% Invalid input") and self._is_host():
             fallback = self._phone_fallback if self._is_phone() else self._host_fallback
             output = fallback(tokens) or output
+        elif output.startswith("% Invalid input"):
+            output = self._maybe_telnet(tokens) or output   # "R1# 10.1.1.2" (cli/remote.py)
 
         # IOS: a command that is not valid in a sub-mode (interface, VLAN,
         # line) but is a valid global-configuration command runs in global
@@ -474,12 +504,16 @@ class CLISession(
         """
         Tab-complete *partial*: ``(line, word_done)``.
 
+        With a Telnet / SSH session open, the remote device completes it.
+
         Keywords complete as before.  After ``interface`` / ``interfaces``
         (and in an ``interface range`` list) the last word also completes as
         an interface name, as on IOS: ``gi`` → ``GigabitEthernet`` (the word
         is not done: the number follows with no space), ``fa0/1`` →
         ``FastEthernet0/1``, ``r`` → ``range``.
         """
+        if self.remote is not None:
+            return self.remote.complete_line(partial)
         keyword = self._complete_keywords(partial)
         if not partial.strip() or partial.endswith(" "):
             return keyword, True
@@ -651,6 +685,7 @@ class CLISession(
             Cmd("ping", "Send ICMP echo requests",
                 args_hint="<address | name> [-n <count>]",
                 handler=lambda s, t: s._cmd_ping(t)),
+            *_remote_host_cmds(),
             tracert_cmd(),
         ]
 
@@ -940,17 +975,28 @@ class CLISession(
             self.pending_input = "enable_pw"
             self._attempts = 0
             return ""
-        if self.mode == CLIMode.USER_EXEC and config is not None and self._line_requires_login():
-            # IOS: with a line login but no enable password, enable is refused
+        if self.mode == CLIMode.USER_EXEC and config is not None and (
+                self._line_requires_login() or self.line[0] == "vty"):
+            # IOS: with a line login (and always on a vty) but no enable
+            # password, enable is refused
             return "% No password set"
         self.mode = CLIMode.PRIV_EXEC
         return ""
 
-    def _line_requires_login(self) -> bool:
+    def _line_config(self):
+        """The LineConfig of the line this session runs on (console or vty)."""
         config = self._get_config()
         if config is None:
+            return None
+        if self.line[0] == "vty":
+            return next((v for v in config.vty_lines if v.line_num == self.line[1]),
+                        config.console_line)
+        return config.console_line
+
+    def _line_requires_login(self) -> bool:
+        con = self._line_config()
+        if con is None:
             return False
-        con = config.console_line
         return bool(con.login_local or (con.login and con.password_hash))
 
     def _banner(self) -> str:
@@ -973,14 +1019,14 @@ class CLISession(
         self.current_range = []
         self._attempts = 0
         out = self._banner()
-        config = self._get_config()
-        if config is not None and config.console_line.login_local:
+        con = self._line_config()
+        if con is not None and con.login_local:
             self.pending_input = "login_user"
             return out + "\nUser Access Verification\n"
-        if config is not None and config.console_line.login and config.console_line.password_hash:
+        if con is not None and con.login and con.password_hash:
             self.pending_input = "login_pw"
             return out + "\nUser Access Verification\n"
-        if config is not None and config.console_line.privilege >= 15:
+        if con is not None and con.privilege >= 15:
             # "privilege level 15" on the console without login: straight to Router#.
             self.mode = CLIMode.PRIV_EXEC
         return out.rstrip("\n")
@@ -995,6 +1041,10 @@ class CLISession(
                                       "Configured from console by console")
 
     def _logout(self) -> str:
+        if self.line[0] == "vty":
+            # A Telnet / SSH session ends: the client prints the close.
+            self._closed = True
+            return ""
         device = self.simulation.topology.devices.get(self.device_id)
         hostname = device.hostname if device else self.device_id
         self.mode = CLIMode.USER_EXEC
@@ -1018,6 +1068,9 @@ class CLISession(
 
         if kind == "ping6_iface":
             return self._ping6_output_interface(value)
+
+        if kind in ("rsa_modulus", "rsa_replace", "rsa_zeroize"):
+            return self._rsa_pending(kind, value)
 
         if kind == "conf_source":
             self.pending_input = None
@@ -1048,7 +1101,7 @@ class CLISession(
             return ""
 
         if kind == "login_pw":
-            con = config.console_line if config is not None else None
+            con = self._line_config()
             ok = False
             privilege = con.privilege if con is not None else 1
             if con is not None and con.login_local:
@@ -1056,14 +1109,25 @@ class CLISession(
                 ok = user is not None and user.check_password(value)
                 if ok:
                     privilege = user.privilege
+            elif self.transport == "ssh":
+                ok = False          # SSH needs a username: login local (or AAA)
             elif con is not None:
                 ok = con.check_password(value)
             if ok:
                 self.pending_input = None
                 self._attempts = 0
                 self.mode = CLIMode.PRIV_EXEC if privilege >= 15 else CLIMode.USER_EXEC
+                if self.line[0] == "vty":
+                    self._vty_login_ok(self._login_user or "")
+                    return config.banner_exec if config is not None and config.banner_exec else ""
                 return ""
             self._attempts += 1
+            if self.line[0] == "vty":
+                self._vty_login_failed()
+                if self.transport == "ssh":
+                    if self._attempts >= max(1, config.ssh_retries):
+                        return "% Authentication failed." + self._logout()
+                    return ""
             if self._attempts >= 3:
                 return "% Bad passwords\n" + self._logout()
             if con is not None and con.login_local:

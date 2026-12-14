@@ -41,6 +41,7 @@ from simulator_core.events import (
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
     OSPFHello, SipMessage, UDPProbe, VoiceMessage, HSRPMessage, VRRPMessage, GLBPMessage,
+    TCPSegment, NTPMessage,
 )
 from simulator_core.l3 import fhrp as _fhrp
 
@@ -231,6 +232,26 @@ def _ospf_from_dict(d: dict[str, Any]) -> OSPFHello:
                      auth_key=d.get("auth_key", ""), key_id=d.get("key_id", 0))
 
 
+def _tcp_to_dict(m: TCPSegment) -> dict[str, Any]:
+    return {"src_port": m.src_port, "dst_port": m.dst_port, "flags": m.flags,
+            "app": m.app, "data": m.data, "seq": m.seq, "summary": m.summary}
+
+
+def _tcp_from_dict(d: dict[str, Any]) -> TCPSegment:
+    return TCPSegment(src_port=d["src_port"], dst_port=d["dst_port"], flags=d["flags"],
+                      app=d.get("app", ""), data=d.get("data", ""), seq=d.get("seq", 0))
+
+
+def _ntp_to_dict(m: NTPMessage) -> dict[str, Any]:
+    return {"mode": m.mode, "stratum": m.stratum, "transmit": m.transmit,
+            "ref_id": m.ref_id, "summary": m.summary}
+
+
+def _ntp_from_dict(d: dict[str, Any]) -> NTPMessage:
+    return NTPMessage(mode=d["mode"], stratum=d["stratum"], transmit=d["transmit"],
+                      ref_id=d.get("ref_id", ""))
+
+
 # payload_type → (payload class, to_dict, from_dict); ICMP is the default.
 _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "dhcp": (DHCPMessage, _dhcp_to_dict, _dhcp_from_dict),
@@ -243,6 +264,8 @@ _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "hsrp": (HSRPMessage, _fhrp.message_to_dict, _fhrp.message_from_dict),
     "vrrp": (VRRPMessage, _fhrp.message_to_dict, _fhrp.message_from_dict),
     "glbp": (GLBPMessage, _fhrp.message_to_dict, _fhrp.message_from_dict),
+    "tcp": (TCPSegment, _tcp_to_dict, _tcp_from_dict),
+    "ntp": (NTPMessage, _ntp_to_dict, _ntp_from_dict),
 }
 
 

@@ -74,10 +74,14 @@ class LogEntry:
     message: str
     # IOS message mnemonic (e.g. "UPDOWN"); defaults to the severity name.
     mnemonic: str = ""
+    # The device clock when it was logged ("*Mar  1 00:02:13.412:", l3/ntp.py);
+    # empty with "no service timestamps log".
+    stamp: str = ""
 
     def __str__(self) -> str:
         mnemonic = self.mnemonic or self.severity.name
-        return f"*tick {self.tick}: %{self.facility}-{self.severity.value}-{mnemonic}: {self.message}"
+        prefix = f"{self.stamp} " if self.stamp else ""
+        return f"{prefix}%{self.facility}-{self.severity.value}-{mnemonic}: {self.message}"
 
 
 # ---------------------------------------------------------------------------
@@ -184,6 +188,7 @@ class LineConfig:
     logging_synchronous: bool = False
     motd: bool = True
     privilege: int = 1
+    access_class_in: str = ""       # "access-class <acl> in" (vty lines)
 
     def set_password(self, password: str) -> None:
         self.password_hash = hashlib.sha256(password.encode()).hexdigest()
@@ -296,6 +301,25 @@ class DeviceConfig:
     name_servers: list[str] = field(default_factory=list)    # "ip name-server"
     ip_default_gateway: str = ""    # L2 switch management default gateway
     ip_routing: bool = False        # multilayer switch: "ip routing" (routers always route)
+
+    # ── SSH and remote access (cli/remote.py, l3/remote.py) ──────────────────
+    # The RSA key pair is simulated: a modulus size and a label, no
+    # cryptography.  Like IOS it is not shown in the running-config; it is
+    # kept with the saved configuration (write memory) and the lab.
+    rsa_modulus: Optional[int] = None
+    rsa_created: Optional[float] = None     # device clock when generated (UTC seconds)
+    ssh_version: int = 0            # 0: not set (SSH 1.99); 1 or 2: "ip ssh version N"
+    ssh_timeout: int = 120          # "ip ssh time-out"
+    ssh_retries: int = 3            # "ip ssh authentication-retries"
+    # "login block-for <s> attempts <n> within <s>"
+    login_block: Optional[tuple[int, int, int]] = None
+    password_min_length: int = 0    # "security passwords min-length"
+
+    # ── Clock and NTP (cli/ntp.py, l3/ntp.py) ────────────────────────────────
+    clock_timezone: Optional[tuple[str, int, int]] = None   # (name, hours, minutes)
+    ntp_master: Optional[int] = None                        # stratum
+    ntp_servers: list[tuple[str, bool]] = field(default_factory=list)   # (address, prefer)
+    ntp_source: str = ""                                    # interface name
     hostname_override: str = ""    # set by 'hostname' command
 
     # Set when the student leaves configuration mode; cleared by saving
@@ -347,11 +371,12 @@ class DeviceConfig:
         return user is not None and user.check_password(password)
 
     def add_log(self, tick: int, severity: LogSeverity,
-                facility: str, message: str, mnemonic: str = "") -> None:
+                facility: str, message: str, mnemonic: str = "", stamp: str = "") -> None:
         """Add a log entry to the buffer if severity meets the threshold."""
         if severity.value <= self.logging_buffered_level.value:
             entry = LogEntry(tick=tick, severity=severity,
-                             facility=facility, message=message, mnemonic=mnemonic)
+                             facility=facility, message=message, mnemonic=mnemonic,
+                             stamp=stamp if self.service_timestamps_log else "")
             self.log_buffer.append(entry)
             # Cap buffer size
             if len(self.log_buffer) > self.logging_buffered_size // 100:
@@ -380,6 +405,14 @@ class DeviceConfig:
 
         lines.append("!")
 
+        if self.clock_timezone is not None:
+            name, hours, minutes = self.clock_timezone
+            lines.append(f"clock timezone {name} {hours} {minutes}".rstrip()
+                         if minutes else f"clock timezone {name} {hours}")
+            lines.append("!")
+        if self.password_min_length:
+            lines.append(f"security passwords min-length {self.password_min_length}")
+
         # enable secret / password — IOS shows both when both are set
         if self.enable_secret_hash:
             lines.append(f"enable secret 5 {encode_type5(self.enable_secret_hash)}")
@@ -394,6 +427,10 @@ class DeviceConfig:
             pw_display = f"5 {encode_type5(user.password_hash)}"
             lines.append(f"username {username} privilege {user.privilege} secret {pw_display}")
 
+        if self.login_block is not None:
+            block_for, attempts, within = self.login_block
+            lines.append(f"login block-for {block_for} attempts {attempts} within {within}")
+
         # ip settings
         if self.no_ip_domain_lookup:
             lines.append("no ip domain-lookup")
@@ -407,6 +444,12 @@ class DeviceConfig:
             lines.append("ip routing")
         if self.ip_default_gateway:
             lines.append(f"ip default-gateway {self.ip_default_gateway}")
+        if self.ssh_version:
+            lines.append(f"ip ssh version {self.ssh_version}")
+        if self.ssh_timeout != 120:
+            lines.append(f"ip ssh time-out {self.ssh_timeout}")
+        if self.ssh_retries != 3:
+            lines.append(f"ip ssh authentication-retries {self.ssh_retries}")
 
         # logging
         if not self.logging_enabled:
@@ -442,6 +485,8 @@ class DeviceConfig:
     def _line_body(line: LineConfig) -> list[str]:
         """Line sub-commands in the order IOS prints them."""
         out: list[str] = []
+        if line.access_class_in:
+            out.append(f" access-class {line.access_class_in} in")
         if line.exec_timeout != 600:
             m, s = divmod(line.exec_timeout, 60)
             out.append(f" exec-timeout {m} {s}")

@@ -443,6 +443,14 @@ class Host:
                                            msg.text, self._sim.lab_time)
             return
 
+        if pkt.tcp is not None:
+            # A PC is a Telnet / SSH client only: a SYN for it is refused.
+            from simulator_core.l3 import tcp
+            tcp.receive(self._sim, self, pkt)
+            return
+        if pkt.ntp is not None:
+            return                  # no NTP service on a PC
+
         if pkt.udp_probe is not None:
             # A traceroute probe: no service on that port, so the trace has
             # reached us.
@@ -462,6 +470,9 @@ class Host:
             elif icmp.is_error:
                 echo_prohibited(self._pending_echo, pkt)
                 self.trace.on_icmp(pkt, event.time)
+                if "tcp" in self.__dict__:
+                    from simulator_core.l3 import tcp
+                    tcp.on_icmp_error(self, pkt)
 
     # ------------------------------------------------------------------
     # DHCP client

@@ -118,6 +118,14 @@ def _reset_learned(proto) -> None:
     if raguard is not None:
         # RA guard drop counters restart at boot; policies are configuration.
         raguard.clear_runtime()
+    tcp = proto.__dict__.get("tcp")
+    if tcp is not None:
+        # Telnet / SSH connections and login failures end with a reload.
+        tcp.clear_runtime()
+    ntp = proto.__dict__.get("ntp")
+    if ntp is not None:
+        # The clock restarts unset and NTP synchronises again.
+        ntp.clear_runtime(getattr(proto, "_sim", None))
     fhrp = proto.__dict__.get("fhrp")
     if fhrp is not None:
         # HSRP / VRRP / GLBP states, routers heard and track states are

@@ -709,14 +709,17 @@ class SimulationCLIView(APIView):
             output = cli_session.power_cycle()
         else:
             output = cli_session.execute(command)
+        # With a Telnet / SSH session open, the terminal talks to the remote
+        # device: its mode and prompts (cli/remote.py).
+        active = cli_session.active()
         return Response({
             "output": output,
             # Syslog messages the console prints after the command (e.g.
             # %LINK-3-UPDOWN after "no shutdown").
             "console": cli_session.drain_console(),
             "prompt": cli_session.prompt(),
-            "mode":   cli_session.mode.name.lower(),
-            "awaiting_input": cli_session.pending_input is not None,
+            "mode":   active.mode.name.lower(),
+            "awaiting_input": active.pending_input is not None,
             "input_hidden":   cli_session.input_hidden,
             "boot_window":    cli_session.boot_window,
         })

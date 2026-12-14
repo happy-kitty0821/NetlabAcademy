@@ -34,9 +34,12 @@ export type CheckKind =
   | "nat"
   | "ipv6_address"
   | "ra_guard"
-  | "fhrp";
+  | "fhrp"
+  | "remote_access"
+  | "ntp";
 
 export type FhrpProtocol = "hsrp" | "vrrp" | "glbp";
+export type RemoteProtocol = "ssh" | "telnet";
 
 export type AclProtocol = "ip" | "icmp" | "tcp" | "udp";
 
@@ -67,7 +70,8 @@ export interface AssignmentCheck {
    * ospf_neighbor: present | absent; ospf_interface, ospf_router: match;
    * acl: permit | deny; nat: translated | untranslated; ipv6_address:
    * present | absent; ra_guard: blocks | allows; fhrp: active | standby |
-   * listen (HSRP, GLBP), master | backup (VRRP), avf (GLBP).
+   * listen (HSRP, GLBP), master | backup (VRRP), avf (GLBP); remote_access:
+   * login | refused; ntp: synced | unsynced.
    */
   expect?: string;
   /** Shown to the student when the check fails. */
@@ -123,8 +127,8 @@ export interface AssignmentCheck {
   // acl: the packet the list applied to ``interface`` in ``direction`` is
   // checked against (an ICMP echo, or a new TCP / UDP connection)
   direction?: "in" | "out";
-  /** acl, nat: the packet's protocol; fhrp: hsrp | vrrp | glbp. */
-  protocol?: AclProtocol | FhrpProtocol;
+  /** acl, nat: the packet's protocol; fhrp: hsrp | vrrp | glbp; remote_access: ssh | telnet. */
+  protocol?: AclProtocol | FhrpProtocol | RemoteProtocol;
   src?: string;
   dst?: string;
   port?: number | null;
@@ -138,6 +142,14 @@ export interface AssignmentCheck {
   // optionally its virtual address
   fhrp_group?: number;
   virtual_ip?: string;
+  // remote_access: from ``device``, log in to ``target`` as ``username`` with
+  // ``password`` (a lab value the student configures; never shown in
+  // results), optionally landing at privileged EXEC (yes) or user EXEC (no)
+  username?: string;
+  password?: string;
+  privileged?: "" | "yes" | "no";
+  // ntp: optionally the server the clock must be synchronised to
+  server?: string;
 }
 
 const ROUTE_SOURCE_WORDS: Partial<Record<RouteSource, string>> = {
@@ -298,6 +310,18 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
     case "fhrp":
       return `${name} is ${fhrpRoleText(check)} for ${fhrpName(check)} group ${check.fhrp_group} on ${check.interface}` +
         (check.virtual_ip ? ` (${check.virtual_ip})` : "");
+    case "remote_access": {
+      const proto = check.protocol === "telnet" ? "Telnet" : "SSH";
+      const who = check.username ? ` as ${check.username}` : "";
+      if (check.expect === "refused") return `${name} can't log in to ${check.target} with ${proto}${who}`;
+      const level = check.privileged === "yes" ? " at privileged EXEC (#)"
+        : check.privileged === "no" ? " at user EXEC (>)" : "";
+      return `${name} can log in to ${check.target} with ${proto}${who}${level}`;
+    }
+    case "ntp":
+      return check.expect === "unsynced"
+        ? `${name}'s clock is not synchronised by NTP`
+        : `${name}'s clock is synchronised by NTP${check.server ? ` to ${check.server}` : ""}`;
     case "stp_root":
       return `${name} ${check.expect === "not_root" ? "isn't" : "is"} the spanning-tree root for VLAN ${check.vlan}`;
     case "dhcp":

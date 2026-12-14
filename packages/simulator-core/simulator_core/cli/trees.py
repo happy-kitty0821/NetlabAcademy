@@ -54,11 +54,26 @@ _SWITCH_ONLY_IFACE = frozenset({
 })
 
 
+
+def _service_timestamps(session, tokens: list[str], on: bool) -> str:
+    """[no] service timestamps [log | debug] ...: log lines carry the device clock."""
+    config = session._get_config()
+    if config is None:
+        return ""
+    rest = [t.lower() for t in tokens[(2 if on else 3):]]
+    kind = rest[0] if rest else ""
+    if not kind or "log".startswith(kind):
+        config.service_timestamps_log = on
+    if not kind or "debug".startswith(kind):
+        config.service_timestamps_debug = on
+    return ""
+
 class CommandTrees:
     """The command tree of every CLI mode (user, privileged, global, (mixed into ``CLISession``)."""
 
     def _user_tree(self) -> list[Cmd]:
-        return [
+        from simulator_core.cli.remote import exec_cmds as remote_exec_cmds
+        return remote_exec_cmds() + [
             Cmd("enable",    "Enter privileged EXEC mode",
                 handler=lambda s, t: s._cmd_enable(t)),
             Cmd("ping",      "Send ICMP echo messages",
@@ -91,6 +106,10 @@ class CommandTrees:
 
     def _priv_tree(self) -> list[Cmd]:
         tree = self._priv_tree_base()
+        # Telnet / SSH clients, clear line (cli/remote.py); clock set (cli/ntp.py).
+        from simulator_core.cli import ntp as ntp_cli, remote as remote_cli
+        tree += remote_cli.exec_cmds() + ntp_cli.exec_cmds()
+        self._graft(tree, ("clear",), remote_cli.clear_cmds())
         from simulator_core.cli.acl import acl_clear_cmd
         self._graft(tree, ("clear",), [acl_clear_cmd()])
         self._graft(tree, ("clear", "ip"), [acl_clear_cmd()])
@@ -226,6 +245,13 @@ class CommandTrees:
 
     def _global_tree(self) -> list[Cmd]:
         tree = self._global_tree_common()
+        # SSH, login block-for, security passwords (cli/remote.py); clock, NTP (cli/ntp.py).
+        from simulator_core.cli import ntp as ntp_cli, remote as remote_cli
+        tree += remote_cli.global_cmds(negate=False) + ntp_cli.global_cmds(negate=False)
+        self._graft(tree, ("no",), remote_cli.global_cmds(negate=True)
+                    + ntp_cli.global_cmds(negate=True))
+        self._graft(tree, ("ip",), remote_cli.ip_global_cmds(negate=False))
+        self._graft(tree, ("no", "ip"), remote_cli.ip_global_cmds(negate=True))
         from simulator_core.cli.acl import acl_global_cmds, acl_ip_global_cmd
         tree += acl_global_cmds(negate=False)
         self._graft(tree, ("no",), acl_global_cmds(negate=True))
@@ -399,7 +425,9 @@ class CommandTrees:
                             _source_binding_tree(negate=True),
                         ]),
                     Cmd("service", "Modify use of network based services",
-                        children=[_service_dhcp_cmd(False)]),
+                        children=[_service_dhcp_cmd(False),
+                                  Cmd("timestamps", "Timestamp debug/log messages",
+                                      handler=lambda s, t: _service_timestamps(s, t, False))]),
                     Cmd("hostname", "Reset hostname",
                         handler=lambda s, t: s._cmd_hostname(["hostname", "Router"])),
                     Cmd("enable", "Remove enable password",
@@ -452,7 +480,7 @@ class CommandTrees:
                     Cmd("password-encryption", "Encrypt system passwords",
                         handler=lambda s, t: s._cmd_service_password_encryption(t)),
                     Cmd("timestamps",          "Timestamp debug/log messages",
-                        handler=lambda s, t: ""),
+                        handler=lambda s, t: _service_timestamps(s, t, True)),
                     _service_dhcp_cmd(True),
                 ]),
             Cmd("cdp",        "Configure CDP",
@@ -760,6 +788,13 @@ class CommandTrees:
         ]
 
     def _line_tree(self) -> list[Cmd]:
+        from simulator_core.cli.remote import line_cmds
+        tree = self._line_tree_base()
+        tree += line_cmds(negate=False)
+        self._graft(tree, ("no",), line_cmds(negate=True))
+        return tree
+
+    def _line_tree_base(self) -> list[Cmd]:
         return [
             Cmd("login",          "Enable password checking",
                 handler=lambda s, t: s._cmd_line_login(t)),
@@ -812,6 +847,10 @@ class CommandTrees:
 
     def _show_subcmds(self) -> list[Cmd]:
         cmds = self._show_subcmds_all()
+        # SSH, login, keys (cli/remote.py); clock, NTP (cli/ntp.py).
+        from simulator_core.cli import ntp as ntp_cli, remote as remote_cli
+        cmds = [c for c in cmds if c.keyword != "clock"] + ntp_cli.show_cmds() + remote_cli.show_cmds()
+        self._graft(cmds, ("ip",), remote_cli.show_ip_cmds())
         from simulator_core.cli.acl import acl_show_cmd
         cmds.append(acl_show_cmd())
         self._graft(cmds, ("ip",), [acl_show_cmd()])

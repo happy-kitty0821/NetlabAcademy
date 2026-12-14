@@ -48,7 +48,7 @@ from simulator_core.frames import (
     ICMPMessage,
     IPv4Packet,
 )
-from simulator_core.l3 import dns_client, traceroute
+from simulator_core.l3 import dns_client, ntp, tcp, traceroute
 from simulator_core.l3.dhcp import DHCPServer
 from simulator_core.l3.dhcp_client import RouterDHCPClients
 from simulator_core.l3.telephony import TelephonyService
@@ -441,6 +441,12 @@ class Router:
                         from simulator_core.devices.host import echo_prohibited
                         echo_prohibited(self._pending_echo, pkt)
                         self.trace.on_icmp(pkt, event.time)
+                        if "tcp" in self.__dict__:
+                            tcp.on_icmp_error(self, pkt)
+                elif pkt.tcp is not None:
+                    tcp.receive(self._sim, self, pkt)       # Telnet / SSH (l3/tcp.py)
+                elif pkt.ntp is not None:
+                    ntp.receive(self._sim, self, pkt)       # l3/ntp.py
                 elif pkt.udp_probe is not None:
                     # No service on a traceroute port: the trace has arrived.
                     self._send_routed(traceroute.port_unreachable(pkt))

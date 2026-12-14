@@ -264,6 +264,8 @@ class Simulation:
         self.run_ospf()
         self.run_ipv6()
         self.run_fhrp()
+        self.run_ntp()
+        self.run_tcp()
         self.deliver_syslog()
 
     def _ipv6_stacks(self) -> list:
@@ -309,6 +311,17 @@ class Simulation:
         """HSRP, VRRP and GLBP on lab time (l3/fhrp.py): hellos, elections, failover."""
         from simulator_core.l3 import fhrp
         fhrp.run(self, exchange=exchange)
+
+    def run_ntp(self) -> None:
+        """NTP clients poll their servers on lab time (l3/ntp.py)."""
+        from simulator_core.l3 import ntp
+        ntp.run(self)
+
+    def run_tcp(self) -> None:
+        """Idle Telnet / SSH sessions time out (exec-timeout, l3/tcp.py)."""
+        from simulator_core.l3 import tcp
+        if tcp.expire(self):
+            self.run()
 
     def set_boot_timer(self, device_id: str, seconds: float,
                        on_expiry: Callable[[], None]) -> None:
@@ -487,9 +500,12 @@ class Simulation:
         ))
         if len(self._syslog) > MAX_SYSLOG:
             del self._syslog[: len(self._syslog) - MAX_SYSLOG]
+        from simulator_core.l3 import ntp
+        utc, authoritative = ntp.clock_of(self, device_id)
         try:
             device.config.add_log(
                 self._clock, LogSeverity(severity), facility, message, mnemonic=mnemonic,
+                stamp=ntp.log_stamp(utc, authoritative),
             )
         except (ValueError, AttributeError):
             pass
