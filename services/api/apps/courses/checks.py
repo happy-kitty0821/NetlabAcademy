@@ -47,7 +47,7 @@ from apps.labs.services import simulation_adapter as adapter
 
 KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
          "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl",
-         "nat", "ipv6_address", "ra_guard", "fhrp")
+         "nat", "ipv6_address", "ra_guard", "fhrp", "remote_access", "ntp")
 MAX_CHECKS = 50
 MAX_TEXT = 200
 MAX_LINES = 10
@@ -77,6 +77,8 @@ EXPECT = {
     "ra_guard": ("blocks", "allows"),
     # HSRP/GLBP: active, standby, listen; VRRP: master, backup; GLBP: avf (forwards traffic).
     "fhrp": ("active", "standby", "listen", "master", "backup", "avf"),
+    "remote_access": ("login", "refused"),
+    "ntp": ("synced", "unsynced"),
 }
 
 # Which devices a kind can use: None = any.
@@ -99,6 +101,8 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "ipv6_address": ("router", "switch", "host"),
     "ra_guard": ("switch",),
     "fhrp": ("router", "switch"),
+    "remote_access": ("router", "switch", "host"),
+    "ntp": ("router", "switch"),
 }
 
 _DEVICE_ERRORS = {
@@ -381,6 +385,33 @@ _FHRP_ROLES = {"hsrp": ("active", "standby", "listen"), "vrrp": ("master", "back
 _FHRP_NAMES = {"hsrp": "HSRP", "vrrp": "VRRP", "glbp": "GLBP"}
 
 
+REMOTE_PROTOCOLS = ("ssh", "telnet")
+_REMOTE_NAMES = {"ssh": "SSH", "telnet": "Telnet"}
+
+
+def _clean_remote_access(raw, check, devices):
+    """From a device, log in to an address over SSH or Telnet (cli/remote.py)."""
+    check["protocol"] = _choice(raw, "protocol", REMOTE_PROTOCOLS, "The protocol must be ssh or telnet.")
+    check["target"] = _ipv4(_text(raw, "target", "The address to connect to"), "The address to connect to")
+    user = _text(raw, "username", "The username", required=check["protocol"] == "ssh", limit=64)
+    if user and not re.fullmatch(r"\S+", user):
+        raise serializers.ValidationError("The username can't contain spaces.")
+    check["username"] = user
+    # A lab value the instructor sets for the student to configure; never shown in results.
+    check["password"] = _text(raw, "password", "The password", required=False, limit=64)
+    privileged = raw.get("privileged") or ""
+    if privileged not in YES_NO:
+        raise serializers.ValidationError("Privileged must be yes, no or empty.")
+    if privileged and check["expect"] == "login":
+        check["privileged"] = privileged
+
+
+def _clean_ntp(raw, check, devices):
+    """The device's clock is (not) synchronised by NTP, optionally to a given server."""
+    server = _text(raw, "server", "The NTP server", required=False)
+    check["server"] = _ipv4(server, "The NTP server") if server else ""
+
+
 def _clean_fhrp(raw, check, devices):
     check["interface"] = _interface(raw, "interface", "The port")
     proto = _choice(raw, "protocol", FHRP_PROTOCOLS, "The protocol must be hsrp, vrrp or glbp.")
@@ -610,6 +641,8 @@ _CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
     "ipv6_address": _clean_ipv6_address,
     "ra_guard": _clean_ra_guard,
     "fhrp": _clean_fhrp,
+    "remote_access": _clean_remote_access,
+    "ntp": _clean_ntp,
 }
 
 
@@ -663,6 +696,18 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
         if expect == "blocks":
             return f"{check['interface']} on {name} blocks router advertisements (RA guard)"
         return f"{check['interface']} on {name} lets router advertisements through"
+    if kind == "remote_access":
+        proto = _REMOTE_NAMES[check["protocol"]]
+        who = f" as {check['username']}" if check.get("username") else ""
+        if expect == "refused":
+            return f"{name} can't log in to {check['target']} with {proto}{who}"
+        level = {"yes": " at privileged EXEC (#)", "no": " at user EXEC (>)"}.get(check.get("privileged", ""), "")
+        return f"{name} can log in to {check['target']} with {proto}{who}{level}"
+    if kind == "ntp":
+        if expect == "unsynced":
+            return f"{name}'s clock is not synchronised by NTP"
+        to = f" to {check['server']}" if check.get("server") else ""
+        return f"{name}'s clock is synchronised by NTP{to}"
     if kind == "fhrp":
         proto = _FHRP_NAMES[check["protocol"]] + ("v6" if check.get("ipv6") and check["protocol"] == "hsrp" else "")
         role = {"active": "the active router", "standby": "the standby router", "listen": "a listening router",
@@ -1036,6 +1081,102 @@ def _run_fhrp(ctx, check):
     if ok and check.get("virtual_ip"):
         wanted = ipaddress.ip_address(check["virtual_ip"])
         ok = vip == wanted or wanted in g.virtual_addresses()
+    return ok, detail
+
+
+def _run_remote_access(ctx, check):
+    """
+    Log in from the device as a student would (ssh -l / telnet), then close
+    the session, so later checks see the lab as it was.
+    """
+    from simulator_core.cli import CLISession
+    from simulator_core.cli.engine import CLIMode
+    from simulator_core.types import DeviceModel
+    sim = ctx.session.simulation
+    client = CLISession(device_id=check["device"], simulation=sim)
+    client._session_started = True
+    if sim.topology.devices[check["device"]].model != DeviceModel.HOST:
+        client.mode = CLIMode.PRIV_EXEC
+    proto, target = check["protocol"], check["target"]
+    name = _REMOTE_NAMES[proto]
+    try:
+        if proto == "ssh":
+            out = client.execute(f"ssh -l {check['username']} {target}")
+        else:
+            out = client.execute(f"telnet {target}")
+        tries = 0
+        while client.remote is not None and client.active().pending_input is not None and tries < 3:
+            tries += 1
+            wanted = client.active().pending_input
+            if wanted == "login_user" and check.get("username"):
+                out += "\n" + client.execute(check["username"])
+            elif wanted == "login_pw":
+                out += "\n" + client.execute(check.get("password", ""))
+            else:
+                break
+        session = client.active()
+        logged_in = client.remote is not None and session.pending_input is None
+        if logged_in:
+            prompt = session.prompt()
+            privileged = session.mode == CLIMode.PRIV_EXEC
+            detail = f"Logged in with {name} ({prompt})"
+            ok = check["expect"] == "login"
+            wanted = check.get("privileged", "")
+            if ok and wanted:
+                ok = privileged == (wanted == "yes")
+            return ok, detail
+        if client.remote is not None or any(
+                text in out for text in ("% Authentication failed", "% Bad passwords", "% Login invalid")):
+            detail = "The login was refused (wrong username or password)"
+        else:
+            error = next((line.strip() for line in out.splitlines()
+                          if line.strip().startswith(("%", "Password required"))), "")
+            detail = error.lstrip("% ") or f"The {name} connection failed"
+        return check["expect"] == "refused", detail
+    finally:
+        client.close()
+
+
+# Lab time an NTP check waits for a clock to synchronise (polls every 64 s).
+NTP_WAIT_SECONDS = 300
+NTP_STEP_SECONDS = 64
+
+
+def _run_ntp(ctx, check):
+    """
+    NTP needs a few polls: the check lets lab time pass on a private copy
+    (``copy_session``) until the clock synchronises or 5 minutes go by.
+    """
+    from simulator_core.l3 import ntp as N
+    session = copy_session(ctx.session)
+    sim = session.simulation
+    device_id = check["device"]
+
+    def owner():
+        return sim._routers.get(device_id) or sim._switches.get(device_id)
+
+    waited = 0
+    while not (owner() is not None and N.synchronized(owner())) and waited < NTP_WAIT_SECONDS:
+        sim.advance_time(NTP_STEP_SECONDS)
+        waited += NTP_STEP_SECONDS
+    dev = owner()
+    if dev is None:
+        return check["expect"] == "unsynced", "Not a router or switch"
+    config = dev._device.config
+    if not N.synchronized(dev):
+        if not config.ntp_servers:
+            detail = "No NTP server configured"
+        else:
+            servers = ", ".join(a for a, _p in config.ntp_servers)
+            detail = f"Not synchronised (no usable reply from {servers})"
+        return check["expect"] == "unsynced", detail
+    reference = N.reference(dev) or ""
+    detail = f"Synchronised to {reference}, stratum {N.stratum(dev)}"
+    if N.is_master(config) and reference == N.MASTER_REFERENCE:
+        detail = f"Its own reference clock (ntp master), stratum {N.stratum(dev)}"
+    ok = check["expect"] == "synced"
+    if ok and check.get("server"):
+        ok = reference == check["server"]
     return ok, detail
 
 
@@ -1475,6 +1616,8 @@ _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "ipv6_address": _run_ipv6_address,
     "ra_guard": _run_ra_guard,
     "fhrp": _run_fhrp,
+    "remote_access": _run_remote_access,
+    "ntp": _run_ntp,
 }
 
 

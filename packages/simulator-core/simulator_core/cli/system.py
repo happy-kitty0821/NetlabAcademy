@@ -179,6 +179,8 @@ class SystemCommands:
             return ""
         if not password:
             return "% Incomplete command. Usage: username <name> [privilege <level>] secret <password>"
+        if self._password_too_short(password):
+            return self._password_too_short(password)
         config.add_user(username, password, privilege)
         return ""
 
@@ -200,6 +202,10 @@ class SystemCommands:
         config = self._get_config()
         if config is None:
             return ""
+        plain = tokens[3] if tokens[2] == "0" and len(tokens) > 3 else (
+            None if tokens[2] in ("0", "5") and len(tokens) > 3 else tokens[2])
+        if plain is not None and self._password_too_short(plain):
+            return self._password_too_short(plain)
         if tokens[2] in ("0", "5") and len(tokens) > 3:
             if tokens[2] == "0":
                 config.set_enable_secret(tokens[3])
@@ -227,6 +233,10 @@ class SystemCommands:
         config = self._get_config()
         if config is None:
             return ""
+        plain = tokens[3] if tokens[2] == "0" and len(tokens) > 3 else (
+            None if tokens[2] in ("0", "7") and len(tokens) > 3 else tokens[2])
+        if plain is not None and self._password_too_short(plain):
+            return self._password_too_short(plain)
         if tokens[2] in ("0", "7") and len(tokens) > 3:
             if tokens[2] == "0":
                 config.set_enable_password(tokens[3])
@@ -309,6 +319,10 @@ class SystemCommands:
         config = self._get_config()
         if config is None or self.current_line is None:
             return "% Not in line configuration mode."
+        plain = tokens[2] if tokens[1] == "0" and len(tokens) > 2 else (
+            None if tokens[1] in ("0", "7") and len(tokens) > 2 else tokens[1])
+        if plain is not None and self._password_too_short(plain):
+            return self._password_too_short(plain)
         if tokens[1] in ("0", "7") and len(tokens) > 2:
             if tokens[1] == "0":
                 for line in self._get_current_lines(config):
@@ -379,7 +393,15 @@ class SystemCommands:
         config = self._get_config()
         if config is None or self.current_line is None:
             return "% Not in line configuration mode."
-        protocols = tokens[2:]
+        # Keywords may be abbreviated ("transport input ss tel").
+        words = ("all", "none", "ssh", "telnet")
+        protocols = []
+        for i, tok in enumerate(tokens[2:], start=2):
+            found = [w for w in words if w.startswith(tok.lower())]
+            if len(found) != 1:
+                return _invalid_at(" ".join(tokens[:i + 1]), tok)
+            if found[0] not in protocols:
+                protocols.append(found[0])
         for line in self._get_current_lines(config):
             line.transport_input = protocols
         return ""
@@ -721,6 +743,8 @@ class SystemCommands:
             lines += ["!", f"config-register {device.config.next_config_register:#x}"]
         lines.append("!")
         lines += device.config.line_config_lines(has_aux=device.model == DeviceModel.ROUTER)
+        from simulator_core.cli.ntp import ntp_running_config
+        lines += ntp_running_config(device.config)
         lines += ["!", "end"]
         # Blocks each open and close with "!"; IOS never prints two in a row.
         lines = [l for i, l in enumerate(lines) if not (l == "!" and lines[i - 1] == "!")]
@@ -787,20 +811,7 @@ class SystemCommands:
         return "\n".join(lines)
 
     def _cmd_show_users(self, tokens: list[str]) -> str:
-        config = self._get_config()
-        if config is None:
+        """IOS show users: the console and the vty lines in use (cli/remote.py)."""
+        if self._get_config() is None:
             return "% Device not found."
-        lines = [
-            "Line       User       Host(s)         Idle     Location",
-            "----       ----       -------         ----     --------",
-            "con 0      ---        ---              00:00:00 (current session)",
-        ]
-        for vty in config.vty_lines:
-            lines.append(f"vty {vty.line_num}     ---        ---              ---     ---")
-        lines.append("\nConfigured users:")
-        if not config.users:
-            lines.append("(no local users configured)")
-        else:
-            for username, user in config.users.items():
-                lines.append(f"  {username} (privilege {user.privilege})")
-        return "\n".join(lines)
+        return self._remote_show_users()

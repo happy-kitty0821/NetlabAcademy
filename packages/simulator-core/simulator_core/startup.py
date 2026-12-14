@@ -58,6 +58,12 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
             state["generic"] = device.generic_settings
         saved = device.config.saved_configs.get(_startup_name(device))
         state["startup_config"] = saved.text if saved is not None else None
+        # The RSA key pair is kept with the saved configuration, not in it.
+        snapshot = getattr(saved, "snapshot", None) if saved is not None else None
+        modulus = getattr(getattr(getattr(snapshot, "device", None), "config", None),
+                          "rsa_modulus", None)
+        if modulus:
+            state["rsa"] = {"modulus": modulus}
         if device.model == DeviceModel.ROUTER:
             state["config_register"] = device.config.next_config_register
         else:
@@ -146,6 +152,14 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
         except (TypeError, ValueError):
             errors.append(f"config-register {state['config_register']!r}: not a number")
 
+    rsa = state.get("rsa")
+    if isinstance(rsa, dict) and device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
+        try:
+            modulus = int(rsa.get("modulus"))
+            if 360 <= modulus <= 4096:
+                device.config.rsa_modulus = modulus
+        except (TypeError, ValueError):
+            errors.append(f"rsa {rsa!r}: not a key size")
     text = state.get("startup_config")
     if text and device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
         text = str(text)[:MAX_CONFIG_TEXT]

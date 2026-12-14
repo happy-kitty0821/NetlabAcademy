@@ -323,6 +323,14 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
             check["ipv6"] = True
         out.append(("Redundancy", check))
 
+    # NTP clients: the solution follows a server the starting lab doesn't.
+    t_dev, s_dev = solution.devices.get(t_id), starter.devices.get(s_id)
+    t_servers = list(getattr(t_dev.config, "ntp_servers", []) if t_dev is not None else [])
+    s_servers = list(getattr(s_dev.config, "ntp_servers", []) if s_dev is not None else [])
+    if t_servers and t_servers != s_servers:
+        server = next((a for a, prefer in t_servers if prefer), t_servers[0][0])
+        out.append(("Management", {"kind": "ntp", "device": s_id, "server": server}))
+
     for prefix, next_hop in sorted(solution.static_routes(t_id) - starter.static_routes(s_id)):
         out.append(("Routing", {"kind": "route", "device": s_id, "prefix": prefix, "source": "static",
                                 "next_hop": next_hop}))

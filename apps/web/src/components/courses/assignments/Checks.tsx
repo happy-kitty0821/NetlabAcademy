@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, ShieldBan, Shuffle,
+  CheckCircle2, CircleSlash, Clock, EthernetPort, KeyRound, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, ShieldBan, Shuffle,
   Pencil, Plus, Radar, Route, Router, Share2, Signpost, Split, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -26,7 +26,7 @@ import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import {
   checkLabel, describeCheck, formatWhen, suggestChecks, updateAssignment,
   type Assignment, type AssignmentCheck, type CheckKind, type CheckResult, type CheckSuggestion,
-  type FhrpProtocol, type StarterDevice, type Submission,
+  type FhrpProtocol, type RemoteProtocol, type StarterDevice, type Submission,
 } from "@/lib/assignments-api";
 import { listLabs, type LabSummary } from "@/lib/lab-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
@@ -64,6 +64,10 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
     hint: "A switch port drops (or lets through) IPv6 router advertisements: an RA guard policy with device-role host is attached to it." },
   { value: "fhrp", label: "Redundancy", icon: Split, models: ["router", "switch"],
     hint: "A router (or multilayer switch) has a role in an HSRP, VRRP or GLBP group on a port: active, standby, master, backup or a GLBP forwarder, with a virtual address." },
+  { value: "remote_access", label: "Remote login", icon: KeyRound, models: ["router", "switch", "host"],
+    hint: "From a device, log in to an address with SSH or Telnet (and land at user or privileged EXEC), or be refused: keys, vty lines, transport input, access-class." },
+  { value: "ntp", label: "NTP", icon: Clock, models: ["router", "switch"],
+    hint: "A router's or switch's clock is (or isn't) synchronised by NTP, optionally to a given server. The check waits up to five minutes of lab time." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
     hint: "A device sees another one by CDP (on a port), so they're cabled and up." },
   { value: "stp_root", label: "STP root", icon: GitFork, models: ["switch"],
@@ -93,6 +97,8 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   ipv6_address: [{ value: "present", label: "has the address" }, { value: "absent", label: "doesn't have it" }],
   ra_guard: [{ value: "blocks", label: "blocks router advertisements" }, { value: "allows", label: "lets them through" }],
   fhrp: [],
+  remote_access: [{ value: "login", label: "logs in" }, { value: "refused", label: "is refused" }],
+  ntp: [{ value: "synced", label: "is synchronised" }, { value: "unsynced", label: "isn't synchronised" }],
 };
 
 /** The roles a device can have in a group of each protocol (the first is the default). */
@@ -379,6 +385,11 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     fhrp_protocol: (check?.kind === "fhrp" ? check.protocol : "hsrp") as FhrpProtocol,
     fhrp_group: check?.fhrp_group != null ? String(check.fhrp_group) : "1",
     virtual_ip: check?.virtual_ip ?? "",
+    remote_protocol: (check?.kind === "remote_access" ? check.protocol : "ssh") as RemoteProtocol,
+    username: check?.username ?? "",
+    password: check?.password ?? "",
+    privileged: check?.privileged ?? "",
+    server: check?.server ?? "",
     ospf6: check?.ipv6 ? "yes" : "",
     label: check?.label ?? "",
     hint: check?.hint ?? "",
@@ -474,6 +485,14 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       ipv6: fhrpProtocol !== "glbp" && form.ospf6 === "yes",
       virtual_ip: t("virtual_ip"),
     },
+    remote_access: {
+      protocol: form.remote_protocol,
+      target: t("target"),
+      username: t("username"),
+      password: form.password,
+      privileged: (expect === "login" ? form.privileged : "") as AssignmentCheck["privileged"],
+    },
+    ntp: { server: expect === "synced" ? t("server") : "" },
   };
   const group = form.group.split(/\s+/).filter(Boolean).join(" ");
   const draft: AssignmentCheck = {
@@ -890,6 +909,45 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                 : "The group's virtual gateway address."}>
               <input value={form.virtual_ip} onChange={set("virtual_ip")}
                 placeholder={form.ospf6 === "yes" && fhrpProtocol !== "glbp" ? "FE80::1" : "192.168.1.254"} className={mono} />
+            </Field>
+          </div>
+        )}
+
+        {kind === "remote_access" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Protocol">
+              <select value={form.remote_protocol} onChange={set("remote_protocol")} className={FIELD}>
+                <option value="ssh">SSH</option>
+                <option value="telnet">Telnet</option>
+              </select>
+            </Field>
+            <Field label="Address" note="The router's or switch's address to connect to.">
+              <input value={form.target} onChange={set("target")} placeholder="192.168.1.1" className={mono} required />
+            </Field>
+            <Field label="Username" optional={form.remote_protocol === "telnet"}
+              note={form.remote_protocol === "ssh" ? "ssh -l <username>." : "For vty lines with login local."}>
+              <input value={form.username} onChange={set("username")} placeholder="admin" className={mono}
+                autoComplete="off" required={form.remote_protocol === "ssh"} />
+            </Field>
+            <Field label="Password" optional note="The lab password the student sets up. It isn't shown in results.">
+              <input value={form.password} onChange={set("password")} className={mono} autoComplete="off" />
+            </Field>
+            {expect === "login" && (
+              <Field label="Lands at" optional>
+                <select value={form.privileged} onChange={set("privileged")} className={FIELD}>
+                  <option value="">Any level</option>
+                  <option value="yes">Privileged EXEC (#)</option>
+                  <option value="no">User EXEC (&gt;)</option>
+                </select>
+              </Field>
+            )}
+          </div>
+        )}
+
+        {kind === "ntp" && expect === "synced" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Server" optional note="The address the clock must follow; empty: any server, or its own (ntp master).">
+              <input value={form.server} onChange={set("server")} placeholder="192.168.1.1" className={mono} />
             </Field>
           </div>
         )}

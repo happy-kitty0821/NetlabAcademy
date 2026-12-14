@@ -249,6 +249,7 @@ class BootCommands:
         """Turn the device off and on again (the web console's Power button)."""
         if not (self._is_switch_device() or self._is_router_device()):
             return "% This device cannot be power cycled."
+        self.close()        # Telnet / SSH sessions opened from here end (cli/remote.py)
         return self._power_on()
 
     def _power_on(self) -> str:

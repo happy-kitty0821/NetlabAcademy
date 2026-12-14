@@ -294,8 +294,9 @@ class TestShowConfig:
         s.execute("username admin privilege 15 secret AdminPass")
         s.execute("end")
         out = s.execute("show users")
-        assert "admin" in out
-        assert "privilege 15" in out
+        # IOS lists the lines in use (no Telnet / SSH session: just the console).
+        assert "*  0 con 0" in out
+        assert "vty" not in out
 
     def test_show_running_config_includes_users(self) -> None:
         s = make_switch_session()

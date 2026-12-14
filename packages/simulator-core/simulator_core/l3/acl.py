@@ -328,6 +328,10 @@ def flow_of(pkt: IPv4Packet) -> Flow:
         return Flow(**base, icmp_type=icmp.type, icmp_code=icmp.code)
     if pkt.udp_probe is not None:
         return Flow(**base, src_port=pkt.udp_probe.src_port, dst_port=pkt.udp_probe.dst_port)
+    if pkt.tcp is not None:
+        return Flow(**base, src_port=pkt.tcp.src_port, dst_port=pkt.tcp.dst_port)
+    if pkt.ntp is not None:
+        return Flow(**base, src_port=123, dst_port=123)
     dhcp = pkt.dhcp
     if dhcp is not None:
         relayed = int(dhcp.giaddr) != 0

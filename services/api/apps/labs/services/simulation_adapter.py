@@ -780,6 +780,13 @@ def device_models(session: SimulationSession) -> dict[str, str]:
     return {dev_id: dev.model.value for dev_id, dev in session.simulation.topology.devices.items()}
 
 
+def _close_console(session: SimulationSession, device_id: str) -> None:
+    """Drop a device's console, closing any Telnet / SSH session it opened."""
+    cli = session.cli_sessions.pop(device_id, None)
+    if cli is not None:
+        cli.close()
+
+
 def run_device_command(session: SimulationSession, device_id: str, command: str) -> str:
     """
     Run one command on a device as an administrator would, already past
@@ -794,7 +801,10 @@ def run_device_command(session: SimulationSession, device_id: str, command: str)
     cli._session_started = True
     if session.simulation.topology.devices[device_id].model != DeviceModel.HOST:
         cli.mode = CLIMode.PRIV_EXEC
-    return cli.execute(command)
+    try:
+        return cli.execute(command)
+    finally:
+        cli.close()     # a Telnet / SSH session it opened ends with it
 
 
 def _boot_devices(session: SimulationSession) -> None:
@@ -979,7 +989,7 @@ def configure_generic(session: SimulationSession, device_id: str,
     if _generic_kind(session, device_id) == "hub":
         raise ValueError("A hub has no settings.")
     errors = generic.apply(session.simulation, device_id, data)
-    session.cli_sessions.pop(device_id, None)
+    _close_console(session, device_id)
     return {**get_generic(session, device_id), "errors": errors}
 
 
@@ -1428,8 +1438,8 @@ def remove_live_device(session: SimulationSession, device_id: str) -> bool:
     """
     if device_id not in session.simulation.topology.devices:
         return False
+    _close_console(session, device_id)
     session.simulation.remove_device(device_id)
-    session.cli_sessions.pop(device_id, None)
     doc = session.topology_doc
     doc["nodes"] = [n for n in doc.get("nodes", []) if str(n.get("id")) != device_id]
     doc["links"] = [l for l in doc.get("links", [])
@@ -1460,7 +1470,7 @@ def get_syslog(session: SimulationSession, since: int = 0) -> dict[str, Any]:
 def reset_session(session: SimulationSession) -> dict[str, Any]:
     """Reset the simulation to its initial state (devices boot from what they kept)."""
     session.simulation.reset()
-    session.cli_sessions.clear()
+    session.cli_sessions.clear()    # reset() ended every connection with the lab
     _boot_devices(session)
     return {
         "clock": session.simulation.clock,
@@ -1568,6 +1578,12 @@ def _frame_summary(frame) -> tuple[str, str]:
             return inner.protocol_name, f"{inner.summary} {route}{tag}"
         if isinstance(inner, SipMessage):
             return "SIP", f"{inner.summary} {route}{tag}"
+        from simulator_core.frames import NTPMessage, TCPSegment
+        if isinstance(inner, TCPSegment):
+            label = {"ssh": "SSH", "telnet": "Telnet"}.get(inner.app, "TCP")
+            return (label if inner.data else "TCP"), f"{inner.summary} {route}{tag}"
+        if isinstance(inner, NTPMessage):
+            return "NTP", f"{inner.summary} {route}{tag}"
         return "IPv4", f"{route}{tag}"
     return "Ethernet", f"{frame.src_mac.value} → {frame.dst_mac.value}{tag}"
 
