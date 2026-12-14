@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from ipaddress import IPv4Address
 
-from simulator_core.cli.engine import CLIMode, _invalid_at
+from simulator_core.cli.engine import CLIMode, _ambiguous, _invalid_at
 from simulator_core.device_config import UserAccount, decode_secret
 
 # IOS refuses an encrypted value it cannot decode.
@@ -18,6 +18,65 @@ from simulator_core.cli.running_config import (
     _stp_global_lines,
     _switch_global_lines,
 )
+
+
+#: The keywords after "username <name>", matched by unique prefix.
+_USERNAME_WORDS = ("algorithm-type", "password", "privilege", "secret")
+
+
+def username_arg_help(session, tokens: list[str], start: int):
+    """IOS ? help for "username <name> [privilege <0-15>] [algorithm-type ...] secret|password ..."."""
+    from simulator_core.cli import arghelp as H
+
+    def walk(w):
+        w.take([("WORD", "User name")])
+        while True:
+            tok = w.take([
+                ("algorithm-type", "Algorithm to use for hashing the plaintext 'secret' for the user"),
+                ("password", "Specify the password for the user"),
+                ("privilege", "Set user privilege level"),
+                ("secret", "Specify the secret for the user"),
+            ])
+            word = H.pick(tok, _USERNAME_WORDS)
+            if word is None:
+                raise w.bad()
+            if word == "privilege":
+                level = w.take([("<0-15>", "User privilege level")])
+                if not level.isdigit() or int(level) > 15:
+                    raise w.bad()
+            elif word == "algorithm-type":
+                kind = w.take([("md5", "Encode the password using the MD5 algorithm"),
+                               ("scrypt", "Encode the password using the SCRYPT hashing algorithm"),
+                               ("sha256", "Encode the password using the PBKDF2 hashing algorithm")])
+                if H.pick(kind, ("md5", "scrypt", "sha256")) is None:
+                    raise w.bad()
+            else:
+                what = "secret" if word == "secret" else "password"
+                choices = [("0", f"Specifies an UNENCRYPTED {what} will follow")]
+                choices += ([("5", "Specifies a MD5 HASHED secret will follow")] if word == "secret"
+                            else [("7", "Specifies a HIDDEN password will follow")])
+                choices.append(("LINE", f"The UNENCRYPTED (cleartext) user {what}"))
+                value = w.take(choices)
+                if value in ("0", "5", "7"):
+                    w.take([("LINE", f"The {'UNENCRYPTED (cleartext)' if value == '0' else 'encrypted'} user {what}")])
+                w.end()
+
+    return H.run(walk, tokens, start)
+
+
+def line_privilege_arg_help(session, tokens: list[str], start: int):
+    """IOS ? help for "privilege level <0-15>" under a line."""
+    from simulator_core.cli import arghelp as H
+
+    def walk(w):
+        if H.pick(w.take([("level", "Assign default privilege level for line")]), ("level",)) is None:
+            raise w.bad()
+        level = w.take([("<0-15>", "Default privilege level for line")])
+        if not level.isdigit() or int(level) > 15:
+            raise w.bad()
+        w.end()
+
+    return H.run(walk, tokens, start)
 
 
 class SystemCommands:
@@ -69,10 +128,29 @@ class SystemCommands:
         privilege = 1
         password = ""
         encrypted_hash = None
-        # Parse: privilege <level> secret <password>
+        # Parse: [privilege <level>] [algorithm-type ...] secret|password <password>.
+        # Keywords may be abbreviated as on IOS ("priv 15", "sec cisco").
         i = 2
         while i < len(tokens):
-            if tokens[i].lower() == "privilege" and i + 1 < len(tokens):
+            word = tokens[i].lower()
+            found = [k for k in _USERNAME_WORDS if k.startswith(word)]
+            if len(found) > 1:
+                return _ambiguous(tokens[i], found)
+            if not found:
+                return _invalid_at(" ".join(tokens[:i + 1]), tokens[i])
+            word = found[0]
+            if word == "algorithm-type":
+                if i + 1 >= len(tokens):
+                    return "% Incomplete command."
+                if not any(a.startswith(tokens[i + 1].lower()) for a in ("md5", "scrypt", "sha256")):
+                    return _invalid_at(" ".join(tokens[:i + 2]), tokens[i + 1])
+                i += 2
+                continue
+            if word == "privilege" and i + 1 >= len(tokens):
+                return "% Incomplete command."
+            if word in ("secret", "password") and i + 1 >= len(tokens):
+                return "% Incomplete command."
+            if word == "privilege" and i + 1 < len(tokens):
                 try:
                     privilege = int(tokens[i + 1])
                     if not (0 <= privilege <= 15):
@@ -80,7 +158,7 @@ class SystemCommands:
                 except ValueError:
                     return f"% Invalid privilege level: {tokens[i + 1]!r}"
                 i += 2
-            elif tokens[i].lower() in ("secret", "password") and i + 1 < len(tokens):
+            elif word in ("secret", "password") and i + 1 < len(tokens):
                 kind, value = tokens[i + 1], tokens[i + 2] if i + 2 < len(tokens) else None
                 if kind in ("0", "5", "7") and value is not None:
                     # "secret 5 <encrypted>" (a saved configuration) or "0 <plain>"
@@ -94,8 +172,7 @@ class SystemCommands:
                 else:
                     password = tokens[i + 1]
                     i += 2
-            else:
-                i += 1
+                break                       # the password ends the command
         if encrypted_hash is not None:
             config.users[username] = UserAccount(username=username, password_hash=encrypted_hash,
                                                  privilege=privilege)
@@ -308,19 +385,31 @@ class SystemCommands:
         return ""
 
     def _cmd_line_privilege(self, tokens: list[str]) -> str:
+        # privilege level <0-15>
         if len(tokens) < 2:
             return "% Incomplete command."
         config = self._get_config()
         if config is None or self.current_line is None:
             return "% Not in line configuration mode."
-        try:
-            level = int(tokens[1])
-            if not (0 <= level <= 15):
-                return "% Privilege level must be 0-15."
-        except ValueError:
-            return "% Invalid privilege level."
+        if not "level".startswith(tokens[1].lower()):
+            return _invalid_at(" ".join(tokens[:2]), tokens[1])
+        if len(tokens) < 3:
+            return "% Incomplete command."
+        if not tokens[2].isdigit() or not 0 <= int(tokens[2]) <= 15:
+            return _invalid_at(" ".join(tokens[:3]), tokens[2])
+        if len(tokens) > 3:
+            return _invalid_at(" ".join(tokens[:4]), tokens[3])
+        level = int(tokens[2])
         for line in self._get_current_lines(config):
             line.privilege = level
+        return ""
+
+    def _cmd_line_no_privilege(self) -> str:
+        config = self._get_config()
+        if config is None or self.current_line is None:
+            return "% Not in line configuration mode."
+        for line in self._get_current_lines(config):
+            line.privilege = 1
         return ""
 
     def _get_current_lines(self, config):
