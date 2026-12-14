@@ -387,6 +387,10 @@ _FHRP_NAMES = {"hsrp": "HSRP", "vrrp": "VRRP", "glbp": "GLBP"}
 
 REMOTE_PROTOCOLS = ("ssh", "telnet")
 _REMOTE_NAMES = {"ssh": "SSH", "telnet": "Telnet"}
+# remote_access "via": how the login must have been authenticated (l3/aaa.py)
+REMOTE_VIA = ("local", "tacacs", "radius")
+_VIA_NAMES = {"local": "the local user database", "tacacs": "TACACS+", "radius": "RADIUS",
+              "line": "the line password", "enable": "the enable password", "none": "no authentication"}
 
 
 def _clean_remote_access(raw, check, devices):
@@ -404,6 +408,11 @@ def _clean_remote_access(raw, check, devices):
         raise serializers.ValidationError("Privileged must be yes, no or empty.")
     if privileged and check["expect"] == "login":
         check["privileged"] = privileged
+    via = raw.get("via") or ""
+    if via and via not in REMOTE_VIA:
+        raise serializers.ValidationError("Authenticated by must be local, tacacs, radius or empty.")
+    if via and check["expect"] == "login":
+        check["via"] = via
 
 
 def _clean_ntp(raw, check, devices):
@@ -702,7 +711,8 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
         if expect == "refused":
             return f"{name} can't log in to {check['target']} with {proto}{who}"
         level = {"yes": " at privileged EXEC (#)", "no": " at user EXEC (>)"}.get(check.get("privileged", ""), "")
-        return f"{name} can log in to {check['target']} with {proto}{who}{level}"
+        via = f", authenticated by {_VIA_NAMES[check['via']]}" if check.get("via") else ""
+        return f"{name} can log in to {check['target']} with {proto}{who}{level}{via}"
     if kind == "ntp":
         if expect == "unsynced":
             return f"{name}'s clock is not synchronised by NTP"
@@ -1124,6 +1134,10 @@ def _run_remote_access(ctx, check):
             wanted = check.get("privileged", "")
             if ok and wanted:
                 ok = privileged == (wanted == "yes")
+            if check.get("via"):
+                via, server = _login_via(session)
+                detail += f", authenticated by {_VIA_NAMES.get(via, via)}{f' {server}' if server else ''}"
+                ok = ok and via == check["via"]
             return ok, detail
         if client.remote is not None or any(
                 text in out for text in ("% Authentication failed", "% Bad passwords", "% Login invalid")):
@@ -1135,6 +1149,15 @@ def _run_remote_access(ctx, check):
         return check["expect"] == "refused", detail
     finally:
         client.close()
+
+
+def _login_via(session) -> tuple[str, str]:
+    """(how a vty login was authenticated, the AAA server that answered)."""
+    result = session._aaa_result
+    if result is not None:
+        return result.method, result.server
+    line = session._line_config()
+    return ("local" if line is not None and line.login_local else "line"), ""
 
 
 # Lab time an NTP check waits for a clock to synchronise (polls every 64 s).

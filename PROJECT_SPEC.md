@@ -394,7 +394,7 @@ Initial implementation stages:
 - IPv4 standard and extended ACLs with a clearly specified evaluation order and implicit deny.
 - NAT/PAT (static, dynamic, overload).
 - First-hop redundancy (done): HSRP v1/v2, VRRPv2/v3 and GLBP, for IPv4 and IPv6 (GLBP IPv4 only), with object tracking.
-- Management-plane services: SSH and Telnet with vty access control, and NTP (done); AAA with TACACS+/RADIUS, SFTP/SCP, SNMP (planned); syslog (done).
+- Management-plane services: SSH and Telnet with vty access control, NTP, and AAA with TACACS+/RADIUS on the Server appliance (done); SFTP/SCP, SNMP (planned); syslog (done).
 - Layer 2 security: RA guard (done; alongside the existing port security, DHCP snooping, DAI, storm control and root/loop/BPDU guard).
 - Wireless: simplified AP/WLC model (section 5.2).
 
@@ -530,7 +530,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | | OSPFv3 | Done (multi-area, stub areas too) |
 | | HSRP and VRRP | Done (HSRP v1/v2, VRRPv2/v3 and GLBP; IPv4 and IPv6; object tracking) |
 | 4 Services and security | SSH and Telnet device access (keys, vty lines, transport input, access-class, login block-for) | Done |
-| | AAA client (TACACS+, RADIUS) | Planned (Stage D) |
+| | AAA client (TACACS+, RADIUS) | Done |
 | | NTP (master, client, stratum, show ntp) | Done |
 | | SFTP and SCP | Planned (Stage D) |
 | | NAT and PAT | Done |
@@ -544,7 +544,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | | Management approaches, infrastructure as code, Ansible | Partial: questions now; a read-only automation API over device state later |
 | | SNMP and syslog | Partial (syslog done, SNMP planned) |
 
-**CCNP ENCOR 350-401 v1.2** — Architecture (enterprise design, SD-WAN, SD-Access, QoS concepts): Concept, with QoS Planned (Stage E). Virtualization (VRF, GRE, IPsec, LISP, VXLAN): VRF/GRE/IPsec Planned (Stage E), LISP/VXLAN Concept. Infrastructure (L2 including MST, EtherChannel; OSPF, EIGRP, BGP; NAT, NTP, multicast basics, FHRP): Partial (OSPF, STP, EtherChannel, NAT, NTP and FHRP Done; rest Planned). Network assurance (debugs, SPAN family, NetFlow, IP SLA, syslog, SNMP): Partial (local SPAN and syslog Done; rest Planned, Stage E). Security (device access, ACLs, CoPP, 802.1X/MAB, TrustSec concepts): Planned / Concept. Automation and AI (Python, JSON, YANG, NETCONF/RESTCONF, EEM, AI in operations): Planned (Stage E) / Concept.
+**CCNP ENCOR 350-401 v1.2** — Architecture (enterprise design, SD-WAN, SD-Access, QoS concepts): Concept, with QoS Planned (Stage E). Virtualization (VRF, GRE, IPsec, LISP, VXLAN): VRF/GRE/IPsec Planned (Stage E), LISP/VXLAN Concept. Infrastructure (L2 including MST, EtherChannel; OSPF, EIGRP, BGP; NAT, NTP, multicast basics, FHRP): Partial (OSPF, STP, EtherChannel, NAT, NTP and FHRP Done; rest Planned). Network assurance (debugs, SPAN family, NetFlow, IP SLA, syslog, SNMP): Partial (local SPAN and syslog Done; rest Planned, Stage E). Security (device access, ACLs, CoPP, 802.1X/MAB, TrustSec concepts): Partial (device access with SSH and AAA, and ACLs Done; rest Planned / Concept). Automation and AI (Python, JSON, YANG, NETCONF/RESTCONF, EEM, AI in operations): Planned (Stage E) / Concept.
 
 **CCNP SPCOR 350-501** — Architecture (SP core and transport, DWDM, DOCSIS, metro Ethernet): Concept. Networking (IS-IS, OSPF, BGP for IPv4/IPv6, route policy, IPv6 transition): Planned (Stage F). MPLS and Segment Routing (LDP, SR, SR-TE, SRv6): Planned (Stage F). Services (L3VPN, L2VPN, EVPN): Planned (Stage F). QoS: Planned (shared with Stage E). Security (CoPP/LPTS, uRPF, RTBH, AAA): Planned (Stage F). Automation and assurance (NETCONF, YANG, telemetry, gNMI): Planned (Stage F).
 
@@ -847,7 +847,7 @@ Deliverables (Stage D in section 6.4), ordered by exam weight and dependency:
 - IPv4 ACLs (done), then NAT/PAT (done), with a simulated Internet cloud to translate towards (done).
 - IPv6 addressing, ND, static routing and OSPFv3; RA guard (done).
 - HSRP and VRRP, with GLBP and object tracking (done).
-- Management plane: SSH, Telnet and NTP (done); AAA (TACACS+/RADIUS), SFTP/SCP, SNMP; DNS, AAA and file servers as hosts.
+- Management plane: SSH, Telnet, NTP and AAA with TACACS+/RADIUS (done); SFTP/SCP, SNMP; DNS and file servers as hosts.
 - Packet capture view of the trace; cabling fault model.
 - Wireless AP/WLC model with simplified RF.
 - Blueprint data for CCNA v2.0 and the question bank and exam engine from Phase 2, including troubleshooting, packet capture and AI-evaluation question types.

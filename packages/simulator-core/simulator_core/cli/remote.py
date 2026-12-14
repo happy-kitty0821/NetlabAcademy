@@ -140,7 +140,14 @@ def ip_ssh_walk(w, negate: bool) -> dict:
 
 
 def login_walk(w, negate: bool) -> dict:
-    w.word([("block-for", "Set quiet-mode active time period")])
+    word = w.word([("block-for", "Set quiet-mode active time period"),
+                   ("on-failure", "Set options for failed login attempt"),
+                   ("on-success", "Set options for successful login attempt")])
+    if word in ("on-failure", "on-success"):
+        # login on-success / on-failure log (cli/aaa.py, SEC_LOGIN messages)
+        w.word([("log", "Generate syslogs on login events")])
+        w.end()
+        return {"log": word}
     if negate:
         w.end()
         return {}
@@ -279,6 +286,7 @@ class RemoteCommands:
 
     def close(self) -> None:
         """Close every connection this terminal opened (the console went away)."""
+        self._aaa_stop()                        # accounting stop (cli/aaa.py)
         if self.remote is not None:
             self.remote.close()
             self._remote_drop(notify=True)
@@ -411,7 +419,10 @@ class RemoteCommands:
 
         if app == "ssh" and version is not None and config.ssh_version and version != config.ssh_version:
             return refuse("% Protocol major versions differ")
-        if app == "ssh":
+        if config.aaa.new_model and (app != "ssh" or user):
+            # aaa new-model: the line's method lists decide (cli/aaa.py).
+            child._aaa_begin(user if app == "ssh" else None)
+        elif app == "ssh":
             if not user:
                 T.close(self.simulation, owner, conn)
                 server_owner.__dict__["tcp"].conns.pop(server.key, None)
@@ -439,6 +450,19 @@ class RemoteCommands:
         server = self._my_server_conn()
         if server is not None:
             server.user = user
+        config = self._get_config()
+        if config is not None and config.aaa.login_success_log:
+            # login on-success log
+            self.simulation.log_event(self.device_id, "SEC_LOGIN", 5, "LOGIN_SUCCESS",
+                                      f"Login Success [user: {user}] "
+                                      f"[Source: {server.remote_ip if server else ''}] "
+                                      f"[localport: {server.local_port if server else 0}] "
+                                      f"at {self._vty_when(config)}")
+
+    def _vty_when(self, config) -> str:
+        from simulator_core.l3 import ntp
+        utc, _auth = ntp.clock_of(self.simulation, self.device_id)
+        return ntp.clock_text(utc, config, True)
 
     def _my_server_conn(self):
         if self._vty_key is None:
@@ -458,6 +482,13 @@ class RemoteCommands:
         from simulator_core.l3 import ntp
         utc, _auth = ntp.clock_of(self.simulation, self.device_id)
         when = ntp.clock_text(utc, config, True)
+        if config.aaa.login_failure_log:
+            # login on-failure log
+            self.simulation.log_event(self.device_id, "SEC_LOGIN", 4, "LOGIN_FAILED",
+                                      f"Login failed [user: {self._login_user or ''}] "
+                                      f"[Source: {server.remote_ip if server else ''}] "
+                                      f"[localport: {server.local_port if server else 0}] "
+                                      f"[Reason: Login Authentication Failed] at {when}")
         message = R.login_failed(self.simulation, owner, config, self._login_user or "",
                                  server.remote_ip if server else "", server.local_port if server else 0,
                                  when)
@@ -485,6 +516,10 @@ class RemoteCommands:
             return self._cmd_crypto_key(cmd)
         if what == "ip_ssh":
             return self._cmd_ip_ssh(cmd, negate)
+        if what == "login" and "log" in cmd:
+            setattr(config.aaa, "login_success_log" if cmd["log"] == "on-success"
+                    else "login_failure_log", not negate)
+            return ""
         if what == "login":
             config.login_block = None if negate else cmd["block"]
             if negate:

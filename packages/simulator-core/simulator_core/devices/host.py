@@ -444,9 +444,14 @@ class Host:
             return
 
         if pkt.tcp is not None:
-            # A PC is a Telnet / SSH client only: a SYN for it is refused.
+            # A PC is a Telnet / SSH client only: a SYN for it is refused
+            # (the Server appliance's TACACS+ listens on port 49).
             from simulator_core.l3 import tcp
             tcp.receive(self._sim, self, pkt)
+            return
+        if pkt.aaa is not None:
+            from simulator_core.l3 import aaa_server
+            aaa_server.receive(self._sim, self, pkt)     # RADIUS on the Server appliance
             return
         if pkt.ntp is not None:
             return                  # no NTP service on a PC

@@ -2,8 +2,9 @@
 
 /**
  * ServerServicesPanel — the Server appliance's services: a DHCP server
- * (pools and leases), a DNS server (A records) and a syslog server (the
- * messages routers and switches send with "logging host").
+ * (pools and leases), a DNS server (A records), a syslog server (the
+ * messages routers and switches send with "logging host") and an AAA
+ * server (TACACS+ and RADIUS for routers and switches with aaa new-model).
  *
  * The form is a draft: nothing changes on the server until Save, which
  * sends the whole configuration (the API rejects an invalid field with the
@@ -14,15 +15,17 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import {
+  clearServerAaaLog,
   clearServerSyslog,
   getServerServices,
   saveServerServices,
+  type AAAServiceData,
   type DHCPPoolData,
   type DNSRecordData,
   type ServerServices,
 } from "@/lib/simulation-api";
 
-type Tab = "dhcp" | "dns" | "syslog";
+type Tab = "dhcp" | "dns" | "syslog" | "aaa";
 
 const REFRESH_MS = 2500;
 const INPUT = "w-full min-w-0 rounded border border-line bg-panel px-1.5 py-1 font-mono text-[12px] text-fg " +
@@ -57,8 +60,18 @@ function draftOf(state: ServerServices): ServerServices {
     },
     dns: { enabled: state.dns.enabled, records: state.dns.records.map((r) => ({ ...r })) },
     syslog: { enabled: state.syslog.enabled },
+    aaa: {
+      tacacs: state.aaa?.tacacs ?? false,
+      radius: state.aaa?.radius ?? false,
+      clients: (state.aaa?.clients ?? []).map((c) => ({ ...c })),
+      users: (state.aaa?.users ?? []).map((u) => ({
+        username: u.username, privilege: u.privilege, password: "", password_set: u.password_set,
+      })),
+    },
   };
 }
+
+const NO_AAA: AAAServiceData = { tacacs: false, radius: false, clients: [], users: [] };
 
 const NEW_POOL: DHCPPoolData = {
   name: "", network: "", mask: "255.255.255.0", default_router: "", dns_server: "",
@@ -128,6 +141,7 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
     { id: "dhcp", label: "DHCP", on: draft.dhcp.enabled },
     { id: "dns", label: "DNS", on: draft.dns.enabled },
     { id: "syslog", label: "Syslog", on: draft.syslog.enabled },
+    { id: "aaa", label: "AAA", on: !!(draft.aaa?.tacacs || draft.aaa?.radius) },
   ];
 
   return (
@@ -166,6 +180,11 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
         {tab === "syslog" && (
           <SyslogTab draft={draft} live={live} edit={edit}
             onClear={async () => setLive(await clearServerSyslog(sessionId, deviceId))}
+            onRefresh={() => void load()} />
+        )}
+        {tab === "aaa" && (
+          <AaaTab draft={draft} live={live} edit={edit}
+            onClear={async () => setLive(await clearServerAaaLog(sessionId, deviceId))}
             onRefresh={() => void load()} />
         )}
       </div>
@@ -366,6 +385,142 @@ function SyslogTab({ draft, live, edit, onClear, onRefresh }: TabProps & {
             ))}
           </tbody>
         </table>
+      )}
+    </>
+  );
+}
+
+const RESULT_TEXT: Record<string, string> = {
+  pass: "Accepted", fail: "Rejected", error: "Error", dropped: "Dropped", record: "Recorded",
+};
+const KIND_TEXT: Record<string, string> = {
+  authen: "Authentication", author: "Authorization", acct: "Accounting",
+};
+
+function AaaTab({ draft, live, edit, onClear, onRefresh }: TabProps & {
+  onClear: () => Promise<void>; onRefresh: () => void;
+}) {
+  const aaa = draft.aaa ?? NO_AAA;
+  const setAaa = (patch: Partial<AAAServiceData>) => edit((d) => ({ ...d, aaa: { ...(d.aaa ?? NO_AAA), ...patch } }));
+  const entries = live.aaa?.log ?? [];
+  const endRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "nearest" }); }, [entries.length]);
+  const head = "text-left text-[11px] font-semibold text-fg-muted";
+  return (
+    <>
+      <div className="flex flex-wrap gap-x-6">
+        <ServiceToggle label="TACACS+ (TCP 49)" checked={aaa.tacacs} onChange={(on) => setAaa({ tacacs: on })} />
+        <ServiceToggle label="RADIUS (UDP 1812 / 1813)" checked={aaa.radius} onChange={(on) => setAaa({ radius: on })} />
+      </div>
+      <p className="mb-2 text-fg-subtle">
+        Routers and switches with <code className="font-mono">aaa new-model</code> ask this server to check
+        logins (<code className="font-mono">tacacs server</code> / <code className="font-mono">radius server</code>{" "}
+        with this server&apos;s address and the same key). Only the clients listed here get an answer.
+      </p>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section>
+          <h3 className="mb-1 font-semibold text-fg">Clients (network devices)</h3>
+          <table className="w-full border-separate border-spacing-x-1 border-spacing-y-1">
+            <thead><tr><th className={head}>Address</th><th className={head}>Shared key</th><th /></tr></thead>
+            <tbody>
+              {aaa.clients.map((c, i) => (
+                <tr key={i}>
+                  <td><input aria-label="Client address" className={INPUT} value={c.address} placeholder="192.168.1.1"
+                    onChange={(e) => setAaa({ clients: aaa.clients.map((x, k) => (k === i ? { ...x, address: e.target.value } : x)) })} /></td>
+                  <td><input aria-label="Shared key" className={INPUT} value={c.key} autoComplete="off"
+                    onChange={(e) => setAaa({ clients: aaa.clients.map((x, k) => (k === i ? { ...x, key: e.target.value } : x)) })} /></td>
+                  <td className="w-8">
+                    <button aria-label={`Remove client ${c.address || i + 1}`} className="rounded p-1 text-fg-muted hover:text-danger"
+                      onClick={() => setAaa({ clients: aaa.clients.filter((_, k) => k !== i) })}>
+                      <Trash2 size={13} aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button className="mt-1 flex items-center gap-1 rounded px-1.5 py-1 text-accent hover:bg-overlay"
+            onClick={() => setAaa({ clients: [...aaa.clients, { address: "", key: "" }] })}>
+            <Plus size={12} aria-hidden="true" /> Add client
+          </button>
+        </section>
+
+        <section>
+          <h3 className="mb-1 font-semibold text-fg">Users</h3>
+          <table className="w-full border-separate border-spacing-x-1 border-spacing-y-1">
+            <thead><tr><th className={head}>Username</th><th className={head}>Password</th>
+              <th className={head}>Privilege</th><th /></tr></thead>
+            <tbody>
+              {aaa.users.map((u, i) => (
+                <tr key={i}>
+                  <td><input aria-label="Username" className={INPUT} value={u.username} autoComplete="off"
+                    onChange={(e) => setAaa({ users: aaa.users.map((x, k) => (k === i ? { ...x, username: e.target.value } : x)) })} /></td>
+                  <td><input aria-label="Password" type="password" className={INPUT} value={u.password ?? ""}
+                    autoComplete="new-password" placeholder={u.password_set ? "unchanged" : "password"}
+                    onChange={(e) => setAaa({ users: aaa.users.map((x, k) => (k === i ? { ...x, password: e.target.value } : x)) })} /></td>
+                  <td className="w-20"><input aria-label="Privilege level" className={INPUT} inputMode="numeric" value={u.privilege}
+                    onChange={(e) => setAaa({ users: aaa.users.map((x, k) => (k === i ? { ...x, privilege: Number(e.target.value) || 0 } : x)) })} /></td>
+                  <td className="w-8">
+                    <button aria-label={`Remove user ${u.username || i + 1}`} className="rounded p-1 text-fg-muted hover:text-danger"
+                      onClick={() => setAaa({ users: aaa.users.filter((_, k) => k !== i) })}>
+                      <Trash2 size={13} aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button className="mt-1 flex items-center gap-1 rounded px-1.5 py-1 text-accent hover:bg-overlay"
+            onClick={() => setAaa({ users: [...aaa.users, { username: "", privilege: 1, password: "" }] })}>
+            <Plus size={12} aria-hidden="true" /> Add user
+          </button>
+          <p className="mt-1 text-fg-subtle">
+            The privilege level is sent with exec authorization
+            (<code className="font-mono">aaa authorization exec</code>); without it a login lands at level 1.
+          </p>
+        </section>
+      </div>
+
+      <div className="mb-1 mt-4 flex flex-wrap items-center gap-3">
+        <h3 className="font-semibold text-fg">Log</h3>
+        <div className="ml-auto flex gap-1">
+          <button onClick={onRefresh} className="flex items-center gap-1 rounded px-2 py-1 text-fg-muted hover:bg-overlay hover:text-fg">
+            <RefreshCw size={12} aria-hidden="true" /> Refresh
+          </button>
+          <button onClick={() => void onClear()} disabled={entries.length === 0}
+            className="flex items-center gap-1 rounded px-2 py-1 text-fg-muted hover:bg-overlay hover:text-danger disabled:opacity-40">
+            <Trash2 size={12} aria-hidden="true" /> Clear
+          </button>
+        </div>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-fg-subtle">No requests yet. Log in to a router that uses this server.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] font-mono">
+            <thead><tr className="text-left text-fg-muted">
+              <th className="pr-4 font-semibold">Time</th><th className="pr-4 font-semibold">Protocol</th>
+              <th className="pr-4 font-semibold">Client</th><th className="pr-4 font-semibold">User</th>
+              <th className="pr-4 font-semibold">Request</th><th className="pr-4 font-semibold">Result</th>
+              <th className="font-semibold">Detail</th>
+            </tr></thead>
+            <tbody>
+              {entries.map((e, i) => (
+                <tr key={e.seq} ref={i === entries.length - 1 ? endRef : undefined} className="align-top">
+                  <td className="whitespace-nowrap pr-4 text-fg-muted">{labClock(e.received)}</td>
+                  <td className="pr-4">{e.protocol === "tacacs" ? "TACACS+" : "RADIUS"}</td>
+                  <td className="pr-4">{e.client}</td>
+                  <td className="pr-4">{e.username || "-"}</td>
+                  <td className="pr-4">{KIND_TEXT[e.kind] ?? e.kind}</td>
+                  <td className={"pr-4 " + (e.result === "pass" ? "text-ok"
+                    : e.result === "record" ? "text-fg-muted" : "text-danger")}>{RESULT_TEXT[e.result] ?? e.result}</td>
+                  <td className="break-all">{e.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   );

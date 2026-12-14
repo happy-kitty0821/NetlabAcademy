@@ -122,6 +122,10 @@ def _reset_learned(proto) -> None:
     if tcp is not None:
         # Telnet / SSH connections and login failures end with a reload.
         tcp.clear_runtime()
+    aaa = proto.__dict__.get("aaa")
+    if aaa is not None:
+        # AAA server statistics and sessions start again at boot.
+        aaa.clear_runtime()
     ntp = proto.__dict__.get("ntp")
     if ntp is not None:
         # The clock restarts unset and NTP synchronises again.

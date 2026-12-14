@@ -1,5 +1,6 @@
 """
-TCP connections for Telnet and SSH (cli/remote.py, l3/remote.py).
+TCP connections for Telnet and SSH (cli/remote.py, l3/remote.py), and for
+TACACS+ (port 49, l3/aaa.py: one request and its reply per connection).
 
 The simulator has no byte stream.  A connection is the IOS-visible part of
 TCP, sent through the network as ``TCPSegment`` payloads so routing, ARP,
@@ -63,6 +64,10 @@ class Conn:
     user: str = ""
     since: float = 0.0
     last_activity: float = 0.0
+    # TACACS+: the reply to the last request (an AAAMessage), and whether
+    # the server reset the connection instead.
+    reply: object = None
+    reset: bool = False
 
     @property
     def key(self) -> tuple:
@@ -172,14 +177,15 @@ def _segment(conn: Conn, flags: str, data: str = "") -> TCPSegment:
 # Client side
 # ---------------------------------------------------------------------------
 
-def open_connection(sim, owner, dst: IPv4Address, port: int, app: str) -> Conn:
+def open_connection(sim, owner, dst: IPv4Address, port: int, app: str,
+                    source: Optional[IPv4Address] = None) -> Conn:
     """
     Connect *owner* to *dst*:*port* (runs the simulation).  The returned
     connection is ``established`` (and, for SSH, keyed) or ``closed`` with
     ``result`` saying why.
     """
     st = state(owner)
-    src = source_for(owner, dst)
+    src = source if source is not None else source_for(owner, dst)
     conn = Conn(role="client", app=app, local_ip=IPv4Address("0.0.0.0"), local_port=0,
                 remote_ip=dst, remote_port=port, state="closed")
     if isinstance(src, str):
@@ -220,6 +226,25 @@ def send_data(sim, owner, conn: Conn) -> bool:
     return conn.acked and conn.state == "established"
 
 
+def request(sim, owner, conn: Conn, msg) -> object:
+    """
+    TACACS+: send *msg* in a data segment and run the simulation.  The
+    reply (an AAAMessage), "reset" when the server reset the connection,
+    or None when nothing came back.
+    """
+    st = state(owner)
+    if st.conns.get(conn.key) is not conn or conn.state != "established":
+        return None
+    conn.reply, conn.reset = None, False
+    seg = replace(_segment(conn, "PSH"), aaa=msg)
+    if send(owner, conn.local_ip, conn.remote_ip, seg) is not None:
+        return None
+    sim.run()
+    if conn.reset:
+        return "reset"
+    return conn.reply
+
+
 def close(sim, owner, conn: Conn, notify: bool = True) -> None:
     """Close our end; with *notify*, send FIN so the other end frees it too."""
     st = state(owner)
@@ -254,6 +279,18 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
     key = (seg.dst_port, pkt.src, seg.src_port)
     conn = st.conns.get(key)
     flags = seg.flags
+    if flags == "SYN" and seg.app == "tacacs":
+        # The Server appliance's TACACS+ service (l3/aaa_server.py).
+        from simulator_core.l3 import aaa_server
+        if seg.dst_port != aaa_server.TACACS_PORT or not aaa_server.tacacs_admits(owner):
+            _reply(owner, pkt, "RST")
+            return
+        st.conns[key] = Conn(role="server", app="tacacs", local_ip=pkt.dst,
+                             local_port=seg.dst_port, remote_ip=pkt.src,
+                             remote_port=seg.src_port, state="syn_rcvd",
+                             since=sim.lab_time, last_activity=sim.lab_time, isn=seg.seq)
+        _reply(owner, pkt, "SYN-ACK")
+        return
     if flags == "SYN":
         from simulator_core.l3 import remote
         line = remote.admit(sim, owner, pkt)
@@ -283,6 +320,21 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
         else:
             conn.acked = True
         return
+    if flags == "PSH" and seg.aaa is not None:
+        if conn.role == "server":
+            from simulator_core.l3 import aaa_server
+            conn.state = "established"
+            answer = aaa_server.tacacs_answer(sim, owner, pkt)
+            if answer == aaa_server.RESET:
+                _reply(owner, pkt, "RST")
+                del st.conns[key]
+            elif answer is not None:
+                send(owner, pkt.dst, pkt.src, TCPSegment(src_port=seg.dst_port, dst_port=seg.src_port,
+                                                         flags="PSH", app=seg.app, aaa=answer))
+        else:
+            conn.reply = seg.aaa
+            _reply(owner, pkt, "ACK")
+        return
     if flags == "PSH":
         if conn.role == "server":
             conn.last_activity = sim.lab_time
@@ -297,6 +349,7 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
     if flags == "RST":
         if conn.state == "syn_sent":
             conn.result = REFUSED
+        conn.reset = True
         conn.state = "closed"
         del st.conns[key]
         return

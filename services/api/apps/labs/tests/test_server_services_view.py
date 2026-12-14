@@ -1,9 +1,9 @@
 """
 apps.labs.tests.test_server_services_view
 -----------------------------------------
-The Server appliance's Services endpoint: read and replace the DHCP, DNS
-and syslog configuration, clear the syslog, and the PC's DNS server from
-the lab document.
+The Server appliance's Services endpoint: read and replace the DHCP, DNS,
+syslog and AAA configuration, clear the syslog and the AAA log, and the
+PC's DNS server from the lab document.
 """
 
 from __future__ import annotations
@@ -98,3 +98,35 @@ class ServerServicesViewTests(TestCase):
                                format="json")
         self.assertEqual(res.status_code, 200, res.content)
         self.assertIn("Address:  192.168.1.100", res.json()["output"])
+
+
+AAA = {"tacacs": True, "radius": True, "clients": [{"address": "192.168.1.1", "key": "Tac4Key"}],
+       "users": [{"username": "netadmin", "password": "Adm1nPass", "privilege": 15}]}
+
+
+class ServerAAAViewTests(ServerServicesViewTests):
+    def test_aaa_section_never_returns_a_password(self):
+        res = self.client.put(self.url(), {**CONFIG, "aaa": AAA}, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        body = self.client.get(self.url()).json()
+        self.assertNotIn("Adm1nPass", repr(body))
+        self.assertEqual(body["aaa"]["users"], [{"username": "netadmin", "privilege": 15, "password_set": True}])
+        self.assertEqual(body["aaa"]["clients"], AAA["clients"])
+        self.assertTrue(body["aaa"]["tacacs"] and body["aaa"]["radius"])
+
+    def test_a_user_without_a_password_keeps_it_and_a_new_one_needs_one(self):
+        self.client.put(self.url(), {**CONFIG, "aaa": AAA}, format="json")
+        keep = {**AAA, "users": [{"username": "netadmin", "privilege": 1, "password": ""}]}
+        self.assertEqual(self.client.put(self.url(), {**CONFIG, "aaa": keep}, format="json").status_code, 200)
+        new = {**AAA, "users": [{"username": "other", "privilege": 1}]}
+        res = self.client.put(self.url(), {**CONFIG, "aaa": new}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("enter a password", res.json()["error"]["message"])
+
+    def test_put_without_aaa_keeps_it_and_the_log_clears(self):
+        self.client.put(self.url(), {**CONFIG, "aaa": AAA}, format="json")
+        self.client.put(self.url(), CONFIG, format="json")
+        self.assertTrue(self.client.get(self.url()).json()["aaa"]["tacacs"])
+        res = self.client.post(self.url(), {"action": "clear_aaa_log"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["aaa"]["log"], [])

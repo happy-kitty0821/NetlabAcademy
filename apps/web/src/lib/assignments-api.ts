@@ -148,6 +148,8 @@ export interface AssignmentCheck {
   username?: string;
   password?: string;
   privileged?: "" | "yes" | "no";
+  // ...and optionally authenticated by the local database or an AAA server
+  via?: "" | "local" | "tacacs" | "radius";
   // ntp: optionally the server the clock must be synchronised to
   server?: string;
 }
@@ -316,7 +318,10 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
       if (check.expect === "refused") return `${name} can't log in to ${check.target} with ${proto}${who}`;
       const level = check.privileged === "yes" ? " at privileged EXEC (#)"
         : check.privileged === "no" ? " at user EXEC (>)" : "";
-      return `${name} can log in to ${check.target} with ${proto}${who}${level}`;
+      const via = check.via === "tacacs" ? ", authenticated by TACACS+"
+        : check.via === "radius" ? ", authenticated by RADIUS"
+        : check.via === "local" ? ", authenticated by the local user database" : "";
+      return `${name} can log in to ${check.target} with ${proto}${who}${level}${via}`;
     }
     case "ntp":
       return check.expect === "unsynced"

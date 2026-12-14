@@ -517,6 +517,53 @@ FHRP_MESSAGES = (HSRPMessage, VRRPMessage, GLBPMessage)
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
+class AAAMessage:
+    """
+    A TACACS+ or RADIUS exchange between a router or switch (the NAS) and
+    an AAA server (l3/aaa.py, l3/aaa_server.py).  RADIUS messages are UDP
+    datagrams (``src_port`` → 1812 / 1813); TACACS+ messages ride in the
+    data segments of a TCP connection to port 49 (``TCPSegment.aaa``).
+
+    No password or key is ever carried in the clear: ``key_tag`` is a short
+    fingerprint of the shared key (the server compares it with the key it
+    holds for the client) and ``proof`` a digest of the key and the
+    password's hash, standing for the encrypted body.  No real
+    cryptography is involved.
+
+    ``kind`` is "authen", "author" or "acct"; ``code`` the message:
+    RADIUS "Access-Request", "Access-Accept", "Access-Reject",
+    "Accounting-Request", "Accounting-Response"; TACACS+ "START",
+    "REPLY PASS" / "REPLY FAIL" / "REPLY ERROR", "REQUEST",
+    "RESPONSE PASS_ADD" / "RESPONSE FAIL", "RECORD", "REPLY SUCCESS".
+    """
+
+    protocol: str                   # "tacacs" or "radius"
+    kind: str                       # "authen", "author", "acct"
+    code: str
+    ident: int = 0                  # pairs a reply with its request
+    username: str = ""
+    privilege: int = 0              # granted priv-lvl (0: none)
+    text: str = ""                  # accounting: "start" / "stop" / a command
+    key_tag: str = ""
+    proof: str = ""
+    src_port: int = 0               # RADIUS only (TACACS+ uses the TCP ports)
+    dst_port: int = 0
+
+    @property
+    def summary(self) -> str:
+        if self.protocol == "radius":
+            who = f" ({self.username})" if self.username else ""
+            extra = f", priv-lvl {self.privilege}" if self.privilege else ""
+            what = f" {self.text}" if self.text and self.kind == "acct" else ""
+            return f"RADIUS {self.code}{what}{who}{extra}"
+        kind = {"authen": "Authentication", "author": "Authorization", "acct": "Accounting"}[self.kind]
+        who = f" ({self.username})" if self.username and self.code in ("START", "REQUEST", "RECORD") else ""
+        what = f" {self.text}" if self.text and self.kind == "acct" else ""
+        extra = f" priv-lvl={self.privilege}" if self.privilege else ""
+        return f"TACACS+ {kind} {self.code}{what}{who}{extra}"
+
+
+@dataclass(frozen=True)
 class TCPSegment:
     """
     A TCP segment of a Telnet or SSH connection (l3/tcp.py).  The simulator
@@ -534,9 +581,12 @@ class TCPSegment:
     app: str = ""
     data: str = ""
     seq: int = 0                    # the client's initial sequence number on a SYN
+    aaa: Optional["AAAMessage"] = None  # TACACS+: the message a data segment carries
 
     @property
     def summary(self) -> str:
+        if self.aaa is not None:
+            return f"{self.aaa.summary}, port {self.src_port} → {self.dst_port}"
         if self.data:
             label = {"ssh": "SSH", "telnet": "Telnet"}.get(self.app, "TCP")
             return f"{label} {self.data}, port {self.src_port} → {self.dst_port}"
@@ -567,7 +617,7 @@ class NTPMessage:
 # syslog messages each stand for a UDP datagram carrying them.
 IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe,
                     VoiceMessage, SipMessage, OSPFHello, HSRPMessage, VRRPMessage, GLBPMessage,
-                    TCPSegment, NTPMessage]
+                    TCPSegment, NTPMessage, AAAMessage]
 
 
 @dataclass(frozen=True)
@@ -647,6 +697,11 @@ class IPv4Packet:
     def tcp(self) -> Optional[TCPSegment]:
         """The Telnet / SSH segment this packet carries, if any."""
         return self.payload if isinstance(self.payload, TCPSegment) else None
+
+    @property
+    def aaa(self) -> Optional[AAAMessage]:
+        """The RADIUS message this packet carries (TACACS+ rides in ``tcp``), if any."""
+        return self.payload if isinstance(self.payload, AAAMessage) else None
 
     @property
     def ntp(self) -> Optional[NTPMessage]:

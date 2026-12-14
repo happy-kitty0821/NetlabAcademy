@@ -51,6 +51,7 @@ from simulator_core.cli.ospfv3 import Ospfv3Commands
 from simulator_core.cli.raguard import RaGuardCommands
 from simulator_core.cli.remote import RemoteCommands, host_cmds as _remote_host_cmds
 from simulator_core.cli.ntp import NtpCommands
+from simulator_core.cli.aaa import AAACommands
 from simulator_core.cli.fhrp import FhrpCommands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
@@ -124,6 +125,7 @@ def _format_pipe_help(items) -> str:
 class CLISession(
     RemoteCommands,
     NtpCommands,
+    AAACommands,
     CommandTrees,
     BootCommands,
     SystemCommands,
@@ -287,6 +289,9 @@ class CLISession(
         if self.mode == CLIMode.ACL_CONFIG:
             return f"{hostname}{self._acl_prompt()}"
         if self.mode == CLIMode.ROUTER_CONFIG and isinstance(self.current_router, tuple):
+            from simulator_core.cli import aaa as aaa_cli
+            if aaa_cli.submode(self.current_router):
+                return f"{hostname}{aaa_cli.prompt_suffix(self.current_router[0])}"
             if self.current_router[0] == "raguard":
                 return f"{hostname}(config-ra-guard)#"
             if self.current_router[0] == "vrrp":
@@ -321,6 +326,8 @@ class CLISession(
         )
         if self._exec_depth == 0 and raw.strip() and is_command:
             self.history.append(raw.strip())
+            if self._aaa_user is not None:
+                self._aaa_command(raw.strip())      # aaa accounting commands (cli/aaa.py)
         # VTP: a command that changes the VLAN database is refused on a
         # client and raises a server's revision (cli/vtp.py).
         switch = self._get_switch() if self._exec_depth == 0 else None
@@ -647,6 +654,9 @@ class CLISession(
             return self._voice_tree()
         if self.mode == CLIMode.ROUTER_CONFIG:
             if isinstance(self.current_router, tuple):
+                from simulator_core.cli import aaa as aaa_cli
+                if aaa_cli.submode(self.current_router):
+                    return aaa_cli.sub_tree(self.current_router[0])
                 if self.current_router[0] == "raguard":
                     return self._raguard_policy_tree()
                 if self.current_router[0] == "vrrp":
@@ -970,6 +980,9 @@ class CLISession(
 
     def _cmd_enable(self, tokens: list[str]) -> str:
         config = self._get_config()
+        if (self.mode == CLIMode.USER_EXEC and config is not None and config.aaa.new_model
+                and config.aaa.enable_list):
+            return self._aaa_enable()           # aaa authentication enable default (cli/aaa.py)
         if (self.mode == CLIMode.USER_EXEC and config is not None
                 and (config.enable_secret_hash or config.enable_password_hash)):
             self.pending_input = "enable_pw"
@@ -1020,6 +1033,12 @@ class CLISession(
         self._attempts = 0
         out = self._banner()
         con = self._line_config()
+        config = self._get_config()
+        if config is not None and config.aaa.new_model:
+            # aaa new-model: the method lists decide (cli/aaa.py).
+            if self._aaa_begin(None):
+                return out + "\nUser Access Verification\n"
+            return out.rstrip("\n")
         if con is not None and con.login_local:
             self.pending_input = "login_user"
             return out + "\nUser Access Verification\n"
@@ -1041,6 +1060,7 @@ class CLISession(
                                       "Configured from console by console")
 
     def _logout(self) -> str:
+        self._aaa_stop()                        # accounting stop (cli/aaa.py)
         if self.line[0] == "vty":
             # A Telnet / SSH session ends: the client prints the close.
             self._closed = True
@@ -1099,6 +1119,9 @@ class CLISession(
             self._login_user = value
             self.pending_input = "login_pw"
             return ""
+
+        if kind == "login_pw" and self._aaa_methods is not None and config is not None:
+            return self._aaa_password(value)    # aaa new-model (cli/aaa.py)
 
         if kind == "login_pw":
             con = self._line_config()

@@ -1582,11 +1582,15 @@ class Switch(L3Switching):
         if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet)
                 and frame.payload.dst == own_ip
-                and (frame.payload.tcp is not None or frame.payload.ntp is not None)):
-            # Telnet / SSH to the switch (l3/tcp.py), NTP (l3/ntp.py).
-            from simulator_core.l3 import ntp, tcp
+                and (frame.payload.tcp is not None or frame.payload.ntp is not None
+                     or frame.payload.aaa is not None)):
+            # Telnet / SSH to the switch (l3/tcp.py), NTP (l3/ntp.py),
+            # RADIUS replies (l3/aaa.py).
+            from simulator_core.l3 import aaa, ntp, tcp
             if frame.payload.tcp is not None:
                 tcp.receive(self._sim, self, frame.payload)
+            elif frame.payload.aaa is not None:
+                aaa.receive(self._sim, self, frame.payload)
             else:
                 ntp.receive(self._sim, self, frame.payload)
             return True

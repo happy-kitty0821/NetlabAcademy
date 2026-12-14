@@ -291,13 +291,15 @@ class SimulationDeviceStateView(APIView):
 
 class SimulationServerServicesView(APIView):
     """
-    The Server appliance's DHCP, DNS and syslog services.
+    The Server appliance's DHCP, DNS, syslog and AAA (TACACS+ / RADIUS) services.
 
       GET  /api/v1/labs/simulations/<id>/devices/<device_id>/services/
-           configuration and state (pools and leases, DNS records, syslog)
-      PUT  same URL, body { "dhcp": {...}, "dns": {...}, "syslog": {...} }
-           replaces the configuration; 400 names a bad field
-      POST same URL, body { "action": "clear_syslog" }
+           configuration and state (pools and leases, DNS records, syslog,
+           AAA clients, users and log; never a password)
+      PUT  same URL, body { "dhcp": {...}, "dns": {...}, "syslog": {...},
+           "aaa": {...} } replaces the configuration ("aaa" left out: kept);
+           400 names a bad field
+      POST same URL, body { "action": "clear_syslog" | "clear_aaa_log" }
     """
 
     permission_classes = [IsAuthenticated]
@@ -333,13 +335,14 @@ class SimulationServerServicesView(APIView):
                          lambda s: adapter.configure_server_services(s, device_id, request.data))
 
     def post(self, request, session_id: str, device_id: str):
-        if request.data.get("action") != "clear_syslog":
+        action = request.data.get("action")
+        if action not in ("clear_syslog", "clear_aaa_log"):
             return Response(
                 {"error": {"code": "invalid", "message": "Unknown action."}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return self._run(session_id, device_id,
-                         lambda s: adapter.clear_server_syslog(s, device_id))
+        clear = adapter.clear_server_syslog if action == "clear_syslog" else adapter.clear_server_aaa_log
+        return self._run(session_id, device_id, lambda s: clear(s, device_id))
 
 
 class SimulationCucmView(SimulationServerServicesView):
