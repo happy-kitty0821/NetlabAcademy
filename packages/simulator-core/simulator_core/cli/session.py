@@ -102,6 +102,22 @@ def _iface_context(before: list[str]) -> bool:
         return True
     return False
 
+
+#: Output modifiers after "|", as IOS lists them (the ones the simulator runs).
+_PIPE_FILTERS = (
+    ("begin", "Begin with the line that matches"),
+    ("count", "Count number of lines which match regular expression"),
+    ("exclude", "Exclude lines that match"),
+    ("include", "Include lines that match"),
+    ("section", "Filter a section of output"),
+)
+
+
+def _format_pipe_help(items) -> str:
+    width = max(len(k) for k, _ in items)
+    return "\n".join(f"  {k:<{width}}  {h}" for k, h in items)
+
+
 @dataclass
 class CLISession(
     CommandTrees,
@@ -334,26 +350,32 @@ class CLISession(
 
         # Inline ?-help (can appear anywhere on the line)
         if stripped.endswith("?"):
+            if "|" in stripped and stripped.partition("|")[0].strip():
+                return self._pipe_help(stripped.partition("|")[2])
             return self._inline_help(stripped)
 
         # ── Pipe filter extraction ────────────────────────────────────────────
-        # Split on the first '|' to separate the command from its filter.
-        # The pipe character is NOT a valid command token, so any '|' means
-        # the user intends a filter modifier.
+        # Split on the first '|' to separate the command from its filter
+        # ("show run | include ip|vlan": the rest is the expression).  The
+        # filter keyword may be abbreviated as on IOS: "| i", "| inc",
+        # "| exc", "| sec", "| beg".
         pipe_filter: Optional[tuple[str, str]] = None  # (filter_type, pattern)
-        if "|" in stripped:
-            cmd_part, _, filter_part = stripped.partition("|")
-            filter_part = filter_part.strip()
-            filter_tokens = filter_part.split(None, 1)
-            if filter_tokens:
-                ftype = filter_tokens[0].lower()
-                if ftype in ("include", "exclude", "section", "begin"):
-                    pattern = filter_tokens[1] if len(filter_tokens) > 1 else ""
-                    pipe_filter = (ftype, pattern)
-                    stripped = cmd_part.strip()
-                else:
-                    # Unknown filter keyword — fall through to let dispatch report error
-                    pass
+        if "|" in stripped and stripped.partition("|")[0].strip():
+            cmd_part, _, filter_part = line.lstrip().partition("|")
+            word = filter_part.split(None, 1)
+            if not word:
+                return "% Incomplete command."
+            found = [k for k, _ in _PIPE_FILTERS if k.startswith(word[0].lower())]
+            if len(found) != 1:
+                col = len(cmd_part) + 1 + (len(filter_part) - len(filter_part.lstrip()))
+                if len(found) > 1:
+                    return _ambiguous(word[0], found)
+                return " " * (len(self.prompt()) + col) + "^\n% Invalid input detected at '^' marker."
+            pattern = word[1].strip() if len(word) > 1 else ""
+            if not pattern:
+                return "% Incomplete command."
+            pipe_filter = (found[0], pattern)
+            stripped = cmd_part.strip()
 
         tokens = stripped.split()
 
@@ -771,6 +793,20 @@ class CLISession(
         # Should not reach here
         return _format_help(node_list)
 
+    def _pipe_help(self, after: str) -> str:
+        """IOS ? help after the pipe: the filters, a filter word, or the expression."""
+        word_help = not after[:-1].endswith(" ") and after[:-1].strip() != ""
+        words = after[:-1].split()
+        if not words:
+            return _format_pipe_help(_PIPE_FILTERS)
+        if word_help and len(words) == 1:
+            found = [k for k, _ in _PIPE_FILTERS if k.startswith(words[0].lower())]
+            return "  ".join(found) if found else "% Unrecognized command"
+        found = [k for k, _ in _PIPE_FILTERS if k.startswith(words[0].lower())]
+        if len(found) != 1:
+            return "% Unrecognized command"
+        return "  LINE  Regular Expression"
+
     def _apply_pipe_filter(self, output: str, ftype: str, pattern: str) -> str:
         """
         Apply a Cisco-style output filter to a command's output.
@@ -801,6 +837,9 @@ class CLISession(
 
         if ftype == "exclude":
             return "\n".join(l for l in lines if not matches(l))
+
+        if ftype == "count":
+            return f"Number of lines which match regexp = {sum(1 for l in lines if matches(l))}"
 
         if ftype == "begin":
             result: list[str] = []
