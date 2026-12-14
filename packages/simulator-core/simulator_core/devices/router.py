@@ -238,6 +238,13 @@ class Router:
             # Unicast frames a switch flooded towards it (unknown destination)
             # belong to another station and must not be routed a second time.
             iface = self._device.interfaces.get(event.interface_name)
+            if frame.payload.fhrp is not None:
+                # HSRP / GLBP hellos and VRRP advertisements (l3/fhrp.py).
+                from simulator_core.l3 import fhrp
+                if self._acl_permits(event, frame.payload, event.interface_name, "in"):
+                    fhrp.receive(self._sim, self, event.interface_name, frame.payload.src,
+                                 frame.payload.fhrp, frame.src_mac)
+                return
             if frame.payload.ospf is not None:
                 # OSPF hellos to 224.0.0.5 are for the OSPF process only.
                 from simulator_core.l3 import ospf
@@ -248,7 +255,7 @@ class Router:
                                      frame.payload.src, frame.payload.ospf)
                 return
             if (iface is not None and not frame.dst_mac.is_broadcast
-                    and frame.dst_mac != iface.mac):
+                    and frame.dst_mac != iface.mac and not self._virtual_mac(event.interface_name, frame)):
                 return
             if not self._acl_permits(event, frame.payload, event.interface_name, "in"):
                 return
@@ -256,6 +263,13 @@ class Router:
 
         elif frame.ethertype == EthernetFrame.ETHERTYPE_IPV6:
             self.ipv6.receive(event.interface_name, frame, event.time)
+
+    def _virtual_mac(self, iface_name: str, frame: EthernetFrame) -> bool:
+        """The frame is for a virtual MAC this router serves (HSRP, VRRP, GLBP)."""
+        if "fhrp" not in self.__dict__:
+            return False
+        from simulator_core.l3 import fhrp
+        return fhrp.owns_mac(self, iface_name, frame.dst_mac)
 
     def ipv6_transmit(self, event: FrameTransmit) -> None:
         """How l3/ipv6.py puts a frame on the wire (subinterfaces tag it)."""
@@ -278,6 +292,16 @@ class Router:
         # Learn sender mapping
         self._arp_cache[arp.sender_ip] = arp.sender_mac
 
+        if arp.operation == ARPMessage.ARP_REQUEST and "fhrp" in self.__dict__:
+            # A virtual gateway address this router serves: answered with
+            # the group's virtual MAC (l3/fhrp.py).
+            from simulator_core.l3 import fhrp
+            vmac = fhrp.arp_answer(self, iface_name, arp.target_ip, arp.sender_mac)
+            if vmac is not None:
+                self._send_arp_reply(event, arp, iface, sender_ip=arp.target_ip, mac=vmac,
+                                     frame_mac=fhrp.arp_frame_source(iface, vmac))
+                return
+
         if arp.operation == ARPMessage.ARP_REQUEST and arp.target_ip == own_ip:
             # Reply to ARP request for our IP
             self._send_arp_reply(event, arp, iface)
@@ -299,8 +323,10 @@ class Router:
             self._unblock_pending_pings(arp.sender_ip, arp.sender_mac)
 
     def _send_arp_reply(self, event: FrameArrival, request: ARPMessage, iface,
-                        sender_ip: Optional[IPv4Address] = None) -> None:
-        own_mac = iface.mac
+                        sender_ip: Optional[IPv4Address] = None,
+                        mac: Optional[MACAddress] = None,
+                        frame_mac: Optional[MACAddress] = None) -> None:
+        own_mac = mac if mac is not None else iface.mac
         own_ip = sender_ip if sender_ip is not None else iface.ip_config.address
         t = event.time + 1
 
@@ -312,7 +338,7 @@ class Router:
             target_ip=request.sender_ip,
         )
         frame = EthernetFrame(
-            src_mac=own_mac,
+            src_mac=frame_mac or own_mac,
             dst_mac=request.sender_mac,
             ethertype=EthernetFrame.ETHERTYPE_ARP,
             payload=reply,
@@ -425,6 +451,16 @@ class Router:
                     self.telephony.receive(pkt)
                 elif pkt.sip is not None:
                     self.telephony.receive_sip(pkt)
+                return
+
+        if "fhrp" in self.__dict__:
+            # The virtual gateway address of a group this router serves.
+            from simulator_core.l3 import fhrp
+            if fhrp.is_virtual_ip(self, pkt.dst):
+                if (pkt.protocol == IPv4Packet.PROTOCOL_ICMP
+                        and isinstance(pkt.payload, ICMPMessage)
+                        and pkt.payload.type == ICMPMessage.ECHO_REQUEST):
+                    self._send_icmp_echo_reply(event, pkt)
                 return
 
         # Decrement TTL

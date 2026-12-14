@@ -574,6 +574,8 @@ class SystemCommands:
         lines += ipv6_global_lines(router or switch)
         from simulator_core.cli.raguard import raguard_global_lines
         lines += raguard_global_lines(switch)
+        from simulator_core.cli.fhrp import global_lines as fhrp_global_lines
+        lines += fhrp_global_lines(self._route_owner())
         # IOS lists port-channel interfaces before the physical ports.
         ordered = sorted(device.interfaces.items(), key=lambda kv: not kv[1].is_port_channel)
         for name, iface in ordered:
@@ -590,13 +592,15 @@ class SystemCommands:
             from simulator_core.cli.nat import nat_iface_lines
             from simulator_core.cli.ipv6 import ipv6_iface_lines
             from simulator_core.cli.ospfv3 import ospfv3_iface_lines
+            from simulator_core.cli.fhrp import iface_lines as fhrp_iface_lines
             lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), name)
                                         + nat_iface_lines(router, name)
                                         + ospf_iface_lines(self._route_owner(), name)
                                         + (ipv6_iface_lines(iface)
                                            + ospfv3_iface_lines(router or switch, name)
                                            if getattr(router or switch, "ipv6", None) is not None
-                                           else []))
+                                           else [])
+                                        + fhrp_iface_lines(self._route_owner(), name))
         route_owner = self._route_owner()
         lines += ospf_running_config(route_owner)
         from simulator_core.cli.nat import nat_running_config
@@ -663,12 +667,14 @@ class SystemCommands:
         from simulator_core.cli.ipv6 import ipv6_iface_lines
         from simulator_core.cli.ospfv3 import ospfv3_iface_lines
         v6_owner = self._get_router() or switch
+        from simulator_core.cli.fhrp import iface_lines as fhrp_iface_lines
         lines += insert_iface_lines(block, acl_iface_lines(self._acl_owner(), matches[0])
                                     + nat_iface_lines(self._get_router(), matches[0])
                                     + ospf_iface_lines(self._route_owner(), matches[0])
                                     + (ipv6_iface_lines(iface) + ospfv3_iface_lines(v6_owner, matches[0])
                                        if getattr(v6_owner, "ipv6", None) is not None
-                                       else []))
+                                       else [])
+                                    + fhrp_iface_lines(self._route_owner(), matches[0]))
         lines += ["end"]
         return "\n".join(lines)
 

@@ -23,6 +23,8 @@ becomes a list of checks for the instructor to pick from:
   NAT            for a router the solution sets up NAT on: which inside
                  hosts are translated (and to what) on their way to an
                  outside address
+  redundancy     each HSRP, VRRP or GLBP group the solution runs: the
+                 role the device settles in (active, standby, master...)
 
 Devices are matched by their id (a copy of a lab keeps them), then by
 hostname.  Suggestions are cleaned like any check, and those the
@@ -124,6 +126,27 @@ class _Lab:
         sim = self.session.simulation if self.session is not None else None
         st = RG.peek(sim._switches.get(device_id)) if sim is not None else None
         return {lab_checks.iface_name(p) for p in st.attached if st.blocks(p)} if st is not None else set()
+
+    def fhrp_roles(self, device_id: str) -> dict[tuple, tuple[str, str]]:
+        """(port, protocol, group, ipv6) → (role, virtual address) for groups that have settled."""
+        from simulator_core.l3 import fhrp as F
+        from simulator_core.l3 import ipv6 as V6
+        sim = self.session.simulation if self.session is not None else None
+        owner = (sim._routers.get(device_id) or sim._switches.get(device_id)) if sim else None
+        st = F.peek(owner) if owner is not None else None
+        out = {}
+        for g in (st.groups.values() if st is not None else ()):
+            role = {"Active": "active", "Standby": "standby", "Master": "master", "Backup": "backup",
+                    "Listen": "listen"}.get(g.state)
+            if g.proto == F.GLBP and role == "listen" and any(
+                    f.state == F.ACTIVE for f in g.forwarders.values()):
+                role = "avf"
+            if role is None or (role == "listen" and g.proto != F.GLBP):
+                continue
+            vip = g.virtual_ip
+            text = "" if vip is None else V6.fmt(vip) if g.family == 6 else str(vip)
+            out[(lab_checks.iface_name(g.iface), g.proto, g.number, g.family == 6)] = (role, text)
+        return out
 
     def ospf_routes6(self, device_id: str) -> list[dict[str, str]]:
         """Installed OSPFv3 routes, as checks._routes gives IPv4 ones: prefix and source."""
@@ -289,6 +312,16 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
         guarded = solution.ra_guarded(t_id) - starter.ra_guarded(s_id)
         for port in sorted(guarded, key=lambda n: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", n)]):
             out.append(("Security", {"kind": "ra_guard", "device": s_id, "interface": port}))
+
+    before_roles = starter.fhrp_roles(s_id) if s_id in starter.devices else {}
+    for (port, proto, number, v6), (role, vip) in sorted(solution.fhrp_roles(t_id).items()):
+        if before_roles.get((port, proto, number, v6)) == (role, vip):
+            continue
+        check = {"kind": "fhrp", "device": s_id, "interface": port, "protocol": proto,
+                 "fhrp_group": number, "expect": role, "virtual_ip": vip}
+        if v6:
+            check["ipv6"] = True
+        out.append(("Redundancy", check))
 
     for prefix, next_hop in sorted(solution.static_routes(t_id) - starter.static_routes(s_id)):
         out.append(("Routing", {"kind": "route", "device": s_id, "prefix": prefix, "source": "static",

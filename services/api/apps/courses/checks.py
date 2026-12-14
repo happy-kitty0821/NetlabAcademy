@@ -47,7 +47,7 @@ from apps.labs.services import simulation_adapter as adapter
 
 KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
          "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl",
-         "nat", "ipv6_address", "ra_guard")
+         "nat", "ipv6_address", "ra_guard", "fhrp")
 MAX_CHECKS = 50
 MAX_TEXT = 200
 MAX_LINES = 10
@@ -75,6 +75,8 @@ EXPECT = {
     "nat": ("translated", "untranslated"),
     "ipv6_address": ("present", "absent"),
     "ra_guard": ("blocks", "allows"),
+    # HSRP/GLBP: active, standby, listen; VRRP: master, backup; GLBP: avf (forwards traffic).
+    "fhrp": ("active", "standby", "listen", "master", "backup", "avf"),
 }
 
 # Which devices a kind can use: None = any.
@@ -96,6 +98,7 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "nat": ("router",),
     "ipv6_address": ("router", "switch", "host"),
     "ra_guard": ("switch",),
+    "fhrp": ("router", "switch"),
 }
 
 _DEVICE_ERRORS = {
@@ -371,6 +374,40 @@ def _clean_ra_guard(raw, check, devices):
     check["interface"] = _interface(raw, "interface", "The port")
 
 
+FHRP_PROTOCOLS = ("hsrp", "vrrp", "glbp")
+_FHRP_GROUPS = {"hsrp": (0, 4095), "vrrp": (1, 255), "glbp": (0, 1023)}
+_FHRP_ROLES = {"hsrp": ("active", "standby", "listen"), "vrrp": ("master", "backup"),
+               "glbp": ("active", "standby", "listen", "avf")}
+_FHRP_NAMES = {"hsrp": "HSRP", "vrrp": "VRRP", "glbp": "GLBP"}
+
+
+def _clean_fhrp(raw, check, devices):
+    check["interface"] = _interface(raw, "interface", "The port")
+    proto = _choice(raw, "protocol", FHRP_PROTOCOLS, "The protocol must be hsrp, vrrp or glbp.")
+    lo, hi = _FHRP_GROUPS[proto]
+    try:
+        group = int(raw.get("fhrp_group", lo if proto != "vrrp" else 1))
+    except (TypeError, ValueError):
+        group = -1
+    if not lo <= group <= hi:
+        raise serializers.ValidationError(f"The {_FHRP_NAMES[proto]} group must be a number from {lo} to {hi}.")
+    if not raw.get("expect") and proto == "vrrp":
+        check["expect"] = "master"
+    if check["expect"] not in _FHRP_ROLES[proto]:
+        raise serializers.ValidationError(
+            f"A {_FHRP_NAMES[proto]} router can be: {', '.join(_FHRP_ROLES[proto])}.")
+    if proto == "glbp" and devices[check["device"]]["model"] != "router":
+        raise serializers.ValidationError("GLBP runs on routers.")
+    check["protocol"], check["fhrp_group"] = proto, group
+    check["ipv6"] = bool(raw.get("ipv6"))
+    if check["ipv6"] and proto == "glbp":
+        raise serializers.ValidationError("GLBP is IPv4 only.")
+    vip = _text(raw, "virtual_ip", "The virtual address", required=False)
+    if vip:
+        vip = _ipv6(vip, "The virtual address") if check["ipv6"] else _ipv4(vip, "The virtual address")
+    check["virtual_ip"] = vip
+
+
 def _clean_interface(raw, check, devices):
     check["interface"] = _interface(raw, "interface", "The port")
     status = raw.get("status") or ""
@@ -572,6 +609,7 @@ _CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
     "ospf_router": _clean_ospf_router, "acl": _clean_acl, "nat": _clean_nat,
     "ipv6_address": _clean_ipv6_address,
     "ra_guard": _clean_ra_guard,
+    "fhrp": _clean_fhrp,
 }
 
 
@@ -625,6 +663,16 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
         if expect == "blocks":
             return f"{check['interface']} on {name} blocks router advertisements (RA guard)"
         return f"{check['interface']} on {name} lets router advertisements through"
+    if kind == "fhrp":
+        proto = _FHRP_NAMES[check["protocol"]] + ("v6" if check.get("ipv6") and check["protocol"] == "hsrp" else "")
+        role = {"active": "the active router", "standby": "the standby router", "listen": "a listening router",
+                "master": "the master", "backup": "a backup", "avf": "a forwarder (AVF)"}[expect]
+        if check["protocol"] == "glbp" and expect in ("active", "standby"):
+            role = f"the {expect} virtual gateway (AVG)" if expect == "active" else "the standby virtual gateway"
+        text = f"{name} is {role} for {proto} group {check['fhrp_group']} on {check['interface']}"
+        if check.get("virtual_ip"):
+            text += f" ({check['virtual_ip']})"
+        return text
     if kind == "ipv6_address":
         where = f"{check['interface']} on {name}" if check.get("interface") else name
         what = (f"an EUI-64 address in {check['address']}" if check.get("eui64")
@@ -958,6 +1006,42 @@ def _run_ra_guard(ctx, check):
         detail = (f"Policy {policy.name}, device-role {policy.device_role}"
                   + (", trusted port" if policy.trusted else ""))
     return blocks == (check["expect"] == "blocks"), detail
+
+
+def _run_fhrp(ctx, check):
+    """The device's role in a first hop redundancy group (l3/fhrp.py)."""
+    from simulator_core.l3 import fhrp as F
+    device = ctx.devices[check["device"]]
+    iface = _device_iface(device, check["interface"])
+    if iface is None:
+        return False, f"{ctx.name(check['device'])} has no port {check['interface']}."
+    sim = ctx.session.simulation
+    owner = sim._routers.get(check["device"]) or sim._switches.get(check["device"])
+    st = F.peek(owner) if owner is not None else None
+    proto, name = check["protocol"], _FHRP_NAMES[check["protocol"]]
+    number = check["fhrp_group"]
+    g = st.find(proto, iface.name, number, 6 if check.get("ipv6") else 4) if st is not None else None
+    if g is None:
+        return False, f"No {name} group {number} on {check['interface']}"
+    vip = g.virtual_ip
+    shown = _addr_text(vip) if vip is not None else "no virtual address"
+    detail = f"{name} group {number} is {g.state}, priority {F.effective_priority(owner, st, g)}, {shown}"
+    expect = check["expect"]
+    if expect == "avf":
+        n = sum(1 for f in g.forwarders.values() if f.state == F.ACTIVE)
+        ok = n > 0
+        detail += f", forwarding for {n} virtual MAC{'s' if n != 1 else ''}"
+    else:
+        ok = g.state.lower() == expect
+    if ok and check.get("virtual_ip"):
+        wanted = ipaddress.ip_address(check["virtual_ip"])
+        ok = vip == wanted or wanted in g.virtual_addresses()
+    return ok, detail
+
+
+def _addr_text(addr) -> str:
+    from simulator_core.l3 import ipv6 as V6
+    return V6.fmt(addr) if isinstance(addr, ipaddress.IPv6Address) else str(addr)
 
 
 def _run_ipv6_address(ctx, check):
@@ -1390,6 +1474,7 @@ _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "ospf_router": _run_ospf_router, "acl": _run_acl, "nat": _run_nat,
     "ipv6_address": _run_ipv6_address,
     "ra_guard": _run_ra_guard,
+    "fhrp": _run_fhrp,
 }
 
 

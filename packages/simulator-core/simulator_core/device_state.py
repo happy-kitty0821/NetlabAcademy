@@ -118,6 +118,11 @@ def _reset_learned(proto) -> None:
     if raguard is not None:
         # RA guard drop counters restart at boot; policies are configuration.
         raguard.clear_runtime()
+    fhrp = proto.__dict__.get("fhrp")
+    if fhrp is not None:
+        # HSRP / VRRP / GLBP states, routers heard and track states are
+        # learned; groups and track objects are configuration.
+        fhrp.clear_runtime()
     dai = getattr(proto, "dai", None)
     if dai is not None:
         dai.stats.clear()

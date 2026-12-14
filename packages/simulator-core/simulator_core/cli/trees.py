@@ -252,6 +252,11 @@ class CommandTrees:
         if self._get_switch() is not None:
             from simulator_core.cli.raguard import graft_global
             graft_global(tree)
+        if self._ospf_capable():
+            # First hop redundancy: track objects, fhrp version (cli/fhrp.py).
+            from simulator_core.cli.fhrp import global_cmds
+            tree += global_cmds(negate=False, xe=self._fhrp_xe())
+            self._graft(tree, ("no",), global_cmds(negate=True, xe=self._fhrp_xe()))
         return tree
 
     def _voice_cmds(self, cmds: list[Cmd]) -> list[Cmd]:
@@ -498,6 +503,11 @@ class CommandTrees:
         if self._get_switch() is not None:
             from simulator_core.cli.raguard import graft_iface
             graft_iface(tree)
+        if self._ospf_capable():
+            # HSRP, VRRP and GLBP (cli/fhrp.py).
+            from simulator_core.cli.fhrp import iface_cmds
+            tree += iface_cmds(negate=False, glbp=self._fhrp_glbp())
+            self._graft(tree, ("no",), iface_cmds(negate=True, glbp=self._fhrp_glbp()))
         return tree
 
     def _iface_tree_common(self) -> list[Cmd]:
@@ -813,6 +823,9 @@ class CommandTrees:
         if self._get_switch() is not None:
             from simulator_core.cli.raguard import graft_show
             graft_show(cmds)
+        if self._ospf_capable():
+            from simulator_core.cli.fhrp import show_cmds
+            cmds += show_cmds(glbp=self._fhrp_glbp())
         return cmds
 
     def _show_subcmds_all(self) -> list[Cmd]:

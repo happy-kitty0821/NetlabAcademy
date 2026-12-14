@@ -163,7 +163,12 @@ class L3Switching:
         return rt
 
     def own_ips(self) -> set[IPv4Address]:
-        return {svi.ip_config.address for _vlan, svi in self._mgmt_svis()}
+        ips = {svi.ip_config.address for _vlan, svi in self._mgmt_svis()}
+        if "fhrp" in self.__dict__:
+            # Virtual gateway addresses of HSRP / VRRP / GLBP groups it serves.
+            from simulator_core.l3 import fhrp
+            ips |= fhrp.virtual_ips(self)
+        return ips
 
     def l3_next_hop(self, dst: IPv4Address) -> Path:
         """Where routed traffic for *dst* leaves: the SVI and the next hop."""
@@ -273,7 +278,7 @@ class L3Switching:
         if stack is None or iface is None or not V6.is_active(iface) or not V6.usable(iface):
             return False
         stack.receive(iface.name, frame, time)
-        return frame.dst_mac == iface.mac
+        return frame.dst_mac == iface.mac or self._serves_mac(iface.name, frame.dst_mac)
 
     # ------------------------------------------------------------------
     # DHCP relay (ip helper-address)

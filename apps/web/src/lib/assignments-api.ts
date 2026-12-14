@@ -33,7 +33,10 @@ export type CheckKind =
   | "acl"
   | "nat"
   | "ipv6_address"
-  | "ra_guard";
+  | "ra_guard"
+  | "fhrp";
+
+export type FhrpProtocol = "hsrp" | "vrrp" | "glbp";
 
 export type AclProtocol = "ip" | "icmp" | "tcp" | "udp";
 
@@ -63,7 +66,8 @@ export interface AssignmentCheck {
    * present | absent; vlan: exists | absent; stp_root: root | not_root;
    * ospf_neighbor: present | absent; ospf_interface, ospf_router: match;
    * acl: permit | deny; nat: translated | untranslated; ipv6_address:
-   * present | absent; ra_guard: blocks | allows.
+   * present | absent; ra_guard: blocks | allows; fhrp: active | standby |
+   * listen (HSRP, GLBP), master | backup (VRRP), avf (GLBP).
    */
   expect?: string;
   /** Shown to the student when the check fails. */
@@ -119,7 +123,8 @@ export interface AssignmentCheck {
   // acl: the packet the list applied to ``interface`` in ``direction`` is
   // checked against (an ICMP echo, or a new TCP / UDP connection)
   direction?: "in" | "out";
-  protocol?: AclProtocol;
+  /** acl, nat: the packet's protocol; fhrp: hsrp | vrrp | glbp. */
+  protocol?: AclProtocol | FhrpProtocol;
   src?: string;
   dst?: string;
   port?: number | null;
@@ -129,6 +134,10 @@ export interface AssignmentCheck {
   // ipv6_address: ``address`` is the address/prefix, or with eui64 the /64
   // prefix the interface builds its EUI-64 address in
   eui64?: boolean;
+  // fhrp: the group on ``interface`` (and ``ipv6`` for an IPv6 group), and
+  // optionally its virtual address
+  fhrp_group?: number;
+  virtual_ip?: string;
 }
 
 const ROUTE_SOURCE_WORDS: Partial<Record<RouteSource, string>> = {
@@ -171,8 +180,25 @@ const ACL_PROTOCOL_WORDS: Record<AclProtocol, string> = {
 
 /** "TCP from 10.1.1.10 to 10.2.2.10 port 80", as the server words it. */
 export function aclFlowText(check: AssignmentCheck): string {
-  const proto = ACL_PROTOCOL_WORDS[check.protocol ?? "ip"];
+  const proto = ACL_PROTOCOL_WORDS[(check.protocol ?? "ip") as AclProtocol];
   return `${proto} from ${check.src} to ${check.dst}${check.port ? ` port ${check.port}` : ""}`;
+}
+
+const FHRP_NAMES: Record<FhrpProtocol, string> = { hsrp: "HSRP", vrrp: "VRRP", glbp: "GLBP" };
+
+function fhrpName(check: AssignmentCheck): string {
+  const proto = (check.protocol ?? "hsrp") as FhrpProtocol;
+  return FHRP_NAMES[proto] + (check.ipv6 && proto === "hsrp" ? "v6" : "");
+}
+
+/** "the active router", as the server words a check's role. */
+function fhrpRoleText(check: AssignmentCheck): string {
+  if (check.protocol === "glbp" && check.expect === "active") return "the active virtual gateway (AVG)";
+  if (check.protocol === "glbp" && check.expect === "standby") return "the standby virtual gateway";
+  return ({
+    active: "the active router", standby: "the standby router", listen: "a listening router",
+    master: "the master", backup: "a backup", avf: "a forwarder (AVF)",
+  } as Record<string, string>)[check.expect ?? "active"] ?? check.expect ?? "";
 }
 
 /** What the check looks for, in words (as the server describes it). */
@@ -269,6 +295,9 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
       return check.expect === "allows"
         ? `${check.interface} on ${name} lets router advertisements through`
         : `${check.interface} on ${name} blocks router advertisements (RA guard)`;
+    case "fhrp":
+      return `${name} is ${fhrpRoleText(check)} for ${fhrpName(check)} group ${check.fhrp_group} on ${check.interface}` +
+        (check.virtual_ip ? ` (${check.virtual_ip})` : "");
     case "stp_root":
       return `${name} ${check.expect === "not_root" ? "isn't" : "is"} the spanning-tree root for VLAN ${check.vlan}`;
     case "dhcp":

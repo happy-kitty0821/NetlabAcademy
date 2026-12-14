@@ -1493,6 +1493,20 @@ class Switch(L3Switching):
 
         if frame.ethertype == EthernetFrame.ETHERTYPE_ARP and isinstance(frame.payload, ARPMessage):
             arp = frame.payload
+            if arp.operation == ARPMessage.ARP_REQUEST and "fhrp" in self.__dict__:
+                # A virtual gateway address this switch serves (l3/fhrp.py).
+                from simulator_core.l3 import fhrp
+                vmac = fhrp.arp_answer(self, svi.name, arp.target_ip, arp.sender_mac)
+                if vmac is not None:
+                    reply = ARPMessage(operation=ARPMessage.ARP_REPLY, sender_mac=vmac,
+                                       sender_ip=arp.target_ip, target_mac=arp.sender_mac,
+                                       target_ip=arp.sender_ip)
+                    self._svi_send(time + 1, EthernetFrame(
+                        src_mac=fhrp.arp_frame_source(svi, vmac), dst_mac=arp.sender_mac,
+                        ethertype=EthernetFrame.ETHERTYPE_ARP, payload=reply,
+                        frame_id=self._frame_id(),
+                    ), vlan)
+                    return False
             if (arp.target_ip == own_ip or arp.sender_ip in self._mgmt_pending_arp
                     or arp.sender_ip in self._mgmt_pending_udp):
                 self._mgmt_arp[arp.sender_ip] = arp.sender_mac
@@ -1511,6 +1525,15 @@ class Switch(L3Switching):
                 self._mgmt_unblock(arp.sender_ip, arp.sender_mac)
             return frame.dst_mac == svi.mac
 
+        if (frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet) and frame.payload.fhrp is not None):
+            # An HSRP / GLBP hello or a VRRP advertisement for the SVI or
+            # routed port (l3/fhrp.py); the multicast is still flooded.
+            if "fhrp" in self.__dict__ and self._acl_in_permits(time, frame, svi):
+                from simulator_core.l3 import fhrp
+                fhrp.receive(self._sim, self, svi.name, frame.payload.src, frame.payload.fhrp,
+                             frame.src_mac)
+            return False
         if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet) and frame.payload.ospf is not None):
             # An OSPF hello for the SVI / routed port; the multicast is
@@ -1524,7 +1547,7 @@ class Switch(L3Switching):
             # the broadcast is still flooded.
             if self._acl_in_permits(time, frame, svi):
                 self.l3_dhcp_broadcast(frame, svi, vlan)
-        if frame.dst_mac != svi.mac:
+        if frame.dst_mac != svi.mac and not self._serves_mac(svi.name, frame.dst_mac):
             return False
         if not self._acl_in_permits(time, frame, svi):
             return True
@@ -1586,6 +1609,13 @@ class Switch(L3Switching):
             elif icmp.type == ICMPMessage.ECHO_REPLY:
                 self._mgmt_complete_echo(time, icmp)
         return True
+
+    def _serves_mac(self, iface_name: str, mac) -> bool:
+        """*mac* is the virtual MAC of an HSRP, VRRP or GLBP group this switch serves."""
+        if "fhrp" not in self.__dict__:
+            return False
+        from simulator_core.l3 import fhrp
+        return fhrp.owns_mac(self, iface_name, mac)
 
     def _svi_send(self, t: int, frame: EthernetFrame, vlan: int) -> None:
         """Inject a frame originated by the SVI into the VLAN at tick *t*."""

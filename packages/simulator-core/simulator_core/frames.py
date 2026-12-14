@@ -430,10 +430,92 @@ class OSPFHello:
         return f"Hello from {self.router_id}, area {area}{dr}{bdr}"
 
 
+# ---------------------------------------------------------------------------
+# First hop redundancy (l3/fhrp.py)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class HSRPMessage:
+    """
+    An HSRP message (UDP 1985 to 224.0.0.2 in version 1, 224.0.0.102 in
+    version 2; UDP 2029 to FF02::66 for IPv6).  ``op`` is ``hello``,
+    ``coup`` (a router with higher priority taking over) or ``resign``
+    (the active router giving up).  ``auth`` is the text key, or
+    ``md5:<key>`` for MD5 authentication.
+    """
+
+    version: int
+    op: str
+    state: str
+    group: int
+    priority: int
+    hello: float
+    hold: float
+    vip: Optional[Union[IPv4Address, IPv6Address]] = None
+    auth: str = ""
+
+    @property
+    def summary(self) -> str:
+        vip = f", virtual IP {self.vip}" if self.vip is not None else ""
+        return (f"HSRPv{self.version} {self.op.capitalize()} group {self.group}, "
+                f"{self.state}, priority {self.priority}{vip}")
+
+
+@dataclass(frozen=True)
+class VRRPMessage:
+    """
+    A VRRP advertisement (IP protocol 112 to 224.0.0.18, or FF02::12),
+    sent by the master only.  Priority 0 means the master is giving up.
+    """
+
+    version: int
+    group: int
+    priority: int
+    interval: float
+    vips: tuple = ()
+    auth: str = ""
+
+    @property
+    def summary(self) -> str:
+        vips = ", ".join(str(v) for v in self.vips)
+        return f"VRRPv{self.version} Advertisement group {self.group}, priority {self.priority}, {vips}"
+
+
+@dataclass(frozen=True)
+class GLBPMessage:
+    """
+    A GLBP hello (UDP 3222 to 224.0.0.102), sent by every member.  It
+    carries the sender's gateway (AVG) state and its forwarder weighting.
+    ``forwarders`` lists (number, state, owner address) of the virtual
+    forwarders the sender knows; the active gateway's list is the
+    assignment every member follows.
+    """
+
+    group: int
+    state: str
+    priority: int
+    weighting: int
+    hello: float
+    hold: float
+    vip: Optional[IPv4Address] = None
+    forwarders: tuple = ()
+    auth: str = ""
+    forwarding: bool = True         # False: weighting below the lower threshold
+
+    @property
+    def summary(self) -> str:
+        vip = f", virtual IP {self.vip}" if self.vip is not None else ""
+        return (f"GLBP Hello group {self.group}, {self.state}, priority {self.priority}, "
+                f"weighting {self.weighting}{vip}")
+
+
+FHRP_MESSAGES = (HSRPMessage, VRRPMessage, GLBPMessage)
+
+
 # Type alias for payloads carried inside an IPv4 packet.  DHCP, DNS and
 # syslog messages each stand for a UDP datagram carrying them.
 IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe,
-                    VoiceMessage, SipMessage, OSPFHello]
+                    VoiceMessage, SipMessage, OSPFHello, HSRPMessage, VRRPMessage, GLBPMessage]
 
 
 @dataclass(frozen=True)
@@ -467,6 +549,7 @@ class IPv4Packet:
     PROTOCOL_TCP: int = 6
     PROTOCOL_UDP: int = 17
     PROTOCOL_OSPF: int = 89
+    PROTOCOL_VRRP: int = 112
 
     @property
     def dhcp(self) -> Optional[DHCPMessage]:
@@ -502,6 +585,11 @@ class IPv4Packet:
     def ospf(self) -> Optional[OSPFHello]:
         """The OSPF hello this packet carries, if any."""
         return self.payload if isinstance(self.payload, OSPFHello) else None
+
+    @property
+    def fhrp(self):
+        """The HSRP, VRRP or GLBP message this packet carries, if any."""
+        return self.payload if isinstance(self.payload, FHRP_MESSAGES) else None
 
     @property
     def icmp(self) -> Optional[ICMPMessage]:
@@ -616,11 +704,17 @@ class IPv6Packet:
     dst: IPv6Address
     next_header: int        # 58 = ICMPv6, 17 = UDP, 89 = OSPF
     hop_limit: int
-    payload: Optional[Union[ICMPv6Message, UDPProbe, OSPFv3Hello]] = None
+    payload: Optional[Union[ICMPv6Message, UDPProbe, OSPFv3Hello, HSRPMessage, VRRPMessage]] = None
 
     NEXT_HEADER_ICMPV6: ClassVar[int] = 58
     NEXT_HEADER_UDP: ClassVar[int] = 17
     NEXT_HEADER_OSPF: ClassVar[int] = 89
+    NEXT_HEADER_VRRP: ClassVar[int] = 112
+
+    @property
+    def fhrp(self):
+        """The HSRP or VRRP message this packet carries, if any."""
+        return self.payload if isinstance(self.payload, FHRP_MESSAGES) else None
 
     @property
     def icmp(self) -> Optional[ICMPv6Message]:
