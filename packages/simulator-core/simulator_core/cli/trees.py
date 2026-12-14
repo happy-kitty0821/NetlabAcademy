@@ -27,6 +27,7 @@ from simulator_core.cli.dhcp_snooping import (
     _source_binding_tree,
 )
 from simulator_core.cli.engine import Cmd, _PRIVILEGED_SHOW, _vlan_arg
+from simulator_core.cli.system import line_privilege_arg_help, username_arg_help
 from simulator_core.cli.dtp import show_dtp_tree
 from simulator_core.cli.vtp import no_vtp_global_tree, show_vtp_tree, vtp_global_tree
 from simulator_core.cli.lldp import (
@@ -338,7 +339,8 @@ class CommandTrees:
                 handler=lambda s, t: s._cmd_enter_line(t)),
             Cmd("username",   "Establish User Name Authentication",
                 args_hint="<name> privilege <0-15> secret <password>",
-                handler=lambda s, t: s._cmd_username(t)),
+                handler=lambda s, t: s._cmd_username(t),
+                arg_help=username_arg_help),
             Cmd("enable",     "Modify enable password parameters",
                 children=[
                     Cmd("secret",   "Assign the privileged level secret",
@@ -778,13 +780,17 @@ class CommandTrees:
                         args_hint="<protocol>",
                         handler=lambda s, t: s._cmd_line_transport(t)),
                 ]),
-            Cmd("privilege",      "Change the current privilege level for this line",
-                args_hint="<level>",
-                handler=lambda s, t: s._cmd_line_privilege(t)),
+            Cmd("privilege",      "Change privilege level for line",
+                args_hint="level <0-15>",
+                handler=lambda s, t: s._cmd_line_privilege(t),
+                arg_help=line_privilege_arg_help),
             Cmd("no",            "Negate a command",
                 children=[
                     Cmd("login", "Disable password checking",
                         handler=lambda s, t: s._cmd_line_no_login(t)),
+                    Cmd("privilege", "Change privilege level for line",
+                        children=[Cmd("level", "Assign default privilege level for line",
+                                      handler=lambda s, t: s._cmd_line_no_privilege())]),
                     Cmd("password", "Remove password",
                         handler=lambda s, t: s._cmd_line_no_password(t)),
                     Cmd("exec-timeout", "Remove timeout",

@@ -980,6 +980,9 @@ class CLISession(
         if config is not None and config.console_line.login and config.console_line.password_hash:
             self.pending_input = "login_pw"
             return out + "\nUser Access Verification\n"
+        if config is not None and config.console_line.privilege >= 15:
+            # "privilege level 15" on the console without login: straight to Router#.
+            self.mode = CLIMode.PRIV_EXEC
         return out.rstrip("\n")
 
     def _log_config_exit(self) -> None:
