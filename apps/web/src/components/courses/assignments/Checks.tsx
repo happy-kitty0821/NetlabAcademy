@@ -65,7 +65,7 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
   { value: "fhrp", label: "Redundancy", icon: Split, models: ["router", "switch"],
     hint: "A router (or multilayer switch) has a role in an HSRP, VRRP or GLBP group on a port: active, standby, master, backup or a GLBP forwarder, with a virtual address." },
   { value: "remote_access", label: "Remote login", icon: KeyRound, models: ["router", "switch", "host"],
-    hint: "From a device, log in to an address with SSH or Telnet (and land at user or privileged EXEC), or be refused: keys, vty lines, transport input, access-class." },
+    hint: "From a device, log in to an address with SSH or Telnet (and land at user or privileged EXEC, authenticated locally or by TACACS+ / RADIUS), or be refused: keys, vty lines, transport input, access-class, AAA." },
   { value: "ntp", label: "NTP", icon: Clock, models: ["router", "switch"],
     hint: "A router's or switch's clock is (or isn't) synchronised by NTP, optionally to a given server. The check waits up to five minutes of lab time." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
@@ -389,6 +389,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     username: check?.username ?? "",
     password: check?.password ?? "",
     privileged: check?.privileged ?? "",
+    via: check?.via ?? "",
     server: check?.server ?? "",
     ospf6: check?.ipv6 ? "yes" : "",
     label: check?.label ?? "",
@@ -491,6 +492,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       username: t("username"),
       password: form.password,
       privileged: (expect === "login" ? form.privileged : "") as AssignmentCheck["privileged"],
+      via: (expect === "login" ? form.via : "") as AssignmentCheck["via"],
     },
     ntp: { server: expect === "synced" ? t("server") : "" },
   };
@@ -938,6 +940,16 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                   <option value="">Any level</option>
                   <option value="yes">Privileged EXEC (#)</option>
                   <option value="no">User EXEC (&gt;)</option>
+                </select>
+              </Field>
+            )}
+            {expect === "login" && (
+              <Field label="Authenticated by" optional note="How the login must be checked: the device's own usernames, or an AAA server (aaa new-model).">
+                <select value={form.via} onChange={set("via")} className={FIELD}>
+                  <option value="">Any method</option>
+                  <option value="local">Local user database</option>
+                  <option value="tacacs">TACACS+ server</option>
+                  <option value="radius">RADIUS server</option>
                 </select>
               </Field>
             )}

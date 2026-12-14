@@ -100,6 +100,9 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
             "dns": {"enabled": full["dns"]["enabled"], "records": full["dns"]["records"]},
             "syslog": {"enabled": full["syslog"]["enabled"]},
         }
+        aaa = host.services.aaa.saved()
+        if aaa["tacacs"] or aaa["radius"] or aaa["clients"] or aaa["users"]:
+            state["services"]["aaa"] = aaa
     if host.call_manager is not None:
         state["cucm"] = host.call_manager.config()
     return state

@@ -164,6 +164,70 @@ class LineType(Enum):
     AUX     = auto()
 
 
+_TYPE7_XLAT = "dsfd;kfoA,.iyewrkldJKDHSUBsgvca69834ncxv9873254k;fg87"
+
+
+def type7_encode(text: str) -> str:
+    """IOS type 7 ("key 7 ..." with service password-encryption); a fixed seed keeps it stable."""
+    seed = len(text) % 16
+    return f"{seed:02d}" + "".join(f"{ord(c) ^ ord(_TYPE7_XLAT[(seed + i) % len(_TYPE7_XLAT)]):02X}"
+                                   for i, c in enumerate(text))
+
+
+def type7_decode(text: str) -> Optional[str]:
+    """A type 7 string back to plain text, or None when it is not one."""
+    if len(text) < 4 or len(text) % 2 or not text[:2].isdigit():
+        return None
+    seed = int(text[:2])
+    try:
+        raw = bytes.fromhex(text[2:])
+    except ValueError:
+        return None
+    if seed > 15:
+        return None
+    return "".join(chr(b ^ ord(_TYPE7_XLAT[(seed + i) % len(_TYPE7_XLAT)])) for i, b in enumerate(raw))
+
+
+@dataclass
+class AAAServer:
+    """A TACACS+ or RADIUS server the device asks (``tacacs server`` / ``radius server``)."""
+    name: str
+    protocol: str                   # "tacacs" or "radius"
+    address: Optional[str] = None
+    key: str = ""
+    port: int = 0                   # TACACS+ 49; RADIUS auth-port 1812
+    acct_port: int = 1813           # RADIUS only
+    timeout: int = 5
+    legacy: bool = False            # "tacacs-server host" / "radius-server host"
+
+    @property
+    def key_name(self) -> str:
+        """Its key in AAAConfig.servers (legacy hosts are named by address, per protocol)."""
+        return f"{self.name}/{self.protocol}" if self.legacy else self.name
+
+
+@dataclass
+class AAAConfig:
+    """
+    ``aaa new-model`` and its method lists (l3/aaa.py, cli/aaa.py).  A
+    method is "local", "local-case", "line", "enable", "none",
+    "if-authenticated" or "group <tacacs+|radius|name>".
+    """
+    new_model: bool = False
+    login_lists: dict = field(default_factory=dict)     # list name -> [methods]
+    enable_list: Optional[list] = None                  # aaa authentication enable default
+    exec_author: dict = field(default_factory=dict)
+    console_author: bool = False                        # aaa authorization console
+    exec_acct: dict = field(default_factory=dict)       # start-stop
+    command_acct: dict = field(default_factory=dict)    # commands 15, start-stop
+    servers: dict = field(default_factory=dict)         # name -> AAAServer (in order)
+    groups: dict = field(default_factory=dict)          # name -> (protocol, [server names])
+    tacacs_source: str = ""                             # ip tacacs source-interface
+    radius_source: str = ""                             # ip radius source-interface
+    login_success_log: bool = False                     # login on-success log
+    login_failure_log: bool = False                     # login on-failure log
+
+
 @dataclass
 class LineConfig:
     """
@@ -189,6 +253,10 @@ class LineConfig:
     motd: bool = True
     privilege: int = 1
     access_class_in: str = ""       # "access-class <acl> in" (vty lines)
+    # aaa new-model: the method lists this line uses (empty: "default")
+    login_authentication: str = ""
+    authorization_exec: str = ""
+    accounting_exec: str = ""
 
     def set_password(self, password: str) -> None:
         self.password_hash = hashlib.sha256(password.encode()).hexdigest()
@@ -307,6 +375,7 @@ class DeviceConfig:
     # cryptography.  Like IOS it is not shown in the running-config; it is
     # kept with the saved configuration (write memory) and the lab.
     rsa_modulus: Optional[int] = None
+    aaa: AAAConfig = field(default_factory=AAAConfig)
     rsa_created: Optional[float] = None     # device clock when generated (UTC seconds)
     ssh_version: int = 0            # 0: not set (SSH 1.99); 1 or 2: "ip ssh version N"
     ssh_timeout: int = 120          # "ip ssh time-out"
@@ -422,6 +491,8 @@ class DeviceConfig:
             else:
                 lines.append(f"enable password {self.enable_password_text}")
 
+        lines += self._aaa_lines()
+
         # users
         for username, user in self.users.items():
             pw_display = f"5 {encode_type5(user.password_hash)}"
@@ -430,6 +501,10 @@ class DeviceConfig:
         if self.login_block is not None:
             block_for, attempts, within = self.login_block
             lines.append(f"login block-for {block_for} attempts {attempts} within {within}")
+        if self.aaa.login_failure_log:
+            lines.append("login on-failure log")
+        if self.aaa.login_success_log:
+            lines.append("login on-success log")
 
         # ip settings
         if self.no_ip_domain_lookup:
@@ -450,6 +525,10 @@ class DeviceConfig:
             lines.append(f"ip ssh time-out {self.ssh_timeout}")
         if self.ssh_retries != 3:
             lines.append(f"ip ssh authentication-retries {self.ssh_retries}")
+        if self.aaa.tacacs_source:
+            lines.append(f"ip tacacs source-interface {self.aaa.tacacs_source}")
+        if self.aaa.radius_source:
+            lines.append(f"ip radius source-interface {self.aaa.radius_source}")
 
         # logging
         if not self.logging_enabled:
@@ -468,6 +547,70 @@ class DeviceConfig:
         lines.append("!")
 
         return lines
+
+    def _aaa_lines(self) -> list[str]:
+        """aaa new-model and the method lists, after enable as on IOS."""
+        aaa = self.aaa
+        if not aaa.new_model:
+            return []
+        out = ["!", "aaa new-model", "!"]
+        for name, (protocol, members) in aaa.groups.items():
+            out.append(f"aaa group server {'tacacs+' if protocol == 'tacacs' else 'radius'} {name}")
+            out += [f" server name {m}" for m in members]
+            out.append("!")
+        for name, methods in aaa.login_lists.items():
+            out.append(f"aaa authentication login {name} {' '.join(methods)}")
+        if aaa.enable_list is not None:
+            out.append(f"aaa authentication enable default {' '.join(aaa.enable_list)}")
+        if aaa.console_author:
+            out.append("aaa authorization console")
+        for name, methods in aaa.exec_author.items():
+            out.append(f"aaa authorization exec {name} {' '.join(methods)}")
+        for name, methods in aaa.exec_acct.items():
+            out.append(f"aaa accounting exec {name} start-stop {' '.join(methods)}")
+        for name, (level, methods) in aaa.command_acct.items():
+            out.append(f"aaa accounting commands {level} {name} start-stop {' '.join(methods)}")
+        out += ["!", "aaa session-id common"]
+        return out
+
+    def _key_text(self, key: str) -> str:
+        return f"7 {type7_encode(key)}" if self.service_password_encryption else key
+
+    def aaa_server_lines(self) -> list[str]:
+        """The tacacs / radius server blocks, before the lines as on IOS."""
+        out: list[str] = []
+        legacy = [s for s in self.aaa.servers.values() if s.legacy]
+        for srv in legacy:
+            word = "tacacs-server" if srv.protocol == "tacacs" else "radius-server"
+            extra = ""
+            if srv.protocol == "radius" and (srv.port, srv.acct_port) != (1812, 1813):
+                extra = f" auth-port {srv.port} acct-port {srv.acct_port}"
+            key = f" key {self._key_text(srv.key)}" if srv.key else ""
+            out.append(f"{word} host {srv.address}{extra}{key}")
+        for srv in self.aaa.servers.values():
+            if srv.legacy:
+                continue
+            if srv.protocol == "tacacs":
+                out.append(f"tacacs server {srv.name}")
+                if srv.address:
+                    out.append(f" address ipv4 {srv.address}")
+                if srv.key:
+                    out.append(f" key {self._key_text(srv.key)}")
+                if srv.port != 49:
+                    out.append(f" port {srv.port}")
+                if srv.timeout != 5:
+                    out.append(f" timeout {srv.timeout}")
+            else:
+                out.append(f"radius server {srv.name}")
+                if srv.address:
+                    out.append(f" address ipv4 {srv.address} auth-port {srv.port} acct-port {srv.acct_port}")
+                if srv.key:
+                    out.append(f" key {self._key_text(srv.key)}")
+                if srv.timeout != 5:
+                    out.append(f" timeout {srv.timeout}")
+        if out:
+            out.append("!")
+        return out
 
     def line_config_lines(self, has_aux: bool) -> list[str]:
         """
@@ -496,6 +639,12 @@ class DeviceConfig:
             out.append(f" password 7 {encode_type7(line.password_hash)}")
         if line.logging_synchronous:
             out.append(" logging synchronous")
+        if line.authorization_exec:
+            out.append(f" authorization exec {line.authorization_exec}")
+        if line.accounting_exec:
+            out.append(f" accounting exec {line.accounting_exec}")
+        if line.login_authentication:
+            out.append(f" login authentication {line.login_authentication}")
         if line.login_local:
             out.append(" login local")
         elif line.login:

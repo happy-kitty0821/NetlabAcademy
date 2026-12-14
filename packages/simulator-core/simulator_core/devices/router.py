@@ -447,6 +447,9 @@ class Router:
                     tcp.receive(self._sim, self, pkt)       # Telnet / SSH (l3/tcp.py)
                 elif pkt.ntp is not None:
                     ntp.receive(self._sim, self, pkt)       # l3/ntp.py
+                elif pkt.aaa is not None:
+                    from simulator_core.l3 import aaa
+                    aaa.receive(self._sim, self, pkt)       # RADIUS replies (l3/aaa.py)
                 elif pkt.udp_probe is not None:
                     # No service on a traceroute port: the trace has arrived.
                     self._send_routed(traceroute.port_unreachable(pkt))

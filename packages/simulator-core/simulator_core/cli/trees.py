@@ -109,6 +109,9 @@ class CommandTrees:
         # Telnet / SSH clients, clear line (cli/remote.py); clock set (cli/ntp.py).
         from simulator_core.cli import ntp as ntp_cli, remote as remote_cli
         tree += remote_cli.exec_cmds() + ntp_cli.exec_cmds()
+        if self._aaa_owner() is not None:
+            from simulator_core.cli import aaa as aaa_cli      # test aaa (cli/aaa.py)
+            tree += aaa_cli.exec_cmds()
         self._graft(tree, ("clear",), remote_cli.clear_cmds())
         from simulator_core.cli.acl import acl_clear_cmd
         self._graft(tree, ("clear",), [acl_clear_cmd()])
@@ -252,6 +255,13 @@ class CommandTrees:
                     + ntp_cli.global_cmds(negate=True))
         self._graft(tree, ("ip",), remote_cli.ip_global_cmds(negate=False))
         self._graft(tree, ("no", "ip"), remote_cli.ip_global_cmds(negate=True))
+        if self._aaa_owner() is not None:
+            # aaa, tacacs / radius servers (cli/aaa.py)
+            from simulator_core.cli import aaa as aaa_cli
+            tree += aaa_cli.global_cmds(negate=False)
+            self._graft(tree, ("no",), aaa_cli.global_cmds(negate=True))
+            self._graft(tree, ("ip",), aaa_cli.ip_global_cmds(negate=False))
+            self._graft(tree, ("no", "ip"), aaa_cli.ip_global_cmds(negate=True))
         from simulator_core.cli.acl import acl_global_cmds, acl_ip_global_cmd
         tree += acl_global_cmds(negate=False)
         self._graft(tree, ("no",), acl_global_cmds(negate=True))
@@ -792,6 +802,14 @@ class CommandTrees:
         tree = self._line_tree_base()
         tree += line_cmds(negate=False)
         self._graft(tree, ("no",), line_cmds(negate=True))
+        if self._aaa_owner() is not None:
+            # login authentication, authorization exec, accounting exec (cli/aaa.py)
+            from simulator_core.cli import aaa as aaa_cli
+            tree += aaa_cli.line_cmds(negate=False)
+            self._graft(tree, ("no",), aaa_cli.line_cmds(negate=True))
+            self._graft(tree, ("login",), aaa_cli.line_login_cmds(negate=False) + [
+                Cmd("local", "Local password checking", handler=lambda s, t: s._cmd_line_login(t))])
+            self._graft(tree, ("no", "login"), aaa_cli.line_login_cmds(negate=True))
         return tree
 
     def _line_tree_base(self) -> list[Cmd]:
@@ -850,6 +868,9 @@ class CommandTrees:
         # SSH, login, keys (cli/remote.py); clock, NTP (cli/ntp.py).
         from simulator_core.cli import ntp as ntp_cli, remote as remote_cli
         cmds = [c for c in cmds if c.keyword != "clock"] + ntp_cli.show_cmds() + remote_cli.show_cmds()
+        if self._aaa_owner() is not None:
+            from simulator_core.cli import aaa as aaa_cli      # show aaa, show tacacs
+            cmds += aaa_cli.show_cmds()
         self._graft(cmds, ("ip",), remote_cli.show_ip_cmds())
         from simulator_core.cli.acl import acl_show_cmd
         cmds.append(acl_show_cmd())

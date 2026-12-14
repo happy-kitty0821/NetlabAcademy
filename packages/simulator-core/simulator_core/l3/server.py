@@ -70,6 +70,9 @@ class ServerServices:
         self.syslog_enabled: bool = False
         self.syslog: list[SyslogRecord] = []
         self._syslog_seq: int = 0
+        # TACACS+ and RADIUS (l3/aaa_server.py)
+        from simulator_core.l3.aaa_server import AAAService
+        self.aaa = AAAService()
 
     # ------------------------------------------------------------------
     # DNS / syslog
@@ -104,6 +107,8 @@ class ServerServices:
         syslog = data.get("syslog") or {}
         pools, ranges = _parse_pools(dhcp.get("pools") or [])
         records = _parse_records(dns.get("records") or [])
+        if "aaa" in data:
+            self.aaa.configure(data.get("aaa") or {})     # validates first; raises before changes
 
         self.dhcp.enabled = bool(dhcp.get("enabled"))
         for name in [n for n in self.dhcp.pools if n not in pools]:
@@ -154,6 +159,7 @@ class ServerServices:
                             for n, a in sorted(self.dns_records.items())],
                 "queries": self.dns_queries,
             },
+            "aaa": self.aaa.to_dict(),
             "syslog": {
                 "enabled": self.syslog_enabled,
                 "entries": [

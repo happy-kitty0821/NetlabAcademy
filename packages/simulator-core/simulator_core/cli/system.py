@@ -742,6 +742,7 @@ class SystemCommands:
         if device.model == DeviceModel.ROUTER and device.config.next_config_register != 0x2102:
             lines += ["!", f"config-register {device.config.next_config_register:#x}"]
         lines.append("!")
+        lines += device.config.aaa_server_lines()        # tacacs / radius servers (cli/aaa.py)
         lines += device.config.line_config_lines(has_aux=device.model == DeviceModel.ROUTER)
         from simulator_core.cli.ntp import ntp_running_config
         lines += ntp_running_config(device.config)

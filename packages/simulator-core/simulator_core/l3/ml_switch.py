@@ -225,10 +225,12 @@ class L3Switching:
             from simulator_core.l3 import dns_client
             dns_client.resolver(self).receive(pkt.dns)
             return
-        if pkt.tcp is not None or pkt.ntp is not None:
-            from simulator_core.l3 import ntp, tcp
+        if pkt.tcp is not None or pkt.ntp is not None or pkt.aaa is not None:
+            from simulator_core.l3 import aaa, ntp, tcp
             if pkt.tcp is not None:
                 tcp.receive(self._sim, self, pkt)
+            elif pkt.aaa is not None:
+                aaa.receive(self._sim, self, pkt)
             else:
                 ntp.receive(self._sim, self, pkt)
             return

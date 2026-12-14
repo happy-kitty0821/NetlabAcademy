@@ -935,6 +935,12 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
     return get_server_services(session, device_id)
 
 
+def clear_server_aaa_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """Empty the TACACS+ / RADIUS log of the server's AAA tab."""
+    _server_services(session, device_id).aaa.clear_log()
+    return get_server_services(session, device_id)
+
+
 # ---------------------------------------------------------------------------
 # The Internet cloud: its ISP addresses and the hosts beyond it
 # ---------------------------------------------------------------------------
@@ -1578,10 +1584,14 @@ def _frame_summary(frame) -> tuple[str, str]:
             return inner.protocol_name, f"{inner.summary} {route}{tag}"
         if isinstance(inner, SipMessage):
             return "SIP", f"{inner.summary} {route}{tag}"
-        from simulator_core.frames import NTPMessage, TCPSegment
+        from simulator_core.frames import AAAMessage, NTPMessage, TCPSegment
         if isinstance(inner, TCPSegment):
+            if inner.aaa is not None:
+                return "TACACS+", f"{inner.summary} {route}{tag}"
             label = {"ssh": "SSH", "telnet": "Telnet"}.get(inner.app, "TCP")
             return (label if inner.data else "TCP"), f"{inner.summary} {route}{tag}"
+        if isinstance(inner, AAAMessage):
+            return "RADIUS", f"{inner.summary} {route}{tag}"
         if isinstance(inner, NTPMessage):
             return "NTP", f"{inner.summary} {route}{tag}"
         return "IPv4", f"{route}{tag}"

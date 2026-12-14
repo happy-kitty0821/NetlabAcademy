@@ -218,7 +218,7 @@ export async function getConsoleMessages(
   return apiFetch(`/labs/simulations/${sessionId}/console/${encodeURIComponent(deviceId)}/`);
 }
 
-// ── Server appliance services (DHCP, DNS, syslog) ─────────────────────────────
+// ── Server appliance services (DHCP, DNS, syslog, AAA) ────────────────────────
 
 export interface DHCPPoolData {
   name: string;
@@ -249,7 +249,41 @@ export interface SyslogEntryData {
   text: string;
 }
 
+/** A router or switch allowed to ask the AAA server, with its shared key. */
+export interface AAAClientData {
+  address: string;
+  key: string;
+}
+
+/** An AAA user: the password is write-only (empty on save keeps the current one). */
+export interface AAAUserData {
+  username: string;
+  privilege: number;
+  password?: string;
+  password_set?: boolean;
+}
+
+export interface AAALogEntryData {
+  seq: number;
+  received: number;
+  protocol: "tacacs" | "radius";
+  client: string;
+  username: string;
+  kind: "authen" | "author" | "acct";
+  result: "pass" | "fail" | "error" | "dropped" | "record";
+  detail: string;
+}
+
+export interface AAAServiceData {
+  tacacs: boolean;
+  radius: boolean;
+  clients: AAAClientData[];
+  users: AAAUserData[];
+  log?: AAALogEntryData[];
+}
+
 export interface ServerServices {
+  aaa?: AAAServiceData;
   dhcp: {
     enabled: boolean;
     pools: DHCPPoolData[];
@@ -274,6 +308,13 @@ export async function saveServerServices(
   return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
     method: "PUT",
     body: JSON.stringify(config),
+  });
+}
+
+export async function clearServerAaaLog(sessionId: string, deviceId: string): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: "clear_aaa_log" }),
   });
 }
 
