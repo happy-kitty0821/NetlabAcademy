@@ -183,6 +183,7 @@ class Simulation:
         # being run, interfaces owed a triggered hello, LSA sequence numbers.
         self._in_ospf = False
         self._ospf_clock: Optional[float] = None
+        self._fhrp_clock: Optional[float] = None
         self._ospf_now: Optional[float] = None
         self._ospf_triggered = None
         self._ospf_lsa: dict = {}
@@ -262,6 +263,7 @@ class Simulation:
         self.run_phones()
         self.run_ospf()
         self.run_ipv6()
+        self.run_fhrp()
         self.deliver_syslog()
 
     def _ipv6_stacks(self) -> list:
@@ -302,6 +304,11 @@ class Simulation:
             ospfv3.run(self, exchange=exchange)
         finally:
             self._in_ospf = False
+
+    def run_fhrp(self, exchange: bool = True) -> None:
+        """HSRP, VRRP and GLBP on lab time (l3/fhrp.py): hellos, elections, failover."""
+        from simulator_core.l3 import fhrp
+        fhrp.run(self, exchange=exchange)
 
     def set_boot_timer(self, device_id: str, seconds: float,
                        on_expiry: Callable[[], None]) -> None:
@@ -425,6 +432,7 @@ class Simulation:
         self._offline.clear()
         self._ospf_clock = None
         self._ospf_lsa = {}
+        self._fhrp_clock = None
         self._syslog_outbox.clear()
         self._boot_timers.clear()
         # Increment all existing generations so queued BPDUHelloEvents become stale.
@@ -841,6 +849,8 @@ class Simulation:
             self.run_vtp()
         # Interfaces joining or leaving OSPF, and routes.
         self.run_ospf(exchange=False)
+        # First hop redundancy groups whose interface went up or down.
+        self.run_fhrp(exchange=False)
 
     def _log_native_vlan_mismatches(self) -> None:
         """Log %CDP-4-NATIVE_VLAN_MISMATCH for links whose ends disagree."""

@@ -17,7 +17,7 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle2, CircleSlash, EthernetPort, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, ShieldBan, Shuffle,
-  Pencil, Plus, Radar, Route, Router, Share2, Signpost, Terminal, Trash2, Waypoints, Workflow, XCircle,
+  Pencil, Plus, Radar, Route, Router, Share2, Signpost, Split, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -26,7 +26,7 @@ import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import {
   checkLabel, describeCheck, formatWhen, suggestChecks, updateAssignment,
   type Assignment, type AssignmentCheck, type CheckKind, type CheckResult, type CheckSuggestion,
-  type StarterDevice, type Submission,
+  type FhrpProtocol, type StarterDevice, type Submission,
 } from "@/lib/assignments-api";
 import { listLabs, type LabSummary } from "@/lib/lab-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
@@ -62,6 +62,8 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
     hint: "A router translates (or doesn't translate) an inside host on its way to an outside address: static, pool or PAT." },
   { value: "ra_guard", label: "RA guard", icon: ShieldBan, models: ["switch"],
     hint: "A switch port drops (or lets through) IPv6 router advertisements: an RA guard policy with device-role host is attached to it." },
+  { value: "fhrp", label: "Redundancy", icon: Split, models: ["router", "switch"],
+    hint: "A router (or multilayer switch) has a role in an HSRP, VRRP or GLBP group on a port: active, standby, master, backup or a GLBP forwarder, with a virtual address." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
     hint: "A device sees another one by CDP (on a port), so they're cabled and up." },
   { value: "stp_root", label: "STP root", icon: GitFork, models: ["switch"],
@@ -90,7 +92,19 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   nat: [{ value: "translated", label: "translates the host" }, { value: "untranslated", label: "leaves it untranslated" }],
   ipv6_address: [{ value: "present", label: "has the address" }, { value: "absent", label: "doesn't have it" }],
   ra_guard: [{ value: "blocks", label: "blocks router advertisements" }, { value: "allows", label: "lets them through" }],
+  fhrp: [],
 };
+
+/** The roles a device can have in a group of each protocol (the first is the default). */
+const FHRP_EXPECT: Record<FhrpProtocol, { value: string; label: string }[]> = {
+  hsrp: [{ value: "active", label: "is the active router" }, { value: "standby", label: "is the standby router" },
+    { value: "listen", label: "is listening" }],
+  vrrp: [{ value: "master", label: "is the master" }, { value: "backup", label: "is a backup" }],
+  glbp: [{ value: "active", label: "is the AVG" }, { value: "standby", label: "is the standby AVG" },
+    { value: "avf", label: "forwards traffic (AVF)" }, { value: "listen", label: "is listening" }],
+};
+
+const FHRP_GROUPS: Record<FhrpProtocol, [number, number]> = { hsrp: [0, 4095], vrrp: [1, 255], glbp: [0, 1023] };
 
 function kindIcon(kind?: CheckKind): LucideIcon {
   return KINDS.find((k) => k.value === kind)?.icon ?? Gauge;
@@ -362,6 +376,9 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     port: check?.port ? String(check.port) : "",
     global_ip: check?.global_ip ?? "",
     eui64: check?.eui64 ? "yes" : "",
+    fhrp_protocol: (check?.kind === "fhrp" ? check.protocol : "hsrp") as FhrpProtocol,
+    fhrp_group: check?.fhrp_group != null ? String(check.fhrp_group) : "1",
+    virtual_ip: check?.virtual_ip ?? "",
     ospf6: check?.ipv6 ? "yes" : "",
     label: check?.label ?? "",
     hint: check?.hint ?? "",
@@ -374,7 +391,10 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
   const [busy, setBusy] = useState(false);
   const choices = devicesFor(kind, devices);
   const device = choices.some((d) => d.id === form.device) ? form.device : (choices[0]?.id ?? "");
-  const expect = EXPECT[kind].some((e) => e.value === form.expect) ? form.expect : EXPECT[kind][0].value;
+  const glbpOk = devices.find((d) => d.id === device)?.model === "router";
+  const fhrpProtocol: FhrpProtocol = form.fhrp_protocol === "glbp" && !glbpOk ? "hsrp" : form.fhrp_protocol;
+  const expects = kind === "fhrp" ? FHRP_EXPECT[fhrpProtocol] : EXPECT[kind];
+  const expect = expects.some((e) => e.value === form.expect) ? form.expect : expects[0].value;
   const hostDevice = devices.find((d) => d.id === device);
   const neighbors = devices.filter((d) => d.id !== device && d.model !== "host");
   const neighbor = neighbors.some((d) => d.id === form.neighbor) ? form.neighbor : (neighbors[0]?.id ?? "");
@@ -447,6 +467,13 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     },
     ipv6_address: { interface: t("interface"), address: t("address"), eui64: form.eui64 === "yes" },
     ra_guard: { interface: t("interface") },
+    fhrp: {
+      interface: t("interface"),
+      protocol: fhrpProtocol,
+      fhrp_group: num("fhrp_group") ?? FHRP_GROUPS[fhrpProtocol][0],
+      ipv6: fhrpProtocol !== "glbp" && form.ospf6 === "yes",
+      virtual_ip: t("virtual_ip"),
+    },
   };
   const group = form.group.split(/\s+/).filter(Boolean).join(" ");
   const draft: AssignmentCheck = {
@@ -515,10 +542,10 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
               {choices.map((d) => <option key={d.id} value={d.id}>{d.hostname}</option>)}
             </select>
           </Field>
-          {EXPECT[kind].length > 1 && (
+          {expects.length > 1 && (
             <Field label={kind === "show" || kind === "config" ? "Passes when the lines" : "Passes when it"}>
               <select value={expect} onChange={set("expect")} className={FIELD}>
-                {EXPECT[kind].map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+                {expects.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
               </select>
             </Field>
           )}
@@ -829,6 +856,40 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Switch port" note="Where the hosts (or a rogue router) are cabled: Fa0/2, Gi1/0/5.">
               <input value={form.interface} onChange={set("interface")} placeholder="Fa0/2" className={mono} required />
+            </Field>
+          </div>
+        )}
+
+        {kind === "fhrp" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Protocol">
+              <select value={fhrpProtocol} onChange={set("fhrp_protocol")} className={FIELD}>
+                <option value="hsrp">HSRP</option>
+                <option value="vrrp">VRRP</option>
+                {glbpOk && <option value="glbp">GLBP</option>}
+              </select>
+            </Field>
+            <Field label="Group" note={`${FHRP_GROUPS[fhrpProtocol][0]} to ${FHRP_GROUPS[fhrpProtocol][1]}.`}>
+              <input type="number" min={FHRP_GROUPS[fhrpProtocol][0]} max={FHRP_GROUPS[fhrpProtocol][1]}
+                value={form.fhrp_group} onChange={set("fhrp_group")} className={mono} required />
+            </Field>
+            <Field label="Port" note="Where the group is configured: Gi0/0, Gi0/0.10, Vlan10.">
+              <input value={form.interface} onChange={set("interface")} placeholder="Gi0/0" className={mono} required />
+            </Field>
+            {fhrpProtocol !== "glbp" && (
+              <Field label="Address family">
+                <select value={form.ospf6} onChange={set("ospf6")} className={FIELD}>
+                  <option value="">IPv4</option>
+                  <option value="yes">IPv6</option>
+                </select>
+              </Field>
+            )}
+            <Field label="Virtual address" optional wide
+              note={form.ospf6 === "yes" && fhrpProtocol !== "glbp"
+                ? "The virtual link-local address (FE80::1) or a global one."
+                : "The group's virtual gateway address."}>
+              <input value={form.virtual_ip} onChange={set("virtual_ip")}
+                placeholder={form.ospf6 === "yes" && fhrpProtocol !== "glbp" ? "FE80::1" : "192.168.1.254"} className={mono} />
             </Field>
           </div>
         )}

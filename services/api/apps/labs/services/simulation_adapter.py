@@ -1549,6 +1549,10 @@ def _frame_summary(frame) -> tuple[str, str]:
             return "ICMP", f"{kind} {route} seq={inner.sequence}{tag}"
         if isinstance(inner, OSPFHello):
             return "OSPF", f"{inner.summary} {route}{tag}"
+        from simulator_core.frames import FHRP_MESSAGES
+        if isinstance(inner, FHRP_MESSAGES):
+            from simulator_core.l3.fhrp import protocol_name
+            return protocol_name(inner), f"{inner.summary} {route}{tag}"
         if isinstance(inner, UDPProbe):
             return "UDP", (f"traceroute probe {route} port {inner.dst_port} "
                            f"ttl={payload.ttl}{tag}")

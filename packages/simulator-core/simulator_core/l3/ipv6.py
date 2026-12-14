@@ -365,11 +365,11 @@ class IPv6Stack:
         return link_local(iface)
 
     def _transmit(self, iface_name: str, dst_mac: MACAddress, pkt: IPv6Packet,
-                  t: Optional[int] = None) -> None:
+                  t: Optional[int] = None, src_mac: Optional[MACAddress] = None) -> None:
         iface = self._device.interfaces.get(iface_name)
         if iface is None:
             return
-        frame = EthernetFrame(src_mac=iface.mac, dst_mac=dst_mac,
+        frame = EthernetFrame(src_mac=src_mac or iface.mac, dst_mac=dst_mac,
                               ethertype=EthernetFrame.ETHERTYPE_IPV6, payload=pkt,
                               frame_id=str(uuid.uuid4()))
         self.owner.ipv6_transmit(FrameTransmit(time=t if t is not None else self._sim.clock + 1,
@@ -537,12 +537,18 @@ class IPv6Stack:
         ll = link_local(iface) if iface is not None else None
         if iface is None or ll is None or not usable(iface):
             return
+        mac = iface.mac
+        virtual = _fhrp_ra_source(self.owner, name)
+        if virtual is False:
+            return                  # another router is active for the IPv6 group: its RAs stand
+        if virtual is not None:
+            ll, mac = virtual       # the active HSRP / VRRP router: from the virtual addresses
         prefixes = tuple(RAPrefix(network=a.network) for a in global_addresses(iface)
                          if a.prefix_len == 64 and "CAL" not in a.kind)
-        ra = ICMPv6Message(type=ICMPv6Message.ROUTER_ADVERTISEMENT, lladdr=iface.mac,
+        ra = ICMPv6Message(type=ICMPv6Message.ROUTER_ADVERTISEMENT, lladdr=mac,
                            router_lifetime=RA_LIFETIME, prefixes=prefixes)
         self.ra_sent += 1
-        self._transmit(name, multicast_mac(ALL_NODES), self._icmp(ll, ALL_NODES, ra))
+        self._transmit(name, multicast_mac(ALL_NODES), self._icmp(ll, ALL_NODES, ra), src_mac=mac)
 
     def _send_rs(self, name: str, iface: "Interface") -> None:
         ll = link_local(iface)
@@ -620,12 +626,16 @@ class IPv6Stack:
         iface = self._device.interfaces.get(name)
         if not isinstance(pkt, IPv6Packet) or iface is None or not is_active(iface):
             return
-        if not is_multicast_mac(frame.dst_mac) and frame.dst_mac != iface.mac:
+        virtual = _fhrp_virtual(self.owner, name)
+        to_me = frame.dst_mac == iface.mac or frame.dst_mac in virtual.values()
+        if not is_multicast_mac(frame.dst_mac) and not to_me:
             return                      # flooded unicast for someone else
-        mine = own_addresses(iface)
+        mine = own_addresses(iface) + list(virtual)
         groups = {ALL_NODES} | {solicited_node(a) for a in mine}
         if self.is_router and self.unicast_routing:
             groups |= {ALL_ROUTERS, ALL_SPF_ROUTERS, ALL_DR_ROUTERS}
+        if self.is_router and "fhrp" in self.owner.__dict__:
+            groups |= {FHRP_HSRP_GROUP, FHRP_VRRP_GROUP}
         if pkt.dst in mine or pkt.dst in groups:
             self._local(name, iface, frame, pkt, time)
             return
@@ -636,7 +646,7 @@ class IPv6Stack:
             self._local(name, iface, frame, pkt, time)
             return
         # Addressed to another station: route it (a router only).
-        if self.is_router and self.unicast_routing and frame.dst_mac == iface.mac:
+        if self.is_router and self.unicast_routing and to_me:
             self._forward(pkt, name)
 
     def _local(self, name: str, iface: "Interface", frame: EthernetFrame,
@@ -648,6 +658,10 @@ class IPv6Stack:
             if is_link_local(pkt.src):
                 from simulator_core.l3 import ospfv3
                 ospfv3.receive(self._sim, self.owner, name, pkt.src, pkt.ospfv3)
+        elif pkt.fhrp is not None:
+            if is_link_local(pkt.src):
+                from simulator_core.l3 import fhrp
+                fhrp.receive(self._sim, self.owner, name, pkt.src, pkt.fhrp, frame.src_mac)
         elif pkt.udp_probe is not None and pkt.dst not in MULTICAST_NET:
             # A traceroute probe: no service on that port, so the trace has
             # arrived (the answer comes from the address probed).
@@ -713,6 +727,21 @@ class IPv6Stack:
                  pkt: IPv6Packet, msg: ICMPv6Message, time: int) -> None:
         mine = own_addresses(iface)
         t = msg.type
+        virtual = _fhrp_virtual(self.owner, name)
+        if t == ICMPv6Message.NEIGHBOR_SOLICITATION and msg.target in virtual:
+            # The virtual address of an HSRP / VRRP group this router serves:
+            # answered with the group's virtual MAC.
+            vmac = virtual[msg.target]
+            if pkt.src != UNSPECIFIED:
+                self._learn(name, pkt.src, msg.lladdr or frame.src_mac, "STALE")
+            na = ICMPv6Message(type=ICMPv6Message.NEIGHBOR_ADVERTISEMENT, target=msg.target,
+                               lladdr=vmac, solicited=pkt.src != UNSPECIFIED, override=True,
+                               router=True)
+            dst = pkt.src if pkt.src != UNSPECIFIED else ALL_NODES
+            self._transmit(name, msg.lladdr or frame.src_mac if pkt.src != UNSPECIFIED
+                           else multicast_mac(ALL_NODES),
+                           self._icmp(msg.target, dst, na), src_mac=vmac)
+            return
         if t == ICMPv6Message.NEIGHBOR_SOLICITATION:
             if msg.target not in mine:
                 return
@@ -735,7 +764,7 @@ class IPv6Stack:
             self._transmit(name, msg.lladdr or frame.src_mac,
                            self._icmp(msg.target, pkt.src, na))
         elif t == ICMPv6Message.NEIGHBOR_ADVERTISEMENT:
-            if msg.target is None:
+            if msg.target is None or msg.target in virtual:
                 return
             if (name, msg.target) in self._tentative or (
                     msg.target in mine and frame.src_mac != iface.mac):
@@ -923,9 +952,31 @@ class IPv6Stack:
 # Packet trace
 # ---------------------------------------------------------------------------
 
+FHRP_HSRP_GROUP = IPv6Address("FF02::66")     # HSRP for IPv6
+FHRP_VRRP_GROUP = IPv6Address("FF02::12")     # VRRPv3
+
+
+def _fhrp_virtual(owner, name: str) -> dict:
+    """Virtual IPv6 addresses this router serves on *name* (l3/fhrp.py): {address: MAC}."""
+    if owner is None or "fhrp" not in getattr(owner, "__dict__", {}):
+        return {}
+    from simulator_core.l3 import fhrp
+    return fhrp.virtual_v6(owner, name)
+
+
+def _fhrp_ra_source(owner, name: str):
+    if owner is None or "fhrp" not in getattr(owner, "__dict__", {}):
+        return None
+    from simulator_core.l3 import fhrp
+    return fhrp.ra_source(owner, name)
+
+
 def describe(pkt: IPv6Packet) -> tuple[str, str]:
     """(protocol, one-line description) of an IPv6 packet, as a capture shows it."""
     route = f"{fmt(pkt.src)} → {fmt(pkt.dst)}"
+    if pkt.fhrp is not None:
+        from simulator_core.l3 import fhrp
+        return fhrp.protocol_name(pkt.fhrp), f"{pkt.fhrp.summary} {route}"
     probe = pkt.udp_probe
     if probe is not None:
         return "UDP", f"traceroute probe {route} port {probe.dst_port} hlim={pkt.hop_limit}"
@@ -993,6 +1044,9 @@ def packet_to_dict(pkt: IPv6Packet) -> dict:
                        "hello": h.hello, "dead": h.dead, "priority": h.priority,
                        "dr": str(h.dr), "bdr": str(h.bdr),
                        "neighbors": [str(n) for n in h.neighbors], "stub": h.stub}
+    if pkt.fhrp is not None:
+        from simulator_core.l3 import fhrp
+        d["fhrp"] = fhrp.message_to_dict(pkt.fhrp)
     return d
 
 
@@ -1020,6 +1074,9 @@ def packet_from_dict(d: dict) -> IPv6Packet:
             hello=h["hello"], dead=h["dead"], priority=h["priority"], dr=IPv4Address(h["dr"]),
             bdr=IPv4Address(h["bdr"]), neighbors=tuple(IPv4Address(n) for n in h["neighbors"]),
             stub=h["stub"])
+    if d.get("fhrp"):
+        from simulator_core.l3 import fhrp
+        payload = fhrp.message_from_dict(d["fhrp"])
     return IPv6Packet(src=IPv6Address(d["src"]), dst=IPv6Address(d["dst"]),
                       next_header=d["next_header"], hop_limit=d["hop_limit"], payload=payload)
 

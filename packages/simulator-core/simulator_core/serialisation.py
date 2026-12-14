@@ -40,8 +40,9 @@ from simulator_core.events import (
 )
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
-    OSPFHello, SipMessage, UDPProbe, VoiceMessage,
+    OSPFHello, SipMessage, UDPProbe, VoiceMessage, HSRPMessage, VRRPMessage, GLBPMessage,
 )
+from simulator_core.l3 import fhrp as _fhrp
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +240,9 @@ _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "voice": (VoiceMessage, _voice_to_dict, _voice_from_dict),
     "sip": (SipMessage, _sip_to_dict, _sip_from_dict),
     "ospf": (OSPFHello, _ospf_to_dict, _ospf_from_dict),
+    "hsrp": (HSRPMessage, _fhrp.message_to_dict, _fhrp.message_from_dict),
+    "vrrp": (VRRPMessage, _fhrp.message_to_dict, _fhrp.message_from_dict),
+    "glbp": (GLBPMessage, _fhrp.message_to_dict, _fhrp.message_from_dict),
 }
 
 

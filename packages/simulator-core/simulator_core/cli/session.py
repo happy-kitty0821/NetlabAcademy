@@ -49,6 +49,7 @@ from simulator_core.cli.names import NameCommands
 from simulator_core.cli.ospf import OspfCommands
 from simulator_core.cli.ospfv3 import Ospfv3Commands
 from simulator_core.cli.raguard import RaGuardCommands
+from simulator_core.cli.fhrp import FhrpCommands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
 from simulator_core.cli.ipv6 import Ipv6Commands
@@ -126,6 +127,7 @@ class CLISession(
     OspfCommands,
     Ospfv3Commands,
     RaGuardCommands,
+    FhrpCommands,
     AclCommands,
     NatCommands,
     Ipv6Commands,
@@ -246,6 +248,10 @@ class CLISession(
         if self.mode == CLIMode.ROUTER_CONFIG and isinstance(self.current_router, tuple):
             if self.current_router[0] == "raguard":
                 return f"{hostname}(config-ra-guard)#"
+            if self.current_router[0] == "vrrp":
+                return f"{hostname}(config-if-vrrp)#"
+            if self.current_router[0] == "track":
+                return f"{hostname}(config-track)#"
             return f"{hostname}(config-rtr)#"
         if self.mode == CLIMode.IFACE_CONFIG and device is not None:
             iface = device.interfaces.get(self.current_iface or "")
@@ -587,6 +593,10 @@ class CLISession(
             if isinstance(self.current_router, tuple):
                 if self.current_router[0] == "raguard":
                     return self._raguard_policy_tree()
+                if self.current_router[0] == "vrrp":
+                    return self._vrrp3_tree()
+                if self.current_router[0] == "track":
+                    return self._track_tree()
                 return self._ospfv3_router_tree()
             return self._ospf_router_tree()
         if self.mode == CLIMode.ACL_CONFIG:
@@ -861,7 +871,11 @@ class CLISession(
             self.mode = CLIMode.GLOBAL_CONFIG
             self.current_pool = None
         elif self.mode == CLIMode.ROUTER_CONFIG:
-            self.mode = CLIMode.GLOBAL_CONFIG
+            if isinstance(self.current_router, tuple) and self.current_router[0] == "vrrp":
+                # VRRPv3 group mode is under the interface: back to it.
+                self.mode = CLIMode.IFACE_CONFIG
+            else:
+                self.mode = CLIMode.GLOBAL_CONFIG
             self.current_router = None
         elif self.mode == CLIMode.ACL_CONFIG:
             self.mode = CLIMode.GLOBAL_CONFIG
