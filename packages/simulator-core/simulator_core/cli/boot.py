@@ -164,7 +164,9 @@ class BootCommands:
         if low and "startup-config".startswith(low):
             return self._startup_name()
         name = _flash_file(arg)
-        if name is not None and self._is_switch_device():
+        config = self._get_config()
+        if name is not None and (self._is_switch_device()
+                                 or (config is not None and name in config.flash_files)):
             return name
         return None
 
@@ -174,8 +176,12 @@ class BootCommands:
             return "% Copying into the running-config is not supported on this device."
         name = self._source_file(src)
         config = self._get_config()
-        if name is None or config is None or name not in config.saved_configs:
+        if name is None or config is None or (name not in config.saved_configs
+                                              and name not in config.flash_files):
             return f"%Error opening {src} (No such file or directory)"
+        flash = config.flash_files.get(name)
+        if name not in config.saved_configs and flash is not None and flash.kind != "config":
+            return f"%Error opening {src} (Invalid argument)"
         self._pending_arg = name
         self.pending_input = "copy_run_dest"
         return ""
@@ -188,8 +194,18 @@ class BootCommands:
         """
         config = self._get_config()
         saved = config.saved_configs.get(name) if config else None
-        if saved is None:
-            return f"%Error opening {name} (No such file or directory)"
+        if saved is None or saved.snapshot is None:
+            # A file copied in (copy tftp: ..., flash:x): merged line by line.
+            text = saved.text if saved is not None else None
+            flash = config.flash_files.get(name) if config else None
+            if text is None and flash is not None and flash.kind == "config":
+                text = flash.text
+            if text is None:
+                return f"%Error opening {name} (No such file or directory)"
+            errors = self._merge_running(text, f"flash:{name}" if saved is None else name)
+            size = len(text.encode())
+            tail = "".join(f"\n{e}" for e in errors)
+            return f"{tail}\n{size} bytes copied in 0.204 secs ({size * 5} bytes/sec)"
         self.simulation.load_device(self.device_id, saved.snapshot)
         self._get_config().config_modified = True
         size = len(saved.text.encode())
@@ -208,10 +224,12 @@ class BootCommands:
             files = [(plat.image, plat.image_size, "-rwx"), ("vlan.dat", 616, "-rwx")]
             for name, saved in sorted(config.saved_configs.items()):
                 files.append((name, len(saved.text.encode()), "-rwx"))
+            files += [(name, f.length, "-rwx") for name, f in config.flash_files.items()]
             header, total = "Directory of flash:/", plat.flash_total
         else:
             plat = self._router_platform()
             files = [(plat.image, plat.image_size, "-rw-")]
+            files += [(name, f.length, "-rw-") for name, f in config.flash_files.items()]
             header, total = f"Directory of {plat.flash}:/", plat.flash_total
         used = sum(size for _, size, _ in files)
         lines = [header, ""]
@@ -327,6 +345,13 @@ class BootCommands:
         ignore = router and bool(config.config_register & CONFREG_IGNORE_CONFIG)
         saved = None if ignore else self._startup()
         self.simulation.load_device(self.device_id, saved.snapshot if saved else None)
+        if saved is not None and saved.snapshot is None:
+            # A startup-config copied in (copy tftp: startup-config): IOS
+            # reads it line by line at boot.
+            from simulator_core import startup
+            startup.load_config_text(self.simulation, self.device_id, saved.text)
+            saved.snapshot = self.simulation.capture_device(self.device_id)
+            self._get_config().config_modified = False
         # Messages logged while the device was down are not shown; the
         # ports coming up are, after the boot messages.
         self._syslog_cursor = self.simulation.syslog_last_seq

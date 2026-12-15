@@ -291,15 +291,19 @@ class SimulationDeviceStateView(APIView):
 
 class SimulationServerServicesView(APIView):
     """
-    The Server appliance's DHCP, DNS, syslog and AAA (TACACS+ / RADIUS) services.
+    The Server appliance's DHCP, DNS, syslog, AAA (TACACS+ / RADIUS) and
+    file (TFTP / FTP) services.
 
       GET  /api/v1/labs/simulations/<id>/devices/<device_id>/services/
            configuration and state (pools and leases, DNS records, syslog,
-           AAA clients, users and log; never a password)
+           AAA clients, users and log, files and transfers; never a password)
       PUT  same URL, body { "dhcp": {...}, "dns": {...}, "syslog": {...},
-           "aaa": {...} } replaces the configuration ("aaa" left out: kept);
-           400 names a bad field
-      POST same URL, body { "action": "clear_syslog" | "clear_aaa_log" }
+           "aaa": {...}, "files": {...} } replaces the configuration ("aaa",
+           "files" left out: kept; the files themselves are kept); 400 names
+           a bad field
+      POST same URL, body { "action": "clear_syslog" | "clear_aaa_log" |
+           "clear_file_log" } or { "action": "delete_file" | "read_file",
+           "name": "<file>" } (read_file answers { "name", "text" })
     """
 
     permission_classes = [IsAuthenticated]
@@ -335,13 +339,24 @@ class SimulationServerServicesView(APIView):
                          lambda s: adapter.configure_server_services(s, device_id, request.data))
 
     def post(self, request, session_id: str, device_id: str):
-        action = request.data.get("action")
-        if action not in ("clear_syslog", "clear_aaa_log"):
+        action = request.data.get("action") if isinstance(request.data, dict) else None
+        if action in ("delete_file", "read_file"):
+            name = request.data.get("name")
+            if not isinstance(name, str) or not name:
+                return Response(
+                    {"error": {"code": "invalid", "message": "Name the file."}},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            op = adapter.delete_server_file if action == "delete_file" else adapter.read_server_file
+            return self._run(session_id, device_id, lambda s: op(s, device_id, name))
+        clear = {"clear_syslog": adapter.clear_server_syslog,
+                 "clear_aaa_log": adapter.clear_server_aaa_log,
+                 "clear_file_log": adapter.clear_server_file_log}.get(action)
+        if clear is None:
             return Response(
                 {"error": {"code": "invalid", "message": "Unknown action."}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        clear = adapter.clear_server_syslog if action == "clear_syslog" else adapter.clear_server_aaa_log
         return self._run(session_id, device_id, lambda s: clear(s, device_id))
 
 

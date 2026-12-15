@@ -41,7 +41,7 @@ from simulator_core.events import (
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
     OSPFHello, SipMessage, UDPProbe, VoiceMessage, HSRPMessage, VRRPMessage, GLBPMessage,
-    TCPSegment, NTPMessage, AAAMessage,
+    TCPSegment, NTPMessage, AAAMessage, TFTPMessage, FTPMessage,
 )
 from simulator_core.l3 import fhrp as _fhrp
 
@@ -237,14 +237,46 @@ def _tcp_to_dict(m: TCPSegment) -> dict[str, Any]:
            "app": m.app, "data": m.data, "seq": m.seq, "summary": m.summary}
     if m.aaa is not None:
         out["aaa"] = _aaa_to_dict(m.aaa)
+    if m.ftp is not None:
+        out["ftp"] = _ftp_to_dict(m.ftp)
     return out
 
 
 def _tcp_from_dict(d: dict[str, Any]) -> TCPSegment:
     aaa = d.get("aaa")
+    ftp = d.get("ftp")
     return TCPSegment(src_port=d["src_port"], dst_port=d["dst_port"], flags=d["flags"],
                       app=d.get("app", ""), data=d.get("data", ""), seq=d.get("seq", 0),
-                      aaa=_aaa_from_dict(aaa) if aaa else None)
+                      aaa=_aaa_from_dict(aaa) if aaa else None,
+                      ftp=_ftp_from_dict(ftp) if ftp else None)
+
+
+# A file's text (``chunk``) and a password's digest never go into the trace.
+_FTP_FIELDS = ("command", "argument", "code", "text", "pasv_port", "size")
+
+
+def _ftp_to_dict(m: FTPMessage) -> dict[str, Any]:
+    out = {**{f: getattr(m, f) for f in _FTP_FIELDS}, "summary": m.summary}
+    out["pasv_address"] = str(m.pasv_address) if m.pasv_address is not None else None
+    return out
+
+
+def _ftp_from_dict(d: dict[str, Any]) -> FTPMessage:
+    address = d.get("pasv_address")
+    return FTPMessage(**{f: d[f] for f in _FTP_FIELDS if f in d},
+                      pasv_address=IPv4Address(address) if address else None)
+
+
+_TFTP_FIELDS = ("op", "src_port", "dst_port", "filename", "block", "last_block", "size",
+                "error_code", "text")
+
+
+def _tftp_to_dict(m: TFTPMessage) -> dict[str, Any]:
+    return {**{f: getattr(m, f) for f in _TFTP_FIELDS}, "summary": m.summary}
+
+
+def _tftp_from_dict(d: dict[str, Any]) -> TFTPMessage:
+    return TFTPMessage(**{f: d[f] for f in _TFTP_FIELDS if f in d})
 
 
 _AAA_FIELDS = ("protocol", "kind", "code", "ident", "username", "privilege", "text",
@@ -283,6 +315,7 @@ _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "glbp": (GLBPMessage, _fhrp.message_to_dict, _fhrp.message_from_dict),
     "tcp": (TCPSegment, _tcp_to_dict, _tcp_from_dict),
     "ntp": (NTPMessage, _ntp_to_dict, _ntp_from_dict),
+    "tftp": (TFTPMessage, _tftp_to_dict, _tftp_from_dict),
     "aaa": (AAAMessage, _aaa_to_dict, _aaa_from_dict),
 }
 

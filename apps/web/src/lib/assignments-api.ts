@@ -36,7 +36,8 @@ export type CheckKind =
   | "ra_guard"
   | "fhrp"
   | "remote_access"
-  | "ntp";
+  | "ntp"
+  | "file";
 
 export type FhrpProtocol = "hsrp" | "vrrp" | "glbp";
 export type RemoteProtocol = "ssh" | "telnet";
@@ -71,7 +72,7 @@ export interface AssignmentCheck {
    * acl: permit | deny; nat: translated | untranslated; ipv6_address:
    * present | absent; ra_guard: blocks | allows; fhrp: active | standby |
    * listen (HSRP, GLBP), master | backup (VRRP), avf (GLBP); remote_access:
-   * login | refused; ntp: synced | unsynced.
+   * login | refused; ntp: synced | unsynced; file: present | absent.
    */
   expect?: string;
   /** Shown to the student when the check fails. */
@@ -100,7 +101,8 @@ export interface AssignmentCheck {
   mode?: "" | "access" | "trunk" | "routed";
   access_vlan?: number | null;
   ip?: string;
-  // vlan, stp_root
+  // vlan, stp_root (``name``: the VLAN name; file: the file on the server,
+  // optionally containing ``line``)
   vlan?: number;
   name?: string;
   ports?: string[];
@@ -323,6 +325,10 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
         : check.via === "local" ? ", authenticated by the local user database" : "";
       return `${name} can log in to ${check.target} with ${proto}${who}${level}${via}`;
     }
+    case "file":
+      return check.expect === "absent"
+        ? `${name} has no file “${check.name}”`
+        : `${name} has the file “${check.name}”${check.line ? ` containing ${quoteLines(check.line)}` : ""}`;
     case "ntp":
       return check.expect === "unsynced"
         ? `${name}'s clock is not synchronised by NTP`

@@ -64,6 +64,12 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
                           "rsa_modulus", None)
         if modulus:
             state["rsa"] = {"modulus": modulus}
+        if device.config.flash_files:
+            # Files copied into flash (cli/file_transfer.py).
+            state["flash"] = [
+                {"name": n, "kind": f.kind, "size": f.length,
+                 **({"text": f.text} if f.kind == "config" else {})}
+                for n, f in device.config.flash_files.items()]
         if device.model == DeviceModel.ROUTER:
             state["config_register"] = device.config.next_config_register
         else:
@@ -103,6 +109,8 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
         aaa = host.services.aaa.saved()
         if aaa["tacacs"] or aaa["radius"] or aaa["clients"] or aaa["users"]:
             state["services"]["aaa"] = aaa
+        if not host.services.files.is_default():
+            state["services"]["files"] = host.services.files.saved()
     if host.call_manager is not None:
         state["cucm"] = host.call_manager.config()
     return state
@@ -155,6 +163,9 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
         except (TypeError, ValueError):
             errors.append(f"config-register {state['config_register']!r}: not a number")
 
+    flash = state.get("flash")
+    if isinstance(flash, list) and device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
+        errors += _apply_flash(device, flash)
     rsa = state.get("rsa")
     if isinstance(rsa, dict) and device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
         try:
@@ -212,6 +223,31 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
     return errors
 
 
+def _apply_flash(device, items: list) -> list[str]:
+    """Files a router or switch kept in flash (at most 100; text at most 64 KB each)."""
+    from simulator_core.device_config import FlashFile
+    from simulator_core.l3.file_server import MAX_FILES, MAX_TEXT, valid_name
+    errors = []
+    for item in items[:MAX_FILES]:
+        try:
+            name = str(item["name"])
+            if not valid_name(name):
+                raise ValueError("not a file name")
+            if item.get("kind", "config") == "config":
+                text = str(item.get("text") or "")
+                if len(text.encode()) > MAX_TEXT:
+                    raise ValueError("too large")
+                device.config.flash_files[name] = FlashFile(kind="config", text=text)
+            else:
+                size = int(item.get("size") or 0)
+                if not 0 <= size <= 2 ** 34:
+                    raise ValueError("not a size")
+                device.config.flash_files[name] = FlashFile(kind="image", image=name, size=size)
+        except (KeyError, TypeError, ValueError) as exc:
+            errors.append(f"flash {item!r}: {exc}")
+    return errors
+
+
 def renew_dhcp_clients(sim: "Simulation", device_ids: list[str]) -> None:
     """
     Routers with ``ip address dhcp``, then PCs that used DHCP
@@ -223,7 +259,7 @@ def renew_dhcp_clients(sim: "Simulation", device_ids: list[str]) -> None:
         sim.run()
 
 
-def load_config_text(sim: "Simulation", device_id: str, text: str) -> list[str]:
+def load_config_text(sim: "Simulation", device_id: str, text: str, boot: bool = True) -> list[str]:
     """
     Run configuration *text* (a startup-config) on *device_id*, the way IOS
     loads it at boot: every line is a configuration command; an indented
@@ -234,6 +270,9 @@ def load_config_text(sim: "Simulation", device_id: str, text: str) -> list[str]:
     - an interface the configuration lists comes up unless its block says
       ``shutdown`` (a router's interfaces otherwise start shut down);
     - a multi-line ``banner ... ^C`` is read up to its closing ``^C``.
+
+    With *boot* False the text is merged into a running configuration
+    (``copy tftp: running-config``): an interface it lists keeps its state.
 
     Returns the lines that failed, with IOS's message.
     """
@@ -269,7 +308,7 @@ def load_config_text(sim: "Simulation", device_id: str, text: str) -> list[str]:
             _set_banner(sim, device_id, command.split()[1].lower(), "\n".join(body))
             continue
         output = session.execute(command)
-        if command.lower().startswith("interface ") and session.mode == CLIMode.IFACE_CONFIG:
+        if boot and command.lower().startswith("interface ") and session.mode == CLIMode.IFACE_CONFIG:
             session.execute("no shutdown")
         failure = _failure(output)
         if failure:

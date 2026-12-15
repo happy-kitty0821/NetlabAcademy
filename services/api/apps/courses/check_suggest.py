@@ -260,6 +260,17 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
         elif facts["ip"] and (facts["ip"], facts["gateway"]) != (before.get("ip"), before.get("gateway")):
             out.append(("Addressing", {"kind": "address", "device": s_id, "address": facts["ip"],
                                        "gateway": facts["gateway"]}))
+        # Backups the solution's server holds (copy ... tftp: / ftp:).
+        t_files = getattr(getattr(host, "services", None), "files", None)
+        try:
+            s_files = getattr(getattr(starter.host(s_id), "services", None), "files", None)
+        except (AttributeError, KeyError):
+            s_files = None
+        if t_files is not None:
+            had = set(s_files.files) if s_files is not None else set()
+            for f in t_files.user_files()[:5]:
+                if f.name not in had:
+                    out.append(("Management", {"kind": "file", "device": s_id, "name": f.name}))
         first = next(iter(solution.iface_facts(t_id)), None)
         out += _ipv6_suggestions(s_id, model, {first: facts} if first else {},
                                  {first: before} if first else {})

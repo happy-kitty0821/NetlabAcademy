@@ -110,6 +110,9 @@ class CommandTrees:
         from simulator_core.cli import ntp as ntp_cli, remote as remote_cli
         tree += remote_cli.exec_cmds() + ntp_cli.exec_cmds()
         if self._aaa_owner() is not None:
+            from simulator_core.cli import file_transfer as ft_cli     # delete flash: (cli/file_transfer.py)
+            tree += ft_cli.exec_cmds()
+        if self._aaa_owner() is not None:
             from simulator_core.cli import aaa as aaa_cli      # test aaa (cli/aaa.py)
             tree += aaa_cli.exec_cmds()
         self._graft(tree, ("clear",), remote_cli.clear_cmds())
@@ -128,6 +131,8 @@ class CommandTrees:
         return tree
 
     def _priv_tree_base(self) -> list[Cmd]:
+        from simulator_core.cli.file_transfer import copy_children
+
         def to_running() -> list[Cmd]:
             return [Cmd("running-config", "Update (merge with) current system configuration",
                         handler=lambda s, t: s._cmd_copy(t)),
@@ -188,17 +193,9 @@ class CommandTrees:
                 ],
                 # 'write' alone defaults to 'write memory'
                 handler=lambda s, t: s._save_startup_config()),
+            # running-config, startup-config, flash:, tftp:, ftp:, scp: (cli/file_transfer.py)
             Cmd("copy",      "Copy from one file to another",
-                children=[
-                    Cmd("running-config", "Copy from current system configuration",
-                        children=[
-                            Cmd("startup-config", "Copy to startup configuration",
-                                handler=lambda s, t: s._cmd_copy(t)),
-                        ]),
-                    Cmd("startup-config", "Copy from startup configuration", children=to_running()),
-                    Cmd("flash:", "Copy from flash: file system",
-                        arg=lambda t: True, children=to_running()),
-                ]),
+                children=copy_children(to_running)),
             Cmd("erase",     "Erase a filesystem",
                 children=[
                     Cmd("startup-config", "Erase the startup configuration",
@@ -255,6 +252,11 @@ class CommandTrees:
                     + ntp_cli.global_cmds(negate=True))
         self._graft(tree, ("ip",), remote_cli.ip_global_cmds(negate=False))
         self._graft(tree, ("no", "ip"), remote_cli.ip_global_cmds(negate=True))
+        if self._aaa_owner() is not None:
+            # ip ftp | tftp | scp (cli/file_transfer.py)
+            from simulator_core.cli import file_transfer as ft_cli
+            self._graft(tree, ("ip",), ft_cli.ip_global_cmds(negate=False))
+            self._graft(tree, ("no", "ip"), ft_cli.ip_global_cmds(negate=True))
         if self._aaa_owner() is not None:
             # aaa, tacacs / radius servers (cli/aaa.py)
             from simulator_core.cli import aaa as aaa_cli
@@ -871,6 +873,9 @@ class CommandTrees:
         if self._aaa_owner() is not None:
             from simulator_core.cli import aaa as aaa_cli      # show aaa, show tacacs
             cmds += aaa_cli.show_cmds()
+            if not any(c.keyword == "flash:" for c in cmds):
+                from simulator_core.cli import file_transfer as ft_cli     # show flash:
+                cmds += ft_cli.show_cmds()
         self._graft(cmds, ("ip",), remote_cli.show_ip_cmds())
         from simulator_core.cli.acl import acl_show_cmd
         cmds.append(acl_show_cmd())

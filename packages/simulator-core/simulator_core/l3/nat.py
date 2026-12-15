@@ -44,7 +44,7 @@ from dataclasses import dataclass, field, replace
 from ipaddress import IPv4Address, IPv4Network
 from typing import Optional
 
-from simulator_core.frames import AAAMessage, ICMPMessage, IPv4Packet, TCPSegment, UDPProbe
+from simulator_core.frames import AAAMessage, ICMPMessage, IPv4Packet, TCPSegment, TFTPMessage, UDPProbe
 
 #: Translation timeouts (seconds), the IOS defaults.
 TIMEOUT_ICMP = 60.0
@@ -293,6 +293,9 @@ def _endpoints(pkt: IPv4Packet) -> tuple[Optional[str], Optional[int], Optional[
     radius = pkt.aaa
     if radius is not None:
         return "udp", radius.src_port, radius.dst_port, True
+    tftp = pkt.tftp
+    if tftp is not None:
+        return "udp", tftp.src_port, tftp.dst_port, True
     if pkt.protocol in (IPv4Packet.PROTOCOL_UDP, IPv4Packet.PROTOCOL_TCP):
         from simulator_core.l3.acl import flow_of
         f = flow_of(pkt)
@@ -324,10 +327,16 @@ def _rewrite(pkt: IPv4Packet, *, src: Optional[IPv4Address] = None,
             port = src_port if src_port is not None else dst_port
         if port is not None and port != icmp.identifier:
             payload = replace(icmp, identifier=port)
-    elif isinstance(payload, (UDPProbe, TCPSegment, AAAMessage)):
+    elif isinstance(payload, (UDPProbe, TCPSegment, AAAMessage, TFTPMessage)):
         payload = replace(payload,
                           src_port=src_port if src_port is not None else payload.src_port,
                           dst_port=dst_port if dst_port is not None else payload.dst_port)
+        ftp = payload.ftp if isinstance(payload, TCPSegment) else None
+        if (ftp is not None and ftp.code == 227 and src is not None
+                and ftp.pasv_address == pkt.src):
+            # The FTP ALG: a server's passive-mode reply names its own
+            # (inside) address; the client must be told the translated one.
+            payload = replace(payload, ftp=replace(ftp, pasv_address=src))
     return replace(pkt, src=src if src is not None else pkt.src,
                    dst=dst if dst is not None else pkt.dst, payload=payload)
 

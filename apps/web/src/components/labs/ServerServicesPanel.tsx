@@ -3,8 +3,9 @@
 /**
  * ServerServicesPanel — the Server appliance's services: a DHCP server
  * (pools and leases), a DNS server (A records), a syslog server (the
- * messages routers and switches send with "logging host") and an AAA
- * server (TACACS+ and RADIUS for routers and switches with aaa new-model).
+ * messages routers and switches send with "logging host"), an AAA
+ * server (TACACS+ and RADIUS for routers and switches with aaa new-model)
+ * and a file server (TFTP and FTP for "copy ... tftp: / ftp:").
  *
  * The form is a draft: nothing changes on the server until Save, which
  * sends the whole configuration (the API rejects an invalid field with the
@@ -13,19 +14,23 @@
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import { Eye, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
 import {
   clearServerAaaLog,
+  clearServerFileLog,
   clearServerSyslog,
+  deleteServerFile,
   getServerServices,
+  readServerFile,
   saveServerServices,
   type AAAServiceData,
+  type FileServiceData,
   type DHCPPoolData,
   type DNSRecordData,
   type ServerServices,
 } from "@/lib/simulation-api";
 
-type Tab = "dhcp" | "dns" | "syslog" | "aaa";
+type Tab = "dhcp" | "dns" | "syslog" | "aaa" | "files";
 
 const REFRESH_MS = 2500;
 const INPUT = "w-full min-w-0 rounded border border-line bg-panel px-1.5 py-1 font-mono text-[12px] text-fg " +
@@ -68,8 +73,19 @@ function draftOf(state: ServerServices): ServerServices {
         username: u.username, privilege: u.privilege, password: "", password_set: u.password_set,
       })),
     },
+    // The settings only: leaving the file list out keeps the files.
+    files: {
+      tftp: state.files?.tftp ?? false,
+      ftp: state.files?.ftp ?? false,
+      anonymous: state.files?.anonymous ?? false,
+      accounts: (state.files?.accounts ?? []).map((a) => ({
+        username: a.username, write: a.write, password: "", password_set: a.password_set,
+      })),
+    },
   };
 }
+
+const NO_FILES: FileServiceData = { tftp: false, ftp: false, anonymous: false, accounts: [] };
 
 const NO_AAA: AAAServiceData = { tacacs: false, radius: false, clients: [], users: [] };
 
@@ -142,6 +158,7 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
     { id: "dns", label: "DNS", on: draft.dns.enabled },
     { id: "syslog", label: "Syslog", on: draft.syslog.enabled },
     { id: "aaa", label: "AAA", on: !!(draft.aaa?.tacacs || draft.aaa?.radius) },
+    { id: "files", label: "Files", on: !!(draft.files?.tftp || draft.files?.ftp) },
   ];
 
   return (
@@ -186,6 +203,13 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
           <AaaTab draft={draft} live={live} edit={edit}
             onClear={async () => setLive(await clearServerAaaLog(sessionId, deviceId))}
             onRefresh={() => void load()} />
+        )}
+        {tab === "files" && (
+          <FilesTab draft={draft} live={live} edit={edit}
+            onClear={async () => setLive(await clearServerFileLog(sessionId, deviceId))}
+            onRefresh={() => void load()}
+            onDelete={async (name) => setLive(await deleteServerFile(sessionId, deviceId, name))}
+            onRead={async (name) => (await readServerFile(sessionId, deviceId, name)).text} />
         )}
       </div>
     </div>
@@ -516,6 +540,205 @@ function AaaTab({ draft, live, edit, onClear, onRefresh }: TabProps & {
                   <td className={"pr-4 " + (e.result === "pass" ? "text-ok"
                     : e.result === "record" ? "text-fg-muted" : "text-danger")}>{RESULT_TEXT[e.result] ?? e.result}</td>
                   <td className="break-all">{e.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+function bytes(n: number): string {
+  if (n < 10_000) return `${n} B`;
+  if (n < 10_000_000) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1_048_576).toFixed(1)} MB`;
+}
+
+function FilesTab({ draft, live, edit, onClear, onRefresh, onDelete, onRead }: TabProps & {
+  onClear: () => Promise<void>;
+  onRefresh: () => void;
+  onDelete: (name: string) => Promise<void>;
+  onRead: (name: string) => Promise<string>;
+}) {
+  const files = draft.files ?? NO_FILES;
+  const setFiles = (patch: Partial<FileServiceData>) =>
+    edit((d) => ({ ...d, files: { ...(d.files ?? NO_FILES), ...patch } }));
+  const stored = live.files?.files ?? [];
+  const received = stored.filter((f) => !f.readonly);
+  const images = stored.filter((f) => f.readonly);
+  const entries = live.files?.log ?? [];
+  const [viewing, setViewing] = useState<{ name: string; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const endRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "nearest" }); }, [entries.length]);
+  const head = "text-left text-[11px] font-semibold text-fg-muted";
+
+  async function view(name: string) {
+    setError(null);
+    try {
+      setViewing({ name, text: await onRead(name) });
+    } catch (err) {
+      setError((err as { error?: { message?: string } })?.error?.message ?? "Could not open the file.");
+    }
+  }
+
+  async function remove(name: string) {
+    setError(null);
+    try {
+      await onDelete(name);
+      if (viewing?.name === name) setViewing(null);
+    } catch (err) {
+      setError((err as { error?: { message?: string } })?.error?.message ?? "Could not delete the file.");
+    }
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap gap-x-6">
+        <ServiceToggle label="TFTP (UDP 69)" checked={files.tftp} onChange={(on) => setFiles({ tftp: on })} />
+        <ServiceToggle label="FTP (TCP 21, passive)" checked={files.ftp} onChange={(on) => setFiles({ ftp: on })} />
+        <ServiceToggle label="Anonymous FTP (read only)" checked={files.anonymous}
+          onChange={(on) => setFiles({ anonymous: on })} />
+      </div>
+      <p className="mb-2 text-fg-subtle">
+        Routers and switches back up and restore their configuration with{" "}
+        <code className="font-mono">copy running-config tftp:</code> or{" "}
+        <code className="font-mono">copy ftp: running-config</code>. TFTP has no login; FTP checks the
+        accounts below (<code className="font-mono">ip ftp username</code> /{" "}
+        <code className="font-mono">ip ftp password</code> on the device, or{" "}
+        <code className="font-mono">ftp://user:password@host/file</code>).
+      </p>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section>
+          <h3 className="mb-1 font-semibold text-fg">FTP accounts</h3>
+          <table className="w-full border-separate border-spacing-x-1 border-spacing-y-1">
+            <thead><tr><th className={head}>Username</th><th className={head}>Password</th>
+              <th className={head}>Can upload</th><th /></tr></thead>
+            <tbody>
+              {files.accounts.map((a, i) => (
+                <tr key={i}>
+                  <td><input aria-label="FTP username" className={INPUT} value={a.username} autoComplete="off"
+                    onChange={(e) => setFiles({ accounts: files.accounts.map((x, k) => (k === i ? { ...x, username: e.target.value } : x)) })} /></td>
+                  <td><input aria-label="FTP password" type="password" className={INPUT} value={a.password ?? ""}
+                    autoComplete="new-password" placeholder={a.password_set ? "unchanged" : "password"}
+                    onChange={(e) => setFiles({ accounts: files.accounts.map((x, k) => (k === i ? { ...x, password: e.target.value } : x)) })} /></td>
+                  <td className="w-24 text-center">
+                    <input type="checkbox" aria-label={`${a.username || "Account"} can upload`} checked={a.write}
+                      className="accent-accent"
+                      onChange={(e) => setFiles({ accounts: files.accounts.map((x, k) => (k === i ? { ...x, write: e.target.checked } : x)) })} />
+                  </td>
+                  <td className="w-8">
+                    <button aria-label={`Remove account ${a.username || i + 1}`} className="rounded p-1 text-fg-muted hover:text-danger"
+                      onClick={() => setFiles({ accounts: files.accounts.filter((_, k) => k !== i) })}>
+                      <Trash2 size={13} aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button className="mt-1 flex items-center gap-1 rounded px-1.5 py-1 text-accent hover:bg-overlay"
+            onClick={() => setFiles({ accounts: [...files.accounts, { username: "", write: true, password: "" }] })}>
+            <Plus size={12} aria-hidden="true" /> Add account
+          </button>
+        </section>
+
+        <section>
+          <h3 className="mb-1 font-semibold text-fg">Files received</h3>
+          {received.length === 0 ? (
+            <p className="text-fg-subtle">None yet. Copy a configuration to this server from a router or switch.</p>
+          ) : (
+            <table className="w-full font-mono">
+              <thead><tr>
+                <th className={head}>Name</th><th className={head}>Size</th><th className={head}>From</th>
+                <th className={head}>Time</th><th />
+              </tr></thead>
+              <tbody>
+                {received.map((f) => (
+                  <tr key={f.name} className="align-top">
+                    <td className="break-all pr-3">{f.name}</td>
+                    <td className="whitespace-nowrap pr-3">{bytes(f.size)}</td>
+                    <td className="pr-3">{f.source || "-"}</td>
+                    <td className="whitespace-nowrap pr-3 text-fg-muted">{f.received === null ? "-" : labClock(f.received)}</td>
+                    <td className="whitespace-nowrap">
+                      {f.kind === "config" && (
+                        <button aria-label={`View ${f.name}`} onClick={() => void view(f.name)}
+                          className="rounded p-1 text-fg-muted hover:text-accent">
+                          <Eye size={13} aria-hidden="true" />
+                        </button>
+                      )}
+                      <button aria-label={`Delete ${f.name}`} onClick={() => void remove(f.name)}
+                        className="rounded p-1 text-fg-muted hover:text-danger">
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {images.length > 0 && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-fg-muted">IOS images ({images.length}, read only)</summary>
+              <ul className="mt-1 font-mono text-fg-muted">
+                {images.map((f) => <li key={f.name} className="break-all">{f.name} <span className="text-fg-subtle">{bytes(f.size)}</span></li>)}
+              </ul>
+            </details>
+          )}
+          {error && <p role="alert" className="mt-1 text-danger">{error}</p>}
+        </section>
+      </div>
+
+      {viewing && (
+        <section className="mt-3 rounded border border-line bg-panel">
+          <div className="flex items-center border-b border-line px-2 py-1">
+            <h3 className="font-mono font-semibold text-fg">{viewing.name}</h3>
+            <button aria-label="Close the file" onClick={() => setViewing(null)}
+              className="ml-auto rounded p-1 text-fg-muted hover:text-fg">
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <pre className="max-h-64 overflow-auto whitespace-pre p-2 font-mono text-[11px] text-fg">{viewing.text}</pre>
+        </section>
+      )}
+
+      <div className="mb-1 mt-4 flex flex-wrap items-center gap-3">
+        <h3 className="font-semibold text-fg">Transfers</h3>
+        <div className="ml-auto flex gap-1">
+          <button onClick={onRefresh} className="flex items-center gap-1 rounded px-2 py-1 text-fg-muted hover:bg-overlay hover:text-fg">
+            <RefreshCw size={12} aria-hidden="true" /> Refresh
+          </button>
+          <button onClick={() => void onClear()} disabled={entries.length === 0}
+            className="flex items-center gap-1 rounded px-2 py-1 text-fg-muted hover:bg-overlay hover:text-danger disabled:opacity-40">
+            <Trash2 size={12} aria-hidden="true" /> Clear
+          </button>
+        </div>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-fg-subtle">No transfers yet.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] font-mono">
+            <thead><tr className="text-left text-fg-muted">
+              <th className="pr-4 font-semibold">Time</th><th className="pr-4 font-semibold">Protocol</th>
+              <th className="pr-4 font-semibold">Client</th><th className="pr-4 font-semibold">User</th>
+              <th className="pr-4 font-semibold">File</th><th className="pr-4 font-semibold">Direction</th>
+              <th className="pr-4 font-semibold">Size</th><th className="font-semibold">Result</th>
+            </tr></thead>
+            <tbody>
+              {entries.map((e, i) => (
+                <tr key={e.seq} ref={i === entries.length - 1 ? endRef : undefined} className="align-top">
+                  <td className="whitespace-nowrap pr-4 text-fg-muted">{labClock(e.received)}</td>
+                  <td className="pr-4">{e.protocol.toUpperCase()}</td>
+                  <td className="pr-4">{e.client}</td>
+                  <td className="pr-4">{e.username || "-"}</td>
+                  <td className="break-all pr-4">{e.filename}</td>
+                  <td className="pr-4">{e.direction === "upload" ? "to server" : "from server"}</td>
+                  <td className="whitespace-nowrap pr-4">{e.size ? bytes(e.size) : "-"}</td>
+                  <td className={e.result === "ok" ? "text-ok" : "text-danger"}>{e.result}</td>
                 </tr>
               ))}
             </tbody>

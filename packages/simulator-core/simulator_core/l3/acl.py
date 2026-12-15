@@ -334,6 +334,8 @@ def flow_of(pkt: IPv4Packet) -> Flow:
         return Flow(**base, src_port=123, dst_port=123)
     if pkt.aaa is not None:
         return Flow(**base, src_port=pkt.aaa.src_port, dst_port=pkt.aaa.dst_port)
+    if pkt.tftp is not None:
+        return Flow(**base, src_port=pkt.tftp.src_port, dst_port=pkt.tftp.dst_port)
     dhcp = pkt.dhcp
     if dhcp is not None:
         relayed = int(dhcp.giaddr) != 0

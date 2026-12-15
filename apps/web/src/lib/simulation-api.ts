@@ -218,7 +218,7 @@ export async function getConsoleMessages(
   return apiFetch(`/labs/simulations/${sessionId}/console/${encodeURIComponent(deviceId)}/`);
 }
 
-// ── Server appliance services (DHCP, DNS, syslog, AAA) ────────────────────────
+// ── Server appliance services (DHCP, DNS, syslog, AAA, files) ─────────────────
 
 export interface DHCPPoolData {
   name: string;
@@ -282,8 +282,49 @@ export interface AAAServiceData {
   log?: AAALogEntryData[];
 }
 
+/** An FTP account: the password is write-only (empty on save keeps the current one). */
+export interface FTPAccountData {
+  username: string;
+  write: boolean;
+  password?: string;
+  password_set?: boolean;
+}
+
+/** A file on the server: a configuration text (kind "config") or an IOS image reference. */
+export interface StoredFileData {
+  name: string;
+  kind: "config" | "image";
+  size: number;
+  source: string;
+  received: number | null;
+  readonly: boolean;
+}
+
+export interface FileTransferLogData {
+  seq: number;
+  received: number;
+  protocol: "tftp" | "ftp";
+  client: string;
+  filename: string;
+  direction: "upload" | "download";
+  size: number;
+  result: string;
+  username: string;
+}
+
+export interface FileServiceData {
+  tftp: boolean;
+  ftp: boolean;
+  anonymous: boolean;
+  accounts: FTPAccountData[];
+  // Read only: Save leaves them out, which keeps the files.
+  files?: StoredFileData[];
+  log?: FileTransferLogData[];
+}
+
 export interface ServerServices {
   aaa?: AAAServiceData;
+  files?: FileServiceData;
   dhcp: {
     enabled: boolean;
     pools: DHCPPoolData[];
@@ -308,6 +349,30 @@ export async function saveServerServices(
   return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
     method: "PUT",
     body: JSON.stringify(config),
+  });
+}
+
+export async function clearServerFileLog(sessionId: string, deviceId: string): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: "clear_file_log" }),
+  });
+}
+
+export async function deleteServerFile(sessionId: string, deviceId: string, name: string): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: "delete_file", name }),
+  });
+}
+
+/** The text of a configuration file on the server. */
+export async function readServerFile(
+  sessionId: string, deviceId: string, name: string,
+): Promise<{ name: string; text: string }> {
+  return apiFetch(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: "read_file", name }),
   });
 }
 

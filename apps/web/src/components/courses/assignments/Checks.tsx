@@ -17,7 +17,7 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle2, CircleSlash, Clock, EthernetPort, KeyRound, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, ShieldBan, Shuffle,
-  Pencil, Plus, Radar, Route, Router, Share2, Signpost, Split, Terminal, Trash2, Waypoints, Workflow, XCircle,
+  HardDrive, Pencil, Plus, Radar, Route, Router, Share2, Signpost, Split, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -68,6 +68,8 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
     hint: "From a device, log in to an address with SSH or Telnet (and land at user or privileged EXEC, authenticated locally or by TACACS+ / RADIUS), or be refused: keys, vty lines, transport input, access-class, AAA." },
   { value: "ntp", label: "NTP", icon: Clock, models: ["router", "switch"],
     hint: "A router's or switch's clock is (or isn't) synchronised by NTP, optionally to a given server. The check waits up to five minutes of lab time." },
+  { value: "file", label: "Backup file", icon: HardDrive, models: ["host"],
+    hint: "A Server holds a file, such as a configuration backup copied with copy running-config tftp: or ftp:, optionally containing some lines." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
     hint: "A device sees another one by CDP (on a port), so they're cabled and up." },
   { value: "stp_root", label: "STP root", icon: GitFork, models: ["switch"],
@@ -99,6 +101,7 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   fhrp: [],
   remote_access: [{ value: "login", label: "logs in" }, { value: "refused", label: "is refused" }],
   ntp: [{ value: "synced", label: "is synchronised" }, { value: "unsynced", label: "isn't synchronised" }],
+  file: [{ value: "present", label: "has the file" }, { value: "absent", label: "doesn't have it" }],
 };
 
 /** The roles a device can have in a group of each protocol (the first is the default). */
@@ -495,6 +498,11 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       via: (expect === "login" ? form.via : "") as AssignmentCheck["via"],
     },
     ntp: { server: expect === "synced" ? t("server") : "" },
+    file: {
+      name: t("name"),
+      line: expect === "present" ? lines("line") : "",
+      match: expect === "present" && regex && lines("line") ? "regex" : "text",
+    },
   };
   const group = form.group.split(/\s+/).filter(Boolean).join(" ");
   const draft: AssignmentCheck = {
@@ -952,6 +960,29 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                   <option value="radius">RADIUS server</option>
                 </select>
               </Field>
+            )}
+          </div>
+        )}
+
+        {kind === "file" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="File name" note="As the device sends it, e.g. the default r1-confg.">
+              <input value={form.name} onChange={set("name")} placeholder="r1-confg" className={mono} required />
+            </Field>
+            {expect === "present" && (
+              <>
+                <Field label="Containing the lines" optional wide
+                  note={regex
+                    ? "One pattern per line (Python regular expressions, ignoring case); each must match a line."
+                    : "One per line, up to 10; each is matched as a whole line (ignoring case and extra spaces)."}>
+                  <textarea value={form.line} onChange={set("line")} rows={3} className={multi}
+                    placeholder={"hostname R1\nip domain-name lab.local"} />
+                </Field>
+                <label className="flex items-center gap-2 text-xs text-fg sm:col-span-2">
+                  <input type="checkbox" checked={regex} onChange={(e) => setRegex(e.target.checked)} />
+                  Match patterns (regular expressions)
+                </label>
+              </>
             )}
           </div>
         )}

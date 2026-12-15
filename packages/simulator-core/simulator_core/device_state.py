@@ -41,7 +41,7 @@ class DeviceSnapshot:
 # DeviceConfig fields that are stored in NVRAM / flash, not in the
 # configuration itself: they survive reloads and are never part of a
 # snapshot (a snapshot inside a snapshot would grow on every save).
-NVRAM_FIELDS = ("saved_configs", "config_register", "next_config_register")
+NVRAM_FIELDS = ("saved_configs", "flash_files", "config_register", "next_config_register")
 
 # Protocol-object state learned at run time; a booting device starts empty.
 _RUNTIME_ATTRS = (
@@ -161,6 +161,7 @@ def capture(sim: "Simulation", device_id: str) -> DeviceSnapshot:
     cfg = device.config
     saved = {name: getattr(cfg, name) for name in NVRAM_FIELDS}
     cfg.saved_configs = {}
+    cfg.flash_files = {}
     try:
         snap = copy.deepcopy(DeviceSnapshot(device, _protocol(sim, device_id)), _memo(sim))
     finally:
