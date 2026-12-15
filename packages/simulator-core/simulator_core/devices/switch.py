@@ -1535,7 +1535,8 @@ class Switch(L3Switching):
                              frame.src_mac)
             return False
         if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
-                and isinstance(frame.payload, IPv4Packet) and frame.payload.ospf is not None):
+                and isinstance(frame.payload, IPv4Packet) and frame.payload.ospf is not None
+                and frame.payload.dst.is_multicast):
             # An OSPF hello for the SVI / routed port; the multicast is
             # still flooded to the other routers in the VLAN.
             from simulator_core.l3 import ospf
@@ -1557,6 +1558,13 @@ class Switch(L3Switching):
             # A relayed request for our pools, a release, or a server
             # answering our relay.
             self.l3_dhcp_unicast(frame.payload)
+            return True
+        if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
+                and isinstance(frame.payload, IPv4Packet) and frame.payload.ospf is not None
+                and frame.payload.dst == own_ip):
+            # A virtual link's hello for this SVI / routed port (l3/ospf.py).
+            from simulator_core.l3 import ospf
+            ospf.receive_virtual(self._sim, self, frame.payload.src, frame.payload.ospf)
             return True
         if (self.routing_enabled and frame.ethertype == EthernetFrame.ETHERTYPE_IPV4
                 and isinstance(frame.payload, IPv4Packet) and frame.payload.dst != own_ip):

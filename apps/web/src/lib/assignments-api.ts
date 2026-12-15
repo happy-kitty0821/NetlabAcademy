@@ -52,7 +52,8 @@ export type RouteSource =
   | "ospf"
   | "ospf_intra"
   | "ospf_inter"
-  | "ospf_external";
+  | "ospf_external"
+  | "ospf_nssa";
 
 /**
  * One automatic check.  The course's managers get every field; students
@@ -115,7 +116,7 @@ export interface AssignmentCheck {
   // neighbor, ospf_neighbor (a device id)
   neighbor?: string;
   // ospf_neighbor
-  state?: "full" | "2way" | "any";
+  state?: "full" | "2way" | "exstart" | "any";
   // ospf_interface
   area?: string;
   cost?: number | null;
@@ -182,6 +183,7 @@ const ROUTE_SOURCE_WORDS: Partial<Record<RouteSource, string>> = {
   ospf_intra: "OSPF intra-area ",
   ospf_inter: "OSPF inter-area ",
   ospf_external: "OSPF external ",
+  ospf_nssa: "OSPF NSSA external ",
 };
 
 export interface CheckResult {
@@ -285,7 +287,14 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
       const ospf = check.ipv6 ? "OSPFv3" : "OSPF";
       const where = check.interface ? ` on ${check.interface}` : "";
       if (check.expect === "absent") return `${name} has no ${ospf} adjacency with ${hostname(check.neighbor)}${where}`;
-      const state = check.state === "full" ? "a FULL" : check.state === "2way" ? "a 2WAY" : "an";
+      const state =
+        check.state === "full"
+          ? "a FULL"
+          : check.state === "2way"
+            ? "a 2WAY"
+            : check.state === "exstart"
+              ? "a stuck (EXSTART/EXCHANGE)"
+              : "an";
       return `${name} has ${state} ${ospf} adjacency with ${hostname(check.neighbor)}${where}`;
     }
     case "ospf_interface": {

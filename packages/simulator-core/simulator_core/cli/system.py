@@ -717,6 +717,7 @@ class SystemCommands:
                                         + fhrp_iface_lines(self._route_owner(), name))
         route_owner = self._route_owner()
         lines += ospf_running_config(route_owner)
+        from simulator_core.cli.prefix_list import prefix_list_running_config
         from simulator_core.cli.nat import nat_running_config
         lines += nat_running_config(router)
         if route_owner is not None and route_owner.routing_table.static_routes:
@@ -733,6 +734,7 @@ class SystemCommands:
         from simulator_core.cli.ospfv3 import ospfv3_running_config
         lines += ipv6_route_lines(router or switch)
         lines += ospfv3_running_config(router or switch)
+        lines += prefix_list_running_config(route_owner)
         from simulator_core.cli.acl import acl_running_config
         lines += acl_running_config(self._acl_owner())
         if switch is not None and switch.span_sessions:

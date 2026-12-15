@@ -128,6 +128,8 @@ class CommandTrees:
             self._graft(tree, ("clear",), [ipv6_clear_cmd()])
             from simulator_core.cli.ospf import ospf_clear_cmd
             self._graft(tree, ("clear", "ip"), [ospf_clear_cmd()])
+            from simulator_core.cli.prefix_list import prefix_list_clear_cmd
+            self._graft(tree, ("clear", "ip"), [prefix_list_clear_cmd()])
         return tree
 
     def _priv_tree_base(self) -> list[Cmd]:
@@ -284,6 +286,9 @@ class CommandTrees:
             from simulator_core.cli.ospf import ospf_global_cmds
             tree += ospf_global_cmds(negate=False)
             self._graft(tree, ("no",), ospf_global_cmds(negate=True))
+            from simulator_core.cli.prefix_list import prefix_list_ip_cmd
+            self._graft(tree, ("ip",), [prefix_list_ip_cmd(negate=False)])
+            self._graft(tree, ("no", "ip"), [prefix_list_ip_cmd(negate=True)])
         if self._is_router_device():
             from simulator_core.cli.telephony import voice_global_cmds
             tree.append(Cmd("config-register", "Define the configuration register",
@@ -528,9 +533,15 @@ class CommandTrees:
     def _iface_tree(self) -> list[Cmd]:
         tree = self._iface_tree_common()
         if self._ospf_capable():
-            from simulator_core.cli.ospf import ospf_iface_cmd
+            from simulator_core.cli.ospf import mtu_iface_cmds, ospf_iface_cmd
             self._graft(tree, ("ip",), [ospf_iface_cmd(negate=False)])
             self._graft(tree, ("no", "ip"), [ospf_iface_cmd(negate=True)])
+            mtu, ip_mtu = mtu_iface_cmds(negate=False)
+            no_mtu, no_ip_mtu = mtu_iface_cmds(negate=True)
+            tree.append(mtu)
+            self._graft(tree, ("no",), [no_mtu])
+            self._graft(tree, ("ip",), [ip_mtu])
+            self._graft(tree, ("no", "ip"), [no_ip_mtu])
             from simulator_core.cli.acl import acl_iface_cmd
             self._graft(tree, ("ip",), [acl_iface_cmd(negate=False)])
             self._graft(tree, ("no", "ip"), [acl_iface_cmd(negate=True)])
@@ -894,6 +905,8 @@ class CommandTrees:
             cmds.append(ipv6_show_cmd())
             from simulator_core.cli.ospf import ospf_show_cmds
             self._graft(cmds, ("ip",), ospf_show_cmds())
+            from simulator_core.cli.prefix_list import prefix_list_show_cmd
+            self._graft(cmds, ("ip",), [prefix_list_show_cmd()])
         if self._is_router_device():
             from simulator_core.cli.telephony import voice_show_cmds
             cmds += self._voice_cmds(voice_show_cmds())

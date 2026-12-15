@@ -52,7 +52,10 @@ from simulator_core.l3 import dns_client, ntp, tcp, traceroute
 from simulator_core.l3.dhcp import DHCPServer
 from simulator_core.l3.dhcp_client import RouterDHCPClients
 from simulator_core.l3.telephony import TelephonyService
-from simulator_core.l3.routing import RoutingTable, RouteSource
+from simulator_core.l3.routing import NULL0, RoutingTable, RouteSource
+
+#: Why a packet routed to a discard route was dropped.
+DROP_NULL0 = "discard route (Null0)"
 from simulator_core.topology import Device
 from simulator_core.types import InterfaceState
 from simulator_core.l2.cdp import CDPManager
@@ -244,6 +247,18 @@ class Router:
                 if self._acl_permits(event, frame.payload, event.interface_name, "in"):
                     fhrp.receive(self._sim, self, event.interface_name, frame.payload.src,
                                  frame.payload.fhrp, frame.src_mac)
+                return
+            if frame.payload.ospf is not None and frame.payload.dst != IPv4Address("224.0.0.5"):
+                # A unicast OSPF hello is a virtual link's: ours, or one to route on.
+                if iface is not None and frame.dst_mac != iface.mac:
+                    return
+                if not self._acl_permits(event, frame.payload, event.interface_name, "in"):
+                    return
+                if frame.payload.dst in self._own_ips():
+                    from simulator_core.l3 import ospf
+                    ospf.receive_virtual(self._sim, self, frame.payload.src, frame.payload.ospf)
+                    return
+                self._handle_ipv4(event, frame.payload)
                 return
             if frame.payload.ospf is not None:
                 # OSPF hellos to 224.0.0.5 are for the OSPF process only.
@@ -502,6 +517,16 @@ class Router:
                 interface_name=event.interface_name,
                 frame=event.frame,
                 reason=DROP_NO_ROUTE,
+            ))
+            self._send_icmp_error(event, pkt, ICMPMessage.DEST_UNREACHABLE,
+                                  ICMPMessage.HOST_UNREACHABLE)
+            return
+
+        if route.outgoing_interface == NULL0:
+            # A discard route: dropped, answered unreachable (IOS "ip unreachables").
+            self._sim._record(FrameDropped(
+                time=event.time, seq=self._sim.next_seq(), device_id=self.device_id,
+                interface_name=event.interface_name, frame=event.frame, reason=DROP_NULL0,
             ))
             self._send_icmp_error(event, pkt, ICMPMessage.DEST_UNREACHABLE,
                                   ICMPMessage.HOST_UNREACHABLE)
@@ -902,6 +927,8 @@ class Router:
         route = self._routing_table.lookup(dst)
         if route is None or route.outgoing_interface is None:
             return "no route to the destination"
+        if route.outgoing_interface == NULL0:
+            return DROP_NULL0
         egress = self._device.interfaces.get(route.outgoing_interface)
         if (egress is None or egress.ip_config is None
                 or egress.admin_state == InterfaceState.DOWN):

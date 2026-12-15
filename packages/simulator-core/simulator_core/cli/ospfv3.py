@@ -229,9 +229,19 @@ class Ospfv3Commands:
         def off(fn):
             return lambda s, t: s._ospfv3_run(fn, t, False)
 
+        def area(on_):
+            # NSSA, ranges, virtual links and filter lists are OSPFv2 only here.
+            def run(s, t):
+                args = t[1:] if on_ else t[2:]
+                if len(args) >= 2 and any(w.startswith(args[1].lower()) for w in
+                                          ("nssa", "range", "virtual-link", "filter-list")):
+                    return _invalid_at(" ".join(t), args[1])
+                return s._ospfv3_run(R._ospf_area, t, on_)
+            return run
+
         common = [
             Cmd("area", "OSPF area parameters",
-                args_hint="<area-id> {stub [no-summary] | default-cost <n>}", handler=on(R._ospf_area)),
+                args_hint="<area-id> {stub [no-summary] | default-cost <n>}", handler=area(True)),
             Cmd("auto-cost", "Calculate OSPF interface cost according to bandwidth", children=[
                 Cmd("reference-bandwidth", "Use reference bandwidth method to assign OSPF cost",
                     args_hint="<1-4294967>  (Mbits per second)", handler=on(R._ospf_ref_bw)),
@@ -253,7 +263,7 @@ class Ospfv3Commands:
                 handler=on(R._ospf_router_id)),
         ]
         negated = [
-            Cmd("area", "OSPF area parameters", args_hint="<area-id> ...", handler=off(R._ospf_area)),
+            Cmd("area", "OSPF area parameters", args_hint="<area-id> ...", handler=area(False)),
             Cmd("auto-cost", "Calculate OSPF interface cost according to bandwidth",
                 handler=off(R._ospf_ref_bw), children=[
                     Cmd("reference-bandwidth", "Use reference bandwidth method to assign OSPF cost",
