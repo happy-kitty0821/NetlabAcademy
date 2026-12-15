@@ -215,11 +215,13 @@ def _sip_from_dict(d: dict[str, Any]) -> SipMessage:
                       media=_opt_ip_from(d.get("media")))
 
 
+# The authentication key (plain text or MD5) never goes into the trace;
+# the type and key ID are header fields and stay.
 def _ospf_to_dict(m: OSPFHello) -> dict[str, Any]:
     return {"router_id": str(m.router_id), "area": m.area, "mask": str(m.mask),
             "hello": m.hello, "dead": m.dead, "priority": m.priority,
             "dr": str(m.dr), "bdr": str(m.bdr), "neighbors": [str(n) for n in m.neighbors],
-            "stub": m.stub, "auth_type": m.auth_type, "auth_key": m.auth_key,
+            "stub": m.stub, "auth_type": m.auth_type,
             "key_id": m.key_id, "nssa": m.nssa, "summary": m.summary}
 
 
@@ -229,7 +231,7 @@ def _ospf_from_dict(d: dict[str, Any]) -> OSPFHello:
                      priority=d["priority"], dr=IPv4Address(d["dr"]), bdr=IPv4Address(d["bdr"]),
                      neighbors=tuple(IPv4Address(n) for n in d.get("neighbors", [])),
                      stub=d.get("stub", False), auth_type=d.get("auth_type", 0),
-                     auth_key=d.get("auth_key", ""), key_id=d.get("key_id", 0),
+                     key_id=d.get("key_id", 0),
                      nssa=d.get("nssa", False))
 
 

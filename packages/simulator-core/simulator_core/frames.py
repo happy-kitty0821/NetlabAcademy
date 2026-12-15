@@ -419,7 +419,7 @@ class OSPFHello:
     neighbors: tuple = ()
     stub: bool = False              # E-bit clear: the area is a stub area
     auth_type: int = 0              # 0 none, 1 plain text, 2 message digest
-    auth_key: str = ""
+    auth_key: str = field(default="", repr=False)
     key_id: int = 0
     nssa: bool = False              # N-bit set: the area is a not-so-stubby area
 
@@ -453,7 +453,7 @@ class HSRPMessage:
     hello: float
     hold: float
     vip: Optional[Union[IPv4Address, IPv6Address]] = None
-    auth: str = ""
+    auth: str = field(default="", repr=False)
 
     @property
     def summary(self) -> str:
@@ -474,7 +474,7 @@ class VRRPMessage:
     priority: int
     interval: float
     vips: tuple = ()
-    auth: str = ""
+    auth: str = field(default="", repr=False)
 
     @property
     def summary(self) -> str:
@@ -500,7 +500,7 @@ class GLBPMessage:
     hold: float
     vip: Optional[IPv4Address] = None
     forwarders: tuple = ()
-    auth: str = ""
+    auth: str = field(default="", repr=False)
     forwarding: bool = True         # False: weighting below the lower threshold
 
     @property
