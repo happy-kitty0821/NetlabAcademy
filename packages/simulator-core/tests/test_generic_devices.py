@@ -124,6 +124,58 @@ class TestHub:
         _settle(sim, 5)
         assert _ok(_ping(sim, "pc1", "10.0.0.2"))
 
+    def test_a_ring_of_hubs_is_a_broadcast_storm(self):
+        # Three hubs cabled in a ring: on a real network a broadcast storm.
+        # Every hub on the loop drops what reaches it, so traffic across
+        # the segment fails and the lab keeps running (it used to repeat
+        # frames forever: SimulationLimitError, a 500 in the API).  Taking
+        # a cable out of the loop ends the storm.
+        from simulator_core.devices.hub import STORM_REASON, hub_loop
+        from simulator_core.events import FrameDropped
+        sim = _lab([_hub("hub1"), _hub("hub2"), _hub("hub3"), _switch("sw1"),
+                    _pc("pc1", "10.0.0.1/24"), _pc("pc2", "10.0.0.2/24")],
+                   [("hub1", "ethernet1", "hub2", "ethernet1"), ("hub2", "ethernet2", "hub3", "ethernet1"),
+                    ("hub3", "ethernet2", "hub1", "ethernet2"), ("sw1", "ethernet1", "hub1", "ethernet3"),
+                    ("pc1", "eth0", "hub2", "ethernet3"), ("pc2", "eth0", "sw1", "ethernet2")])
+        generic.apply(sim, "sw1", {})
+        _settle(sim)
+        assert hub_loop(sim, "hub2") == ["hub1", "hub2", "hub3"]
+        for _ in range(3):
+            assert not _ok(_ping(sim, "pc1", "10.0.0.2"))
+            _settle(sim, 10)
+        assert sim._scheduler.is_empty()
+        assert any(isinstance(e, FrameDropped) and e.reason == STORM_REASON for e in sim.trace_since(0)[0])
+        st = generic.status(sim, "hub2")
+        assert st["storm"] == ["HUB1", "HUB2", "HUB3"] and st["storm_drops"] > 0
+        sim.remove_link("l0")
+        _settle(sim, 5)
+        assert generic.status(sim, "hub2")["storm"] == []
+        assert _ok(_ping(sim, "pc1", "10.0.0.2"))
+
+    def test_two_hubs_joined_twice_are_a_storm(self):
+        # Two cables between two hubs double every frame on each pass (it
+        # used to fill the event queue: "queue depth limit 10000").
+        from simulator_core.devices.hub import hub_loop
+        sim = _lab([_hub("h1"), _hub("h2"), _hub("h3"), _pc("pc1", "10.0.0.1/24"), _pc("pc2", "10.0.0.2/24")],
+                   [("h1", "ethernet1", "h2", "ethernet1"), ("h1", "ethernet2", "h2", "ethernet2"),
+                    ("pc1", "eth0", "h1", "ethernet3"), ("pc2", "eth0", "h2", "ethernet3"),
+                    ("h3", "ethernet1", "h2", "ethernet4")])
+        _settle(sim, 20)
+        assert not _ok(_ping(sim, "pc1", "10.0.0.2"))
+        assert hub_loop(sim, "h3") == ["h1", "h2", "h3"]      # a hub hanging off the loop floods too
+        sim.remove_link("l1")
+        _settle(sim, 5)
+        assert hub_loop(sim, "h1") == []
+        assert _ok(_ping(sim, "pc1", "10.0.0.2"))
+
+    def test_a_tree_of_hubs_is_no_loop(self):
+        from simulator_core.devices.hub import hub_loop
+        sim = _lab([_hub("h1"), _hub("h2"), _hub("h3"), _pc("pc1", "10.0.0.1/24"), _pc("pc2", "10.0.0.2/24")],
+                   [("h1", "ethernet1", "h2", "ethernet1"), ("h2", "ethernet2", "h3", "ethernet1"),
+                    ("pc1", "eth0", "h1", "ethernet3"), ("pc2", "eth0", "h3", "ethernet3")])
+        assert hub_loop(sim, "h2") == []
+        assert _ok(_ping(sim, "pc1", "10.0.0.2"))
+
 
 # ---------------------------------------------------------------------------
 # Checking settings

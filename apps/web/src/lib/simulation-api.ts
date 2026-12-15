@@ -611,6 +611,10 @@ export interface GenericRouterStatus {
 export interface HubStatus {
   kind: "hub";
   repeated: number;
+  /** The hubs (hostnames) of the loop this hub is on: a broadcast storm. Empty: no loop. */
+  storm: string[];
+  /** Frames lost to the storm. */
+  storm_drops: number;
   ports: { name: string; state: PortState; connected: string; rx: number; tx: number }[];
 }
 

@@ -878,8 +878,10 @@ def status(sim: "Simulation", device_id: str) -> dict[str, Any]:
     kind = kind_of(device)
     peers = _neighbour_names(sim, device_id)
     if kind == "hub":
+        from simulator_core.devices.hub import hub_loop
         hub = sim.get_host(device_id)
-        return {"kind": "hub", "repeated": hub.repeated, "ports": [
+        loop = [sim.topology.devices[h].hostname for h in hub_loop(sim, device_id)]
+        return {"kind": "hub", "repeated": hub.repeated, "storm": loop, "storm_drops": hub.storm_drops, "ports": [
             {"name": n, "state": _state(device.interfaces[n]), "connected": peers.get(n, ""),
              "rx": device.interfaces[n].rx_frames, "tx": device.interfaces[n].tx_frames}
             for n in ports(device)]}
