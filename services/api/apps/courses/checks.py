@@ -47,7 +47,7 @@ from apps.labs.services import simulation_adapter as adapter
 
 KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
          "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl",
-         "nat", "ipv6_address", "ra_guard", "fhrp", "remote_access", "ntp", "file")
+         "nat", "ipv6_address", "ra_guard", "fhrp", "remote_access", "ntp", "file", "snmp")
 MAX_CHECKS = 50
 MAX_TEXT = 200
 MAX_LINES = 10
@@ -80,6 +80,7 @@ EXPECT = {
     "remote_access": ("login", "refused"),
     "ntp": ("synced", "unsynced"),
     "file": ("present", "absent"),
+    "snmp": ("answers", "refused", "trap"),
 }
 
 # Which devices a kind can use: None = any.
@@ -105,6 +106,7 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "remote_access": ("router", "switch", "host"),
     "ntp": ("router", "switch"),
     "file": ("host",),
+    "snmp": ("host",),
 }
 
 _DEVICE_ERRORS = {
@@ -437,6 +439,58 @@ def _clean_file(raw, check, devices):
             check["match"] = match
 
 
+SNMP_VERSIONS = ("2c", "1", "3")
+SNMP_LEVELS = ("noauth", "auth", "priv")
+SNMP_OBJECTS = ("sysName", "sysLocation", "sysContact")
+SNMP_TRAPS = ("coldStart", "linkDown", "linkUp", "authenticationFailure", "ciscoConfigManEvent")
+_SNMP_LEVEL_NAMES = {"noauth": "noAuthNoPriv", "auth": "authNoPriv", "priv": "authPriv"}
+
+
+def _clean_snmp(raw, check, devices):
+    """
+    From a Server, an SNMP Get to an address answers (optionally with a
+    sysName / sysLocation / sysContact) or is refused; or the Server's trap
+    receiver got a trap from the address.  The community and the v3
+    passwords are lab values the student configures, never shown in results.
+    """
+    check["target"] = _ipv4(_text(raw, "target", "The agent's address"), "The agent's address")
+    if check["expect"] == "trap":
+        trap = raw.get("trap") or ""
+        if trap and trap not in SNMP_TRAPS:
+            raise serializers.ValidationError(f"The trap must be one of: {', '.join(SNMP_TRAPS)}.")
+        check["trap"] = trap
+        return
+    version = _choice(raw, "version", SNMP_VERSIONS, "The SNMP version must be 1, 2c or 3.")
+    check["version"] = version
+    if version in ("1", "2c"):
+        community = _text(raw, "community", "The community", limit=32)
+        if any(c.isspace() for c in community):
+            raise serializers.ValidationError("The community can't contain spaces.")
+        check["community"] = community
+    else:
+        user = _text(raw, "username", "The v3 user", limit=32)
+        if not re.fullmatch(r"[A-Za-z0-9_.@-]+", user):
+            raise serializers.ValidationError("The v3 user: letters, digits and . _ @ - only.")
+        check["username"] = user
+        level = _choice(raw, "level", SNMP_LEVELS, "The security level must be noauth, auth or priv.")
+        check["level"] = level
+        if level != "noauth":
+            check["auth"] = _choice(raw, "auth", ("md5", "sha"), "Authentication must be md5 or sha.")
+            check["auth_password"] = _text(raw, "auth_password", "The authentication password", limit=64)
+        if level == "priv":
+            check["priv"] = _choice(raw, "priv", ("des", "3des", "aes128", "aes192", "aes256"),
+                                    "Privacy must be des, 3des or aes128 / 192 / 256.")
+            check["priv_password"] = _text(raw, "priv_password", "The privacy password", limit=64)
+    obj = raw.get("object") or ""
+    if obj and obj not in SNMP_OBJECTS:
+        raise serializers.ValidationError("The object must be sysName, sysLocation or sysContact.")
+    if check["expect"] == "answers" and obj:
+        check["object"] = obj
+        value = _text(raw, "value", "The value", required=False)
+        if value:
+            check["value"] = value
+
+
 def _clean_fhrp(raw, check, devices):
     check["interface"] = _interface(raw, "interface", "The port")
     proto = _choice(raw, "protocol", FHRP_PROTOCOLS, "The protocol must be hsrp, vrrp or glbp.")
@@ -669,6 +723,7 @@ _CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
     "remote_access": _clean_remote_access,
     "ntp": _clean_ntp,
     "file": _clean_file,
+    "snmp": _clean_snmp,
 }
 
 
@@ -735,6 +790,19 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
             return f"{name}'s clock is not synchronised by NTP"
         to = f" to {check['server']}" if check.get("server") else ""
         return f"{name}'s clock is synchronised by NTP{to}"
+    if kind == "snmp":
+        if expect == "trap":
+            what = f"a {check['trap']} trap" if check.get("trap") else "a trap or inform"
+            return f"{name} receives {what} from {check['target']}"
+        how = f"SNMPv{check['version']}"
+        if check["version"] == "3":
+            how += f" as {check['username']} ({_SNMP_LEVEL_NAMES[check['level']]})"
+        if expect == "refused":
+            return f"{name} gets no SNMP answer from {check['target']} with {how}"
+        text = f"{name} gets an SNMP answer from {check['target']} with {how}"
+        if check.get("object"):
+            text += f": {check['object']}" + (f" “{check['value']}”" if check.get("value") else "")
+        return text
     if kind == "file":
         if expect == "absent":
             return f"{name} has no file “{check['name']}”"
@@ -1652,6 +1720,53 @@ def _run_nat(ctx, check):
     return glob == wanted, text
 
 
+def _run_snmp(ctx, check):
+    """An SNMP Get from the Server (or its trap log), on a copy of the lab (l3/snmp_manager.py)."""
+    from ipaddress import IPv4Address
+    from simulator_core.l3 import snmp as S, snmp_manager as M
+    session = copy_session(ctx.session)
+    sim = session.simulation
+    try:
+        host = sim.get_host(check["device"])
+    except KeyError:
+        host = None
+    manager = getattr(getattr(host, "services", None), "snmp", None)
+    if manager is None:
+        return check["expect"] == "refused", "Not a server"
+    target = check["target"]
+    if check["expect"] == "trap":
+        sim.advance_time(5)                     # notifications still queued are sent
+        found = [r for r in manager.log if r.source == target and r.result == "ok"
+                 and (not check.get("trap") or r.trap == check["trap"])]
+        if found:
+            last = found[-1]
+            return True, f"Received {last.trap or 'a notification'} from {target} (SNMPv{last.version})"
+        if not manager.enabled:
+            return False, "The server's trap receiver is off"
+        rejected = [r for r in manager.log if r.source == target and r.result != "ok"]
+        if rejected:
+            return False, f"A notification from {target} was rejected: {rejected[-1].result}"
+        return False, f"No {check.get('trap') or 'trap'} from {target}"
+    cred = M.Credentials(version=check["version"], community=check.get("community", ""),
+                         user=check.get("username", ""), level=check.get("level", "noauth"),
+                         auth=check.get("auth", ""), auth_password=check.get("auth_password", ""),
+                         priv=check.get("priv", ""), priv_password=check.get("priv_password", ""))
+    obj = check.get("object") or "sysName"
+    answer = M.get(sim, host, IPv4Address(target), cred, [S.resolve(f"{obj}.0")])
+    if not answer.ok:
+        return check["expect"] == "refused", answer.error
+    _oid, kind, value = answer.varbinds[0]
+    if kind in ("noSuchObject", "noSuchInstance"):
+        detail = f"Answered, but {obj} is outside the view ({kind})"
+        return check["expect"] == "answers" and not check.get("object"), detail
+    detail = f"Answered: {obj}.0 = {value}"
+    if check["expect"] == "refused":
+        return False, detail
+    if check.get("value"):
+        return _norm(value) == _norm(check["value"]), detail
+    return True, detail
+
+
 def _run_file(ctx, check):
     """A file on the Server appliance (TFTP / FTP, l3/file_server.py)."""
     try:
@@ -1690,6 +1805,7 @@ _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "remote_access": _run_remote_access,
     "ntp": _run_ntp,
     "file": _run_file,
+    "snmp": _run_snmp,
 }
 
 

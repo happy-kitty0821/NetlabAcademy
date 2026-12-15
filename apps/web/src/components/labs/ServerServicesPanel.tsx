@@ -5,7 +5,8 @@
  * (pools and leases), a DNS server (A records), a syslog server (the
  * messages routers and switches send with "logging host"), an AAA
  * server (TACACS+ and RADIUS for routers and switches with aaa new-model)
- * and a file server (TFTP and FTP for "copy ... tftp: / ftp:").
+ * a file server (TFTP and FTP for "copy ... tftp: / ftp:") and an SNMP
+ * manager (polls agents, receives traps and informs).
  *
  * The form is a draft: nothing changes on the server until Save, which
  * sends the whole configuration (the API rejects an invalid field with the
@@ -14,23 +15,29 @@
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Eye, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { Eye, Play, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
 import {
   clearServerAaaLog,
   clearServerFileLog,
+  clearServerSnmpLog,
   clearServerSyslog,
   deleteServerFile,
   getServerServices,
   readServerFile,
   saveServerServices,
+  snmpPoll,
   type AAAServiceData,
+  type SnmpCredentials,
+  type SnmpPoll,
+  type SnmpPollResult,
+  type SnmpServiceData,
   type FileServiceData,
   type DHCPPoolData,
   type DNSRecordData,
   type ServerServices,
 } from "@/lib/simulation-api";
 
-type Tab = "dhcp" | "dns" | "syslog" | "aaa" | "files";
+type Tab = "dhcp" | "dns" | "syslog" | "aaa" | "files" | "snmp";
 
 const REFRESH_MS = 2500;
 const INPUT = "w-full min-w-0 rounded border border-line bg-panel px-1.5 py-1 font-mono text-[12px] text-fg " +
@@ -82,8 +89,17 @@ function draftOf(state: ServerServices): ServerServices {
         username: a.username, write: a.write, password: "", password_set: a.password_set,
       })),
     },
+    snmp: {
+      enabled: state.snmp?.enabled ?? false,
+      users: (state.snmp?.users ?? []).map((u) => ({
+        name: u.name, auth: u.auth, priv: u.priv, auth_password: "", priv_password: "",
+        auth_set: u.auth_set, priv_set: u.priv_set,
+      })),
+    },
   };
 }
+
+const NO_SNMP: SnmpServiceData = { enabled: false, users: [] };
 
 const NO_FILES: FileServiceData = { tftp: false, ftp: false, anonymous: false, accounts: [] };
 
@@ -159,6 +175,7 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
     { id: "syslog", label: "Syslog", on: draft.syslog.enabled },
     { id: "aaa", label: "AAA", on: !!(draft.aaa?.tacacs || draft.aaa?.radius) },
     { id: "files", label: "Files", on: !!(draft.files?.tftp || draft.files?.ftp) },
+    { id: "snmp", label: "SNMP", on: !!draft.snmp?.enabled },
   ];
 
   return (
@@ -210,6 +227,12 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
             onRefresh={() => void load()}
             onDelete={async (name) => setLive(await deleteServerFile(sessionId, deviceId, name))}
             onRead={async (name) => (await readServerFile(sessionId, deviceId, name)).text} />
+        )}
+        {tab === "snmp" && (
+          <SnmpTab draft={draft} live={live} edit={edit}
+            onClear={async () => setLive(await clearServerSnmpLog(sessionId, deviceId))}
+            onRefresh={() => void load()}
+            onPoll={(target, credentials, poll) => snmpPoll(sessionId, deviceId, target, credentials, poll)} />
         )}
       </div>
     </div>
@@ -738,6 +761,277 @@ function FilesTab({ draft, live, edit, onClear, onRefresh, onDelete, onRead }: T
                   <td className="break-all pr-4">{e.filename}</td>
                   <td className="pr-4">{e.direction === "upload" ? "to server" : "from server"}</td>
                   <td className="whitespace-nowrap pr-4">{e.size ? bytes(e.size) : "-"}</td>
+                  <td className={e.result === "ok" ? "text-ok" : "text-danger"}>{e.result}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+const SYSTEM_OBJECTS = ["sysName", "sysLocation", "sysContact"] as const;
+
+type PollForm = {
+  target: string;
+  version: "1" | "2c" | "3";
+  community: string;
+  user: string;
+  level: "noauth" | "auth" | "priv";
+  auth: "md5" | "sha";
+  auth_password: string;
+  priv: "des" | "3des" | "aes128" | "aes192" | "aes256";
+  priv_password: string;
+  op: "system" | "interfaces" | "walk" | "set";
+  subtree: string;
+  object: (typeof SYSTEM_OBJECTS)[number];
+  value: string;
+};
+
+function SnmpTab({ draft, live, edit, onClear, onRefresh, onPoll }: TabProps & {
+  onClear: () => Promise<void>;
+  onRefresh: () => void;
+  onPoll: (target: string, credentials: SnmpCredentials, poll: SnmpPoll) => Promise<SnmpPollResult>;
+}) {
+  const snmp = draft.snmp ?? NO_SNMP;
+  const setSnmp = (patch: Partial<SnmpServiceData>) => edit((d) => ({ ...d, snmp: { ...(d.snmp ?? NO_SNMP), ...patch } }));
+  const entries = live.snmp?.log ?? [];
+  const endRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "nearest" }); }, [entries.length]);
+  const head = "text-left text-[11px] font-semibold text-fg-muted";
+  const [form, setForm] = useState<PollForm>({
+    target: "", version: "2c", community: "", user: "", level: "noauth", auth: "sha", auth_password: "",
+    priv: "aes128", priv_password: "", op: "system", subtree: "ifTable", object: "sysLocation", value: "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<SnmpPollResult | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const setF = <K extends keyof PollForm>(key: K, value: PollForm[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  async function poll() {
+    const credentials: SnmpCredentials = form.version === "3"
+      ? {
+        version: "3", user: form.user.trim(), level: form.level,
+        ...(form.level !== "noauth" ? { auth: form.auth, auth_password: form.auth_password } : {}),
+        ...(form.level === "priv" ? { priv: form.priv, priv_password: form.priv_password } : {}),
+      }
+      : { version: form.version, community: form.community };
+    const request: SnmpPoll = form.op === "system" ? { action: "snmp_get" }
+      : form.op === "interfaces" ? { action: "snmp_walk", subtree: "ifTable" }
+      : form.op === "walk" ? { action: "snmp_walk", subtree: form.subtree.trim() || "system" }
+      : { action: "snmp_set", oid: `${form.object}.0`, value: form.value };
+    setBusy(true);
+    setPollError(null);
+    try {
+      setResult(await onPoll(form.target.trim(), credentials, request));
+    } catch (err) {
+      setResult(null);
+      setPollError((err as { error?: { message?: string } })?.error?.message ?? "Could not poll the agent.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const select = INPUT + " font-sans";
+  return (
+    <>
+      <ServiceToggle label="Trap receiver (UDP 162)" checked={snmp.enabled} onChange={(on) => setSnmp({ enabled: on })} />
+      <p className="mb-2 text-fg-subtle">
+        This server is the SNMP manager. Poll a router or switch that has{" "}
+        <code className="font-mono">snmp-server community</code> or an SNMPv3{" "}
+        <code className="font-mono">snmp-server user</code>; with the receiver on, it logs the traps and informs
+        sent with <code className="font-mono">snmp-server host</code> to this address.
+      </p>
+
+      <section className="mb-4 rounded border border-line p-2">
+        <h3 className="mb-2 font-semibold text-fg">Poll an agent</h3>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="grid gap-0.5"><span className={head}>Agent address</span>
+            <input className={INPUT} value={form.target} placeholder="192.168.1.1"
+              onChange={(e) => setF("target", e.target.value)} /></label>
+          <label className="grid gap-0.5"><span className={head}>Version</span>
+            <select className={select} value={form.version} onChange={(e) => setF("version", e.target.value as PollForm["version"])}>
+              <option value="1">SNMPv1</option><option value="2c">SNMPv2c</option><option value="3">SNMPv3</option>
+            </select></label>
+          {form.version !== "3" ? (
+            <label className="grid gap-0.5"><span className={head}>Community</span>
+              <input className={INPUT} type="password" autoComplete="off" value={form.community}
+                onChange={(e) => setF("community", e.target.value)} /></label>
+          ) : (
+            <>
+              <label className="grid gap-0.5"><span className={head}>User</span>
+                <input className={INPUT} autoComplete="off" value={form.user}
+                  onChange={(e) => setF("user", e.target.value)} /></label>
+              <label className="grid gap-0.5"><span className={head}>Security level</span>
+                <select className={select} value={form.level} onChange={(e) => setF("level", e.target.value as PollForm["level"])}>
+                  <option value="noauth">noAuthNoPriv</option><option value="auth">authNoPriv</option>
+                  <option value="priv">authPriv</option>
+                </select></label>
+              {form.level !== "noauth" && (
+                <label className="grid gap-0.5"><span className={head}>Authentication</span>
+                  <div className="flex gap-1">
+                    <select className={select + " w-20"} aria-label="Authentication protocol" value={form.auth}
+                      onChange={(e) => setF("auth", e.target.value as PollForm["auth"])}>
+                      <option value="sha">SHA</option><option value="md5">MD5</option>
+                    </select>
+                    <input className={INPUT} type="password" aria-label="Authentication password" autoComplete="new-password"
+                      value={form.auth_password} onChange={(e) => setF("auth_password", e.target.value)} />
+                  </div></label>
+              )}
+              {form.level === "priv" && (
+                <label className="grid gap-0.5"><span className={head}>Privacy</span>
+                  <div className="flex gap-1">
+                    <select className={select + " w-24"} aria-label="Privacy protocol" value={form.priv}
+                      onChange={(e) => setF("priv", e.target.value as PollForm["priv"])}>
+                      <option value="aes128">AES 128</option><option value="aes192">AES 192</option>
+                      <option value="aes256">AES 256</option><option value="3des">3DES</option><option value="des">DES</option>
+                    </select>
+                    <input className={INPUT} type="password" aria-label="Privacy password" autoComplete="new-password"
+                      value={form.priv_password} onChange={(e) => setF("priv_password", e.target.value)} />
+                  </div></label>
+              )}
+            </>
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <label className="grid gap-0.5"><span className={head}>Operation</span>
+            <select className={select} value={form.op} onChange={(e) => setF("op", e.target.value as PollForm["op"])}>
+              <option value="system">Get the system group</option>
+              <option value="interfaces">Walk the interface table</option>
+              <option value="walk">Walk a subtree</option>
+              <option value="set">Set an object</option>
+            </select></label>
+          {form.op === "walk" && (
+            <label className="grid gap-0.5"><span className={head}>Subtree</span>
+              <input className={INPUT} value={form.subtree} placeholder="system, ifTable or an OID"
+                onChange={(e) => setF("subtree", e.target.value)} /></label>
+          )}
+          {form.op === "set" && (
+            <>
+              <label className="grid gap-0.5"><span className={head}>Object</span>
+                <select className={select} value={form.object} onChange={(e) => setF("object", e.target.value as PollForm["object"])}>
+                  {SYSTEM_OBJECTS.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select></label>
+              <label className="grid gap-0.5"><span className={head}>Value</span>
+                <input className={INPUT} value={form.value} onChange={(e) => setF("value", e.target.value)} /></label>
+            </>
+          )}
+          <button onClick={() => void poll()} disabled={busy || !form.target.trim()}
+            className="flex items-center gap-1 rounded border border-accent px-2.5 py-1 font-semibold text-accent hover:bg-overlay disabled:opacity-40">
+            <Play size={12} aria-hidden="true" /> {busy ? "Polling…" : "Send"}
+          </button>
+        </div>
+        {pollError && <p role="alert" className="mt-2 text-danger">{pollError}</p>}
+        {result && (
+          <div className="mt-2">
+            {result.error && <p role="status" className="mb-1 text-danger">{result.error}</p>}
+            {result.varbinds.length > 0 && (
+              <div className="max-h-64 overflow-auto">
+                <table className="w-full font-mono">
+                  <thead><tr><th className={head}>Object</th><th className={head}>Type</th><th className={head}>Value</th></tr></thead>
+                  <tbody>
+                    {result.varbinds.map((v) => (
+                      <tr key={v.oid} className="align-top">
+                        <td className="pr-3" title={v.oid}>{v.name}</td>
+                        <td className="whitespace-nowrap pr-3 text-fg-muted">{v.type}</td>
+                        <td className="break-all">{v.value}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {result.ok && result.varbinds.length === 0 && <p className="text-fg-subtle">No objects in that subtree.</p>}
+          </div>
+        )}
+      </section>
+
+      <section className="mb-4">
+        <h3 className="mb-1 font-semibold text-fg">SNMPv3 users for traps and informs</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] border-separate border-spacing-x-1 border-spacing-y-1">
+            <thead><tr><th className={head}>User</th><th className={head}>Authentication</th><th className={head}>Password</th>
+              <th className={head}>Privacy</th><th className={head}>Password</th><th /></tr></thead>
+            <tbody>
+              {snmp.users.map((u, i) => {
+                const setUser = (patch: Partial<typeof u>) =>
+                  setSnmp({ users: snmp.users.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
+                return (
+                  <tr key={i}>
+                    <td><input aria-label="v3 user name" className={INPUT} value={u.name} autoComplete="off"
+                      onChange={(e) => setUser({ name: e.target.value })} /></td>
+                    <td className="w-24"><select aria-label="Authentication protocol" className={select} value={u.auth}
+                      onChange={(e) => setUser({ auth: e.target.value as typeof u.auth, ...(e.target.value ? {} : { priv: "" as const }) })}>
+                      <option value="">None</option><option value="sha">SHA</option><option value="md5">MD5</option>
+                    </select></td>
+                    <td><input aria-label="Authentication password" type="password" className={INPUT} disabled={!u.auth}
+                      value={u.auth_password ?? ""} autoComplete="new-password"
+                      placeholder={u.auth_set ? "unchanged" : u.auth ? "password" : ""}
+                      onChange={(e) => setUser({ auth_password: e.target.value })} /></td>
+                    <td className="w-28"><select aria-label="Privacy protocol" className={select} value={u.priv} disabled={!u.auth}
+                      onChange={(e) => setUser({ priv: e.target.value as typeof u.priv })}>
+                      <option value="">None</option><option value="aes128">AES 128</option><option value="aes192">AES 192</option>
+                      <option value="aes256">AES 256</option><option value="3des">3DES</option><option value="des">DES</option>
+                    </select></td>
+                    <td><input aria-label="Privacy password" type="password" className={INPUT} disabled={!u.priv}
+                      value={u.priv_password ?? ""} autoComplete="new-password"
+                      placeholder={u.priv_set ? "unchanged" : u.priv ? "password" : ""}
+                      onChange={(e) => setUser({ priv_password: e.target.value })} /></td>
+                    <td className="w-8">
+                      <button aria-label={`Remove user ${u.name || i + 1}`} className="rounded p-1 text-fg-muted hover:text-danger"
+                        onClick={() => setSnmp({ users: snmp.users.filter((_, k) => k !== i) })}>
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <button className="mt-1 flex items-center gap-1 rounded px-1.5 py-1 text-accent hover:bg-overlay"
+          onClick={() => setSnmp({ users: [...snmp.users, { name: "", auth: "sha", priv: "", auth_password: "", priv_password: "" }] })}>
+          <Plus size={12} aria-hidden="true" /> Add user
+        </button>
+        <p className="mt-1 text-fg-subtle">
+          The same user, protocols and passwords as <code className="font-mono">snmp-server user</code> on the device
+          that sends with <code className="font-mono">snmp-server host ... version 3</code>. v1 and v2c notifications
+          are accepted with any community.
+        </p>
+      </section>
+
+      <div className="mb-1 flex flex-wrap items-center gap-3">
+        <h3 className="font-semibold text-fg">Traps and informs received</h3>
+        <div className="ml-auto flex gap-1">
+          <button onClick={onRefresh} className="flex items-center gap-1 rounded px-2 py-1 text-fg-muted hover:bg-overlay hover:text-fg">
+            <RefreshCw size={12} aria-hidden="true" /> Refresh
+          </button>
+          <button onClick={() => void onClear()} disabled={entries.length === 0}
+            className="flex items-center gap-1 rounded px-2 py-1 text-fg-muted hover:bg-overlay hover:text-danger disabled:opacity-40">
+            <Trash2 size={12} aria-hidden="true" /> Clear
+          </button>
+        </div>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-fg-subtle">None yet. Turn on the receiver and point a device at this server.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] font-mono">
+            <thead><tr className="text-left text-fg-muted">
+              <th className="pr-4 font-semibold">Time</th><th className="pr-4 font-semibold">From</th>
+              <th className="pr-4 font-semibold">Version</th><th className="pr-4 font-semibold">Notification</th>
+              <th className="pr-4 font-semibold">Objects</th><th className="font-semibold">Result</th>
+            </tr></thead>
+            <tbody>
+              {entries.map((e, i) => (
+                <tr key={e.seq} ref={i === entries.length - 1 ? endRef : undefined} className="align-top">
+                  <td className="whitespace-nowrap pr-4 text-fg-muted">{labClock(e.received)}</td>
+                  <td className="pr-4">{e.source}</td>
+                  <td className="whitespace-nowrap pr-4">v{e.version} {e.kind}</td>
+                  <td className="pr-4">{e.trap || "-"}</td>
+                  <td className="break-all pr-4">{e.varbinds.map(([n, , v]) => `${n}=${v}`).join(", ") || "-"}</td>
                   <td className={e.result === "ok" ? "text-ok" : "text-danger"}>{e.result}</td>
                 </tr>
               ))}

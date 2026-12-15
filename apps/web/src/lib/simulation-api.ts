@@ -218,7 +218,7 @@ export async function getConsoleMessages(
   return apiFetch(`/labs/simulations/${sessionId}/console/${encodeURIComponent(deviceId)}/`);
 }
 
-// ── Server appliance services (DHCP, DNS, syslog, AAA, files) ─────────────────
+// ── Server appliance services (DHCP, DNS, syslog, AAA, files, SNMP) ───────────
 
 export interface DHCPPoolData {
   name: string;
@@ -322,9 +322,70 @@ export interface FileServiceData {
   log?: FileTransferLogData[];
 }
 
+/** A v3 user the trap receiver accepts: passwords are write-only (empty keeps the key). */
+export interface SnmpReceiverUserData {
+  name: string;
+  auth: "" | "md5" | "sha";
+  priv: "" | "des" | "3des" | "aes128" | "aes192" | "aes256";
+  auth_password?: string;
+  priv_password?: string;
+  auth_set?: boolean;
+  priv_set?: boolean;
+}
+
+export interface SnmpTrapData {
+  seq: number;
+  received: number;
+  source: string;
+  version: "1" | "2c" | "3";
+  kind: "trap" | "inform";
+  name: string;
+  level: string;
+  trap: string;
+  varbinds: [string, string, string][];
+  result: string;
+}
+
+export interface SnmpServiceData {
+  enabled: boolean;
+  users: SnmpReceiverUserData[];
+  log?: SnmpTrapData[];
+}
+
+/** How the manager talks to an agent (passwords are used for the one request). */
+export interface SnmpCredentials {
+  version: "1" | "2c" | "3";
+  community?: string;
+  user?: string;
+  level?: "noauth" | "auth" | "priv";
+  auth?: "md5" | "sha";
+  auth_password?: string;
+  priv?: "des" | "3des" | "aes128" | "aes192" | "aes256";
+  priv_password?: string;
+}
+
+export interface SnmpVarbind {
+  oid: string;
+  name: string;
+  type: string;
+  value: string;
+}
+
+export interface SnmpPollResult {
+  ok: boolean;
+  error: string;
+  varbinds: SnmpVarbind[];
+}
+
+export type SnmpPoll =
+  | { action: "snmp_get"; oids?: string[] }
+  | { action: "snmp_walk"; subtree: string }
+  | { action: "snmp_set"; oid: string; value: string };
+
 export interface ServerServices {
   aaa?: AAAServiceData;
   files?: FileServiceData;
+  snmp?: SnmpServiceData;
   dhcp: {
     enabled: boolean;
     pools: DHCPPoolData[];
@@ -349,6 +410,23 @@ export async function saveServerServices(
   return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
     method: "PUT",
     body: JSON.stringify(config),
+  });
+}
+
+export async function clearServerSnmpLog(sessionId: string, deviceId: string): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: "clear_snmp_log" }),
+  });
+}
+
+/** Poll an agent from the server's SNMP manager. */
+export async function snmpPoll(
+  sessionId: string, deviceId: string, target: string, credentials: SnmpCredentials, poll: SnmpPoll,
+): Promise<SnmpPollResult> {
+  return apiFetch<SnmpPollResult>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ ...poll, ...credentials, target }),
   });
 }
 

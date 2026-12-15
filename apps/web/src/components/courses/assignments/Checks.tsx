@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  CheckCircle2, CircleSlash, Clock, EthernetPort, KeyRound, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, ShieldBan, Shuffle,
+  Activity, CheckCircle2, CircleSlash, Clock, EthernetPort, KeyRound, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, ShieldBan, Shuffle,
   HardDrive, Pencil, Plus, Radar, Route, Router, Share2, Signpost, Split, Terminal, Trash2, Waypoints, Workflow, XCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -70,6 +70,8 @@ const KINDS: { value: CheckKind; label: string; icon: LucideIcon; hint: string; 
     hint: "A router's or switch's clock is (or isn't) synchronised by NTP, optionally to a given server. The check waits up to five minutes of lab time." },
   { value: "file", label: "Backup file", icon: HardDrive, models: ["host"],
     hint: "A Server holds a file, such as a configuration backup copied with copy running-config tftp: or ftp:, optionally containing some lines." },
+  { value: "snmp", label: "SNMP", icon: Activity, models: ["host"],
+    hint: "A Server's SNMP Get to a router or switch is answered (optionally with a sysName, sysLocation or sysContact) or refused, by community or SNMPv3 user and level; or the Server received a trap from it." },
   { value: "neighbor", label: "CDP", icon: Share2, models: ["router", "switch"],
     hint: "A device sees another one by CDP (on a port), so they're cabled and up." },
   { value: "stp_root", label: "STP root", icon: GitFork, models: ["switch"],
@@ -102,6 +104,8 @@ const EXPECT: Record<CheckKind, { value: string; label: string }[]> = {
   remote_access: [{ value: "login", label: "logs in" }, { value: "refused", label: "is refused" }],
   ntp: [{ value: "synced", label: "is synchronised" }, { value: "unsynced", label: "isn't synchronised" }],
   file: [{ value: "present", label: "has the file" }, { value: "absent", label: "doesn't have it" }],
+  snmp: [{ value: "answers", label: "is answered" }, { value: "refused", label: "gets no answer" },
+    { value: "trap", label: "received a trap" }],
 };
 
 /** The roles a device can have in a group of each protocol (the first is the default). */
@@ -394,6 +398,16 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
     privileged: check?.privileged ?? "",
     via: check?.via ?? "",
     server: check?.server ?? "",
+    snmp_version: check?.version ?? "2c",
+    community: check?.community ?? "",
+    level: check?.level ?? "priv",
+    auth: check?.auth ?? "sha",
+    auth_password: check?.auth_password ?? "",
+    priv: check?.priv ?? "aes128",
+    priv_password: check?.priv_password ?? "",
+    object: check?.object ?? "",
+    value: check?.value ?? "",
+    trap: check?.trap ?? "",
     ospf6: check?.ipv6 ? "yes" : "",
     label: check?.label ?? "",
     hint: check?.hint ?? "",
@@ -498,6 +512,18 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
       via: (expect === "login" ? form.via : "") as AssignmentCheck["via"],
     },
     ntp: { server: expect === "synced" ? t("server") : "" },
+    snmp: expect === "trap" ? { target: t("target"), trap: form.trap } : {
+      target: t("target"),
+      version: form.snmp_version as AssignmentCheck["version"],
+      ...(form.snmp_version === "3" ? {
+        username: t("username"),
+        level: form.level as AssignmentCheck["level"],
+        ...(form.level !== "noauth" ? { auth: form.auth as AssignmentCheck["auth"], auth_password: form.auth_password } : {}),
+        ...(form.level === "priv" ? { priv: form.priv as AssignmentCheck["priv"], priv_password: form.priv_password } : {}),
+      } : { community: form.community }),
+      object: (expect === "answers" ? form.object : "") as AssignmentCheck["object"],
+      value: expect === "answers" && form.object ? t("value") : "",
+    },
     file: {
       name: t("name"),
       line: expect === "present" ? lines("line") : "",
@@ -982,6 +1008,99 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                   <input type="checkbox" checked={regex} onChange={(e) => setRegex(e.target.checked)} />
                   Match patterns (regular expressions)
                 </label>
+              </>
+            )}
+          </div>
+        )}
+
+        {kind === "snmp" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Agent address" note="The router's or switch's address the Server polls, or the trap comes from.">
+              <input value={form.target} onChange={set("target")} placeholder="192.168.1.1" className={mono} required />
+            </Field>
+            {expect === "trap" ? (
+              <Field label="Trap" optional>
+                <select value={form.trap} onChange={set("trap")} className={FIELD}>
+                  <option value="">Any trap or inform</option>
+                  <option value="coldStart">coldStart</option>
+                  <option value="linkDown">linkDown</option>
+                  <option value="linkUp">linkUp</option>
+                  <option value="authenticationFailure">authenticationFailure</option>
+                  <option value="ciscoConfigManEvent">Config change (ciscoConfigManEvent)</option>
+                </select>
+              </Field>
+            ) : (
+              <>
+                <Field label="Version">
+                  <select value={form.snmp_version} onChange={set("snmp_version")} className={FIELD}>
+                    <option value="2c">SNMPv2c</option>
+                    <option value="1">SNMPv1</option>
+                    <option value="3">SNMPv3</option>
+                  </select>
+                </Field>
+                {form.snmp_version !== "3" ? (
+                  <Field label="Community" note="The lab community the student sets up. It isn't shown in results.">
+                    <input value={form.community} onChange={set("community")} className={mono} autoComplete="off" required />
+                  </Field>
+                ) : (
+                  <>
+                    <Field label="User">
+                      <input value={form.username} onChange={set("username")} placeholder="nms" className={mono}
+                        autoComplete="off" required />
+                    </Field>
+                    <Field label="Security level">
+                      <select value={form.level} onChange={set("level")} className={FIELD}>
+                        <option value="priv">authPriv</option>
+                        <option value="auth">authNoPriv</option>
+                        <option value="noauth">noAuthNoPriv</option>
+                      </select>
+                    </Field>
+                    {form.level !== "noauth" && (
+                      <Field label="Authentication" note="The lab password isn't shown in results.">
+                        <div className="flex gap-2">
+                          <select value={form.auth} onChange={set("auth")} className={FIELD + " w-24"} aria-label="Authentication protocol">
+                            <option value="sha">SHA</option>
+                            <option value="md5">MD5</option>
+                          </select>
+                          <input value={form.auth_password} onChange={set("auth_password")} className={mono}
+                            aria-label="Authentication password" autoComplete="off" required />
+                        </div>
+                      </Field>
+                    )}
+                    {form.level === "priv" && (
+                      <Field label="Privacy">
+                        <div className="flex gap-2">
+                          <select value={form.priv} onChange={set("priv")} className={FIELD + " w-28"} aria-label="Privacy protocol">
+                            <option value="aes128">AES 128</option>
+                            <option value="aes192">AES 192</option>
+                            <option value="aes256">AES 256</option>
+                            <option value="3des">3DES</option>
+                            <option value="des">DES</option>
+                          </select>
+                          <input value={form.priv_password} onChange={set("priv_password")} className={mono}
+                            aria-label="Privacy password" autoComplete="off" required />
+                        </div>
+                      </Field>
+                    )}
+                  </>
+                )}
+                {expect === "answers" && (
+                  <>
+                    <Field label="Object" optional note="Empty: any answer from the agent (sysName is asked).">
+                      <select value={form.object} onChange={set("object")} className={FIELD}>
+                        <option value="">Any answer</option>
+                        <option value="sysName">sysName</option>
+                        <option value="sysLocation">sysLocation</option>
+                        <option value="sysContact">sysContact</option>
+                      </select>
+                    </Field>
+                    {form.object && (
+                      <Field label="Value" optional note="Ignoring case and extra spaces; empty: any value.">
+                        <input value={form.value} onChange={set("value")} className={mono} />
+                      </Field>
+                    )}
+                  </>
+                )}
               </>
             )}
           </div>

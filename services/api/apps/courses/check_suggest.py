@@ -46,7 +46,10 @@ from . import checks as lab_checks
 MAX_SUGGESTIONS = lab_checks.MAX_CHECKS
 MAX_PINGS = 10
 _DEFAULT_VLANS = {1, 1002, 1003, 1004, 1005}
-_SECRET = re.compile(r"\b(password|secret|key-string|key)\b", re.IGNORECASE)
+# A password word, or an snmp-server host line (its last word is the
+# community or v3 user, so the pattern stops after the address).
+_SECRET = re.compile(r"\b(password|secret|key-string|key|community)\b|^\s*snmp-server\s+host\b", re.IGNORECASE)
+_SNMP_HOST = re.compile(r"^snmp-server\s+host\s+\S+", re.IGNORECASE)
 # Top-level lines that are not the student's work, or that other
 # suggestions already cover.
 _SKIP_TOP = re.compile(
@@ -219,6 +222,8 @@ def _match_devices(starter: _Lab, solution: _Lab, starter_models: dict[str, str]
 
 def _secret_pattern(line: str) -> str:
     """"enable secret 5 $1$..." → "^enable secret\\b" (the value is the student's own)."""
+    if _SNMP_HOST.match(line):
+        return "^" + r"\s+".join(re.escape(w) for w in line.split()[:3]) + r"\b"
     words = line.split()
     for i, word in enumerate(words):
         if _SECRET.fullmatch(word):

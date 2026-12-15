@@ -2,8 +2,8 @@
 simulator_core.l3.server
 ~~~~~~~~~~~~~~~~~~~~~~~~
 The services of the Server appliance: a DHCP server, a DNS server, a
-syslog server, TACACS+ / RADIUS (l3/aaa_server.py) and TFTP / FTP
-(l3/file_server.py).  They are configured from the web app's Services panel
+syslog server, TACACS+ / RADIUS (l3/aaa_server.py), TFTP / FTP
+(l3/file_server.py) and an SNMP manager (l3/snmp_manager.py).  They are configured from the web app's Services panel
 (not from a CLI, as on a real Windows or Linux server) and run on the
 server's single interface.
 
@@ -77,6 +77,9 @@ class ServerServices:
         # TFTP and FTP (l3/file_server.py)
         from simulator_core.l3.file_server import FileService
         self.files = FileService()
+        # SNMP polls and the trap receiver (l3/snmp_manager.py)
+        from simulator_core.l3.snmp_manager import SnmpManager
+        self.snmp = SnmpManager()
 
     # ------------------------------------------------------------------
     # DNS / syslog
@@ -111,14 +114,18 @@ class ServerServices:
         syslog = data.get("syslog") or {}
         pools, ranges = _parse_pools(dhcp.get("pools") or [])
         records = _parse_records(dns.get("records") or [])
+        import copy
+        # Validate before anything changes (the AAA settings included).
         if "files" in data:
-            # Validate before anything changes (the AAA settings included).
-            import copy
             copy.deepcopy(self.files).configure(data.get("files") or {})
+        if "snmp" in data:
+            copy.deepcopy(self.snmp).configure(data.get("snmp") or {})
         if "aaa" in data:
             self.aaa.configure(data.get("aaa") or {})     # validates first; raises before changes
         if "files" in data:
             self.files.configure(data.get("files") or {})
+        if "snmp" in data:
+            self.snmp.configure(data.get("snmp") or {})
 
         self.dhcp.enabled = bool(dhcp.get("enabled"))
         for name in [n for n in self.dhcp.pools if n not in pools]:
@@ -171,6 +178,7 @@ class ServerServices:
             },
             "aaa": self.aaa.to_dict(),
             "files": self.files.to_dict(),
+            "snmp": self.snmp.to_dict(),
             "syslog": {
                 "enabled": self.syslog_enabled,
                 "entries": [

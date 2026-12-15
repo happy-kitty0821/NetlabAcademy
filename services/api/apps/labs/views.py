@@ -291,8 +291,8 @@ class SimulationDeviceStateView(APIView):
 
 class SimulationServerServicesView(APIView):
     """
-    The Server appliance's DHCP, DNS, syslog, AAA (TACACS+ / RADIUS) and
-    file (TFTP / FTP) services.
+    The Server appliance's DHCP, DNS, syslog, AAA (TACACS+ / RADIUS), file
+    (TFTP / FTP) and SNMP manager services.
 
       GET  /api/v1/labs/simulations/<id>/devices/<device_id>/services/
            configuration and state (pools and leases, DNS records, syslog,
@@ -303,7 +303,13 @@ class SimulationServerServicesView(APIView):
            a bad field
       POST same URL, body { "action": "clear_syslog" | "clear_aaa_log" |
            "clear_file_log" } or { "action": "delete_file" | "read_file",
-           "name": "<file>" } (read_file answers { "name", "text" })
+           "name": "<file>" } (read_file answers { "name", "text" }), or
+           { "action": "clear_snmp_log" }, or an SNMP poll
+           { "action": "snmp_get" | "snmp_walk" | "snmp_set", "target",
+             "version", "community" | "user", "level", "auth",
+             "auth_password", "priv", "priv_password", "oids" | "subtree" |
+             "oid" + "value" } answering { "ok", "error", "varbinds" }
+           (the passwords are never kept or returned)
     """
 
     permission_classes = [IsAuthenticated]
@@ -340,6 +346,8 @@ class SimulationServerServicesView(APIView):
 
     def post(self, request, session_id: str, device_id: str):
         action = request.data.get("action") if isinstance(request.data, dict) else None
+        if action in adapter.SNMP_ACTIONS:
+            return self._run(session_id, device_id, lambda s: adapter.snmp_poll(s, device_id, request.data))
         if action in ("delete_file", "read_file"):
             name = request.data.get("name")
             if not isinstance(name, str) or not name:
@@ -351,7 +359,8 @@ class SimulationServerServicesView(APIView):
             return self._run(session_id, device_id, lambda s: op(s, device_id, name))
         clear = {"clear_syslog": adapter.clear_server_syslog,
                  "clear_aaa_log": adapter.clear_server_aaa_log,
-                 "clear_file_log": adapter.clear_server_file_log}.get(action)
+                 "clear_file_log": adapter.clear_server_file_log,
+                 "clear_snmp_log": adapter.clear_server_snmp_log}.get(action)
         if clear is None:
             return Response(
                 {"error": {"code": "invalid", "message": "Unknown action."}},

@@ -37,7 +37,8 @@ export type CheckKind =
   | "fhrp"
   | "remote_access"
   | "ntp"
-  | "file";
+  | "file"
+  | "snmp";
 
 export type FhrpProtocol = "hsrp" | "vrrp" | "glbp";
 export type RemoteProtocol = "ssh" | "telnet";
@@ -72,7 +73,8 @@ export interface AssignmentCheck {
    * acl: permit | deny; nat: translated | untranslated; ipv6_address:
    * present | absent; ra_guard: blocks | allows; fhrp: active | standby |
    * listen (HSRP, GLBP), master | backup (VRRP), avf (GLBP); remote_access:
-   * login | refused; ntp: synced | unsynced; file: present | absent.
+   * login | refused; ntp: synced | unsynced; file: present | absent;
+   * snmp: answers | refused | trap.
    */
   expect?: string;
   /** Shown to the student when the check fails. */
@@ -154,7 +156,24 @@ export interface AssignmentCheck {
   via?: "" | "local" | "tacacs" | "radius";
   // ntp: optionally the server the clock must be synchronised to
   server?: string;
+  // snmp: from the Server ``device``, a Get to ``target`` with a community
+  // (v1, v2c) or a v3 ``username`` at ``level`` with its protocols and
+  // passwords (lab values the student configures; never shown in results),
+  // optionally answering ``object`` (= ``value``); or (trap) the Server
+  // received ``trap`` (or any notification) from ``target``
+  version?: "1" | "2c" | "3";
+  community?: string;
+  level?: "noauth" | "auth" | "priv";
+  auth?: "md5" | "sha";
+  auth_password?: string;
+  priv?: "des" | "3des" | "aes128" | "aes192" | "aes256";
+  priv_password?: string;
+  object?: "" | "sysName" | "sysLocation" | "sysContact";
+  value?: string;
+  trap?: string;
 }
+
+const SNMP_LEVEL_NAMES = { noauth: "noAuthNoPriv", auth: "authNoPriv", priv: "authPriv" } as const;
 
 const ROUTE_SOURCE_WORDS: Partial<Record<RouteSource, string>> = {
   connected: "connected ",
@@ -329,6 +348,17 @@ export function describeCheck(check: AssignmentCheck, devices: StarterDevice[]):
       return check.expect === "absent"
         ? `${name} has no file “${check.name}”`
         : `${name} has the file “${check.name}”${check.line ? ` containing ${quoteLines(check.line)}` : ""}`;
+    case "snmp": {
+      if (check.expect === "trap") {
+        return `${name} receives ${check.trap ? `a ${check.trap} trap` : "a trap or inform"} from ${check.target}`;
+      }
+      const how = check.version === "3"
+        ? `SNMPv3 as ${check.username} (${SNMP_LEVEL_NAMES[check.level ?? "noauth"]})`
+        : `SNMPv${check.version ?? "2c"}`;
+      if (check.expect === "refused") return `${name} gets no SNMP answer from ${check.target} with ${how}`;
+      return `${name} gets an SNMP answer from ${check.target} with ${how}` +
+        (check.object ? `: ${check.object}${check.value ? ` “${check.value}”` : ""}` : "");
+    }
     case "ntp":
       return check.expect === "unsynced"
         ? `${name}'s clock is not synchronised by NTP`
