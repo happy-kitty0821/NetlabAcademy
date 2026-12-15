@@ -41,7 +41,7 @@ from simulator_core.events import (
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
     OSPFHello, SipMessage, UDPProbe, VoiceMessage, HSRPMessage, VRRPMessage, GLBPMessage,
-    TCPSegment, NTPMessage, AAAMessage, TFTPMessage, FTPMessage,
+    TCPSegment, NTPMessage, AAAMessage, TFTPMessage, FTPMessage, SNMPMessage,
 )
 from simulator_core.l3 import fhrp as _fhrp
 
@@ -279,6 +279,22 @@ def _tftp_from_dict(d: dict[str, Any]) -> TFTPMessage:
     return TFTPMessage(**{f: d[f] for f in _TFTP_FIELDS if f in d})
 
 
+# ``sealed`` (the values of an authPriv PDU) is never saved.
+_SNMP_FIELDS = ("version", "pdu", "src_port", "dst_port", "request_id", "community", "user",
+                "level", "engine_id", "auth", "priv", "error_status", "error_index",
+                "enterprise", "generic_trap", "specific_trap")
+
+
+def _snmp_to_dict(m: SNMPMessage) -> dict[str, Any]:
+    return {**{f: getattr(m, f) for f in _SNMP_FIELDS},
+            "varbinds": [list(v) for v in m.varbinds], "summary": m.summary}
+
+
+def _snmp_from_dict(d: dict[str, Any]) -> SNMPMessage:
+    return SNMPMessage(**{f: d[f] for f in _SNMP_FIELDS if f in d},
+                       varbinds=tuple(tuple(v) for v in d.get("varbinds", [])))
+
+
 _AAA_FIELDS = ("protocol", "kind", "code", "ident", "username", "privilege", "text",
                "key_tag", "proof", "src_port", "dst_port")
 
@@ -317,6 +333,7 @@ _IPV4_PAYLOADS: dict[str, tuple[type, Any, Any]] = {
     "ntp": (NTPMessage, _ntp_to_dict, _ntp_from_dict),
     "tftp": (TFTPMessage, _tftp_to_dict, _tftp_from_dict),
     "aaa": (AAAMessage, _aaa_to_dict, _aaa_from_dict),
+    "snmp": (SNMPMessage, _snmp_to_dict, _snmp_from_dict),
 }
 
 

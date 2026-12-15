@@ -1583,7 +1583,8 @@ class Switch(L3Switching):
                 and isinstance(frame.payload, IPv4Packet)
                 and frame.payload.dst == own_ip
                 and (frame.payload.tcp is not None or frame.payload.ntp is not None
-                     or frame.payload.aaa is not None or frame.payload.tftp is not None)):
+                     or frame.payload.aaa is not None or frame.payload.tftp is not None
+                     or frame.payload.snmp is not None)):
             # Telnet / SSH to the switch (l3/tcp.py), NTP (l3/ntp.py),
             # RADIUS replies (l3/aaa.py).
             from simulator_core.l3 import aaa, ntp, tcp
@@ -1594,6 +1595,9 @@ class Switch(L3Switching):
             elif frame.payload.tftp is not None:
                 from simulator_core.l3 import file_transfer
                 file_transfer.receive(self._sim, self, frame.payload)
+            elif frame.payload.snmp is not None:
+                from simulator_core.l3 import snmp
+                snmp.receive(self._sim, self, frame.payload)
             else:
                 ntp.receive(self._sim, self, frame.payload)
             return True

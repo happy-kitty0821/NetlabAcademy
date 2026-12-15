@@ -453,6 +453,9 @@ class Router:
                 elif pkt.tftp is not None:
                     from simulator_core.l3 import file_transfer
                     file_transfer.receive(self._sim, self, pkt)     # TFTP (l3/file_transfer.py)
+                elif pkt.snmp is not None:
+                    from simulator_core.l3 import snmp
+                    snmp.receive(self._sim, self, pkt)      # the SNMP agent (l3/snmp.py)
                 elif pkt.udp_probe is not None:
                     # No service on a traceroute port: the trace has arrived.
                     self._send_routed(traceroute.port_unreachable(pkt))

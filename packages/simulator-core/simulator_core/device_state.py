@@ -126,6 +126,10 @@ def _reset_learned(proto) -> None:
     if aaa is not None:
         # AAA server statistics and sessions start again at boot.
         aaa.clear_runtime()
+    snmp = proto.__dict__.get("snmp")
+    if snmp is not None:
+        # SNMP counters and pending informs start again at boot.
+        snmp.clear_runtime()
     ntp = proto.__dict__.get("ntp")
     if ntp is not None:
         # The clock restarts unset and NTP synchronises again.

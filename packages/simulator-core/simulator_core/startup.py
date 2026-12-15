@@ -64,6 +64,15 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
                           "rsa_modulus", None)
         if modulus:
             state["rsa"] = {"modulus": modulus}
+        # SNMPv3 users are kept with the saved configuration, not in it
+        # (key hashes only, l3/snmp.py).
+        users = getattr(getattr(getattr(getattr(snapshot, "device", None), "config", None),
+                                "snmp", None), "users", None)
+        if users:
+            state["snmp_users"] = [
+                {"name": n, "group": u.group, "auth": u.auth, "auth_hash": u.auth_hash,
+                 "priv": u.priv, "priv_hash": u.priv_hash, "acl": u.acl}
+                for n, u in users.items()]
         if device.config.flash_files:
             # Files copied into flash (cli/file_transfer.py).
             state["flash"] = [
@@ -111,6 +120,8 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
             state["services"]["aaa"] = aaa
         if not host.services.files.is_default():
             state["services"]["files"] = host.services.files.saved()
+        if not host.services.snmp.is_default():
+            state["services"]["snmp"] = host.services.snmp.saved()
     if host.call_manager is not None:
         state["cucm"] = host.call_manager.config()
     return state
@@ -174,6 +185,9 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
                 device.config.rsa_modulus = modulus
         except (TypeError, ValueError):
             errors.append(f"rsa {rsa!r}: not a key size")
+    users = state.get("snmp_users")
+    if isinstance(users, list) and device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
+        errors += _apply_snmp_users(device, users)
     text = state.get("startup_config")
     if text and device.model in (DeviceModel.ROUTER, DeviceModel.SWITCH):
         text = str(text)[:MAX_CONFIG_TEXT]
@@ -181,6 +195,8 @@ def apply_lab_state(sim: "Simulation", device_id: str, state: dict[str, Any]) ->
                   and device.config.config_register & 0x0040)   # 0x2142: skip it
         if not ignore:
             errors += load_config_text(sim, device_id, text)
+            from simulator_core.l3 import snmp
+            snmp.booted(sim, device_id)
         from simulator_core.device_config import SavedConfig
         device = sim.topology.devices[device_id]
         device.config.saved_configs[_startup_name(device)] = SavedConfig(
@@ -332,3 +348,25 @@ def _failure(output: str) -> Optional[str]:
             return stripped
     return None
 
+
+
+def _apply_snmp_users(device, users: list) -> list[str]:
+    """SNMPv3 users of a saved lab (key hashes, never passwords)."""
+    import re
+    from simulator_core.device_config import SnmpUser
+    errors: list[str] = []
+    for item in users[:50]:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        auth, priv = str(item.get("auth") or ""), str(item.get("priv") or "")
+        hashes = [str(item.get("auth_hash") or ""), str(item.get("priv_hash") or "")]
+        if (not re.fullmatch(r"[A-Za-z0-9_.@-]{1,32}", name) or auth not in ("", "md5", "sha")
+                or priv not in ("", "des", "3des", "aes128", "aes192", "aes256")
+                or not all(re.fullmatch(r"[0-9a-f]{0,32}", h) for h in hashes)):
+            errors.append(f"snmp user {name or '?'}: not valid")
+            continue
+        device.config.snmp.users[name] = SnmpUser(
+            group=str(item.get("group") or "")[:32], auth=auth, auth_hash=hashes[0],
+            priv=priv, priv_hash=hashes[1], acl=str(item.get("acl") or "")[:32])
+    return errors

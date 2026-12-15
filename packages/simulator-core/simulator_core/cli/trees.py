@@ -264,6 +264,10 @@ class CommandTrees:
             self._graft(tree, ("no",), aaa_cli.global_cmds(negate=True))
             self._graft(tree, ("ip",), aaa_cli.ip_global_cmds(negate=False))
             self._graft(tree, ("no", "ip"), aaa_cli.ip_global_cmds(negate=True))
+            # snmp-server (cli/snmp.py)
+            from simulator_core.cli import snmp as snmp_cli
+            tree += snmp_cli.global_cmds(negate=False)
+            self._graft(tree, ("no",), snmp_cli.global_cmds(negate=True))
         from simulator_core.cli.acl import acl_global_cmds, acl_ip_global_cmd
         tree += acl_global_cmds(negate=False)
         self._graft(tree, ("no",), acl_global_cmds(negate=True))
@@ -873,6 +877,8 @@ class CommandTrees:
         if self._aaa_owner() is not None:
             from simulator_core.cli import aaa as aaa_cli      # show aaa, show tacacs
             cmds += aaa_cli.show_cmds()
+            from simulator_core.cli import snmp as snmp_cli    # show snmp
+            cmds += snmp_cli.show_cmds()
             if not any(c.keyword == "flash:" for c in cmds):
                 from simulator_core.cli import file_transfer as ft_cli     # show flash:
                 cmds += ft_cli.show_cmds()

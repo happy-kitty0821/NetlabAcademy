@@ -207,6 +207,69 @@ class AAAServer:
 
 
 @dataclass
+class SnmpCommunity:
+    """``snmp-server community NAME [view V] [ro|rw] [ACL]``."""
+    view: str = ""
+    rw: bool = False
+    acl: str = ""
+
+
+@dataclass
+class SnmpGroup:
+    """``snmp-server group NAME v3 noauth|auth|priv [read V] [write V] [notify V] [access ACL]``."""
+    level: str = "noauth"
+    read: str = ""
+    write: str = ""
+    notify: str = ""
+    acl: str = ""
+
+
+@dataclass
+class SnmpUser:
+    """
+    ``snmp-server user NAME GROUP v3 [auth md5|sha P [priv des|3des|aes 128 P]]``.
+    Only hashes of the keys are kept (l3/snmp.py); like IOS, users are not
+    shown in the running-config.
+    """
+    group: str
+    auth: str = ""                  # "", "md5", "sha"
+    auth_hash: str = ""
+    priv: str = ""                  # "", "des", "3des", "aes128", "aes192", "aes256"
+    priv_hash: str = ""
+    acl: str = ""
+
+
+@dataclass
+class SnmpHost:
+    """``snmp-server host A [traps|informs] [version 1|2c|3 noauth|auth|priv] NAME``."""
+    address: str
+    name: str                       # community (v1, v2c) or user (v3)
+    version: str = "1"
+    level: str = ""                 # v3
+    inform: bool = False
+
+
+@dataclass
+class SnmpConfig:
+    """The SNMP agent (cli/snmp.py, l3/snmp.py)."""
+    communities: dict[str, SnmpCommunity] = field(default_factory=dict)
+    views: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)
+    groups: dict[str, SnmpGroup] = field(default_factory=dict)
+    users: dict[str, SnmpUser] = field(default_factory=dict)
+    hosts: list[SnmpHost] = field(default_factory=list)
+    traps: list[str] = field(default_factory=list)      # enabled notification kinds
+    location: str = ""
+    contact: str = ""
+    trap_source: str = ""
+
+    @property
+    def enabled(self) -> bool:
+        """IOS starts the agent with the first snmp-server command that needs it."""
+        return bool(self.communities or self.users or self.groups or self.hosts
+                    or self.location or self.contact or self.traps)
+
+
+@dataclass
 class AAAConfig:
     """
     ``aaa new-model`` and its method lists (l3/aaa.py, cli/aaa.py).  A
@@ -408,6 +471,9 @@ class DeviceConfig:
     tftp_source: str = ""           # "ip tftp source-interface"
     scp_server: bool = False        # "ip scp server enable"
 
+    # ── SNMP agent (cli/snmp.py, l3/snmp.py) ─────────────────────────────────
+    snmp: SnmpConfig = field(default_factory=SnmpConfig)
+
     # ── Clock and NTP (cli/ntp.py, l3/ntp.py) ────────────────────────────────
     clock_timezone: Optional[tuple[str, int, int]] = None   # (name, hours, minutes)
     ntp_master: Optional[int] = None                        # stratum
@@ -577,6 +643,8 @@ class DeviceConfig:
             lines.append(f"logging trap {self.logging_trap_level.name.lower()}")
         for host in self.logging_hosts:
             lines.append(f"logging host {host}")
+        from simulator_core.cli.snmp import snmp_running_config
+        lines += snmp_running_config(self)
 
         # banner
         if self.banner_motd:

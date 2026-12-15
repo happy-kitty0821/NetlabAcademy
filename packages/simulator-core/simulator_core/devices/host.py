@@ -457,6 +457,10 @@ class Host:
             from simulator_core.l3 import file_server
             file_server.receive_tftp(self._sim, self, pkt)   # TFTP on the Server appliance
             return
+        if pkt.snmp is not None:
+            from simulator_core.l3 import snmp_manager
+            snmp_manager.receive(self._sim, self, pkt)       # the SNMP manager on the Server appliance
+            return
         if pkt.ntp is not None:
             return                  # no NTP service on a PC
 

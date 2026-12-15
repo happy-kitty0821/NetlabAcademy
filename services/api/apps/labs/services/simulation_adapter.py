@@ -935,6 +935,59 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
     return get_server_services(session, device_id)
 
 
+def clear_server_snmp_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """Empty the trap log of the server's SNMP tab."""
+    _server_services(session, device_id).snmp.clear_log()
+    return get_server_services(session, device_id)
+
+
+SNMP_ACTIONS = ("snmp_get", "snmp_walk", "snmp_set")
+_SYSTEM_OBJECTS = ("sysDescr.0", "sysObjectID.0", "sysUpTime.0", "sysContact.0", "sysName.0",
+                   "sysLocation.0")
+
+
+def snmp_poll(session: SimulationSession, device_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    """
+    A poll from the server's SNMP manager: Get (default: the system group),
+    a walk of a subtree (GetNext) or a Set of sysName / sysContact /
+    sysLocation.  The v3 passwords are hashed for this request only and
+    never returned.  ValueError names a bad field.
+    """
+    from ipaddress import IPv4Address
+    from simulator_core.l3 import snmp as S, snmp_manager as M
+    _server_services(session, device_id)
+    host = session.simulation.get_host(device_id)
+    try:
+        target = IPv4Address(str(data.get("target") or "").strip())
+    except ValueError:
+        raise ValueError("Enter the agent's IPv4 address.") from None
+    cred = M.Credentials.from_dict(data)
+    action = data.get("action")
+    sim = session.simulation
+    if action == "snmp_get":
+        names = data.get("oids") or list(_SYSTEM_OBJECTS)
+        if not isinstance(names, list) or not 1 <= len(names) <= S.MAX_VARBINDS:
+            raise ValueError(f"Ask for 1 to {S.MAX_VARBINDS} objects.")
+        oids = [S.resolve(str(n)) for n in names]
+        if None in oids:
+            raise ValueError(f"Not an object: {names[oids.index(None)]}.")
+        answer = M.get(sim, host, target, cred, oids)
+    elif action == "snmp_walk":
+        subtree = S.resolve(str(data.get("subtree") or "system"))
+        if subtree is None:
+            raise ValueError("Not a subtree: use a name such as system or ifTable, or an OID.")
+        answer = M.walk(sim, host, target, cred, subtree)
+    else:
+        oid = S.resolve(str(data.get("oid") or ""))
+        value = str(data.get("value") or "")
+        if oid is None:
+            raise ValueError("Choose the object to set.")
+        if len(value) > 255:
+            raise ValueError("The value is longer than 255 characters.")
+        answer = M.set_value(sim, host, target, cred, oid, value)
+    return {"ok": answer.ok, "error": answer.error, "varbinds": M.rows(answer.varbinds)}
+
+
 def clear_server_file_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
     """Empty the transfer log of the server's Files tab."""
     _server_services(session, device_id).files.clear_log()
@@ -1608,7 +1661,7 @@ def _frame_summary(frame) -> tuple[str, str]:
             return inner.protocol_name, f"{inner.summary} {route}{tag}"
         if isinstance(inner, SipMessage):
             return "SIP", f"{inner.summary} {route}{tag}"
-        from simulator_core.frames import AAAMessage, NTPMessage, TCPSegment, TFTPMessage
+        from simulator_core.frames import AAAMessage, NTPMessage, SNMPMessage, TCPSegment, TFTPMessage
         if isinstance(inner, TCPSegment):
             if inner.aaa is not None:
                 return "TACACS+", f"{inner.summary} {route}{tag}"
@@ -1620,6 +1673,8 @@ def _frame_summary(frame) -> tuple[str, str]:
             return "RADIUS", f"{inner.summary} {route}{tag}"
         if isinstance(inner, TFTPMessage):
             return "TFTP", f"{inner.summary} {route}{tag}"
+        if isinstance(inner, SNMPMessage):
+            return "SNMP", f"{inner.summary} {route}{tag}"
         if isinstance(inner, NTPMessage):
             return "NTP", f"{inner.summary} {route}{tag}"
         return "IPv4", f"{route}{tag}"

@@ -267,6 +267,8 @@ class Simulation:
         self.run_ntp()
         self.run_tcp()
         self.deliver_syslog()
+        from simulator_core.l3 import snmp
+        snmp.deliver(self)                  # traps and informs (l3/snmp.py)
 
     def _ipv6_stacks(self) -> list:
         """IPv6 of every router, multilayer switch and PC (l3/ipv6.py), in device order."""
@@ -447,6 +449,7 @@ class Simulation:
         self._ospf_lsa = {}
         self._fhrp_clock = None
         self._syslog_outbox.clear()
+        self.__dict__.pop("_snmp_outbox", None)        # queued SNMP notifications (l3/snmp.py)
         self._boot_timers.clear()
         # Increment all existing generations so queued BPDUHelloEvents become stale.
         for dev_id in list(self._hello_generation):
@@ -514,6 +517,9 @@ class Simulation:
                 and device_id not in self._offline
                 and (device_id in self._switches or device_id in self._routers)):
             self._syslog_outbox.append((device_id, self._syslog[-1]))
+        if cfg.snmp.hosts and cfg.snmp.traps:
+            from simulator_core.l3 import snmp
+            snmp.on_log(self, device_id, facility, mnemonic, message)
 
     def deliver_syslog(self) -> None:
         """
@@ -1055,6 +1061,8 @@ class Simulation:
         for key in [k for k in self._stp_progress if k[0] == device_id]:
             del self._stp_progress[key]
         self._syslog_outbox = [m for m in self._syslog_outbox if m[0] != device_id]
+        if self.__dict__.get("_snmp_outbox"):
+            self._snmp_outbox = [m for m in self._snmp_outbox if m[0] != device_id]
         self.refresh_interface_states()
 
     def remove_link(self, link_id: str) -> None:

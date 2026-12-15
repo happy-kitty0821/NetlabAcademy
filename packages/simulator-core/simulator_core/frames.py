@@ -704,9 +704,70 @@ class NTPMessage:
 
 # Type alias for payloads carried inside an IPv4 packet.  DHCP, DNS and
 # syslog messages each stand for a UDP datagram carrying them.
+@dataclass(frozen=True)
+class SNMPMessage:
+    """
+    An SNMP message (UDP 161 for requests, 162 for traps and informs;
+    l3/snmp.py, l3/snmp_manager.py).  Not BER-encoded: the fields stand for
+    the message's parts.
+
+    ``varbinds`` are (OID, type, value) triples.  v1 and v2c carry the
+    community in the clear, as the real protocols do.  v3 carries the user
+    and the security level; ``auth`` is a per-message digest standing for
+    the HMAC (never the key or a hash of it), and at authPriv the PDU is
+    encrypted: ``varbinds`` is empty and the values travel in ``sealed``,
+    which never appears in the trace or a saved packet (serialisation.py).
+    No real cryptography is involved.
+
+    ``pdu``: "get", "getnext", "set", "response", "trap" (v1 Trap-PDU),
+    "trap2" (SNMPv2-Trap), "inform", "report".
+    """
+
+    version: str                    # "1", "2c", "3"
+    pdu: str
+    src_port: int
+    dst_port: int
+    request_id: int = 0
+    community: str = ""
+    user: str = ""                  # v3
+    level: str = ""                 # v3: "noauth", "auth", "priv"
+    engine_id: str = ""             # v3: the authoritative engine
+    auth: str = ""                  # v3: digest of the auth key and this message
+    priv: str = ""                  # v3: stands for the encryption with the priv key
+    error_status: str = ""          # "" (noError), "noSuchName", "noAccess", ...
+    error_index: int = 0
+    varbinds: tuple = ()
+    # v1 Trap-PDU
+    enterprise: str = ""
+    generic_trap: int = 0
+    specific_trap: int = 0
+    sealed: tuple = field(default=(), compare=False, repr=False)
+
+    _NAMES = {"get": "GetRequest", "getnext": "GetNextRequest", "set": "SetRequest",
+              "response": "Response", "trap": "Trap", "trap2": "SNMPv2-Trap",
+              "inform": "InformRequest", "report": "Report"}
+
+    @property
+    def summary(self) -> str:
+        name = self._NAMES.get(self.pdu, self.pdu)
+        if self.version == "3":
+            who = f"user {self.user}, {dict(noauth='noAuthNoPriv', auth='authNoPriv', priv='authPriv').get(self.level, self.level)}"
+        else:
+            who = f"community {self.community}"
+        if self.version == "3" and self.level == "priv":
+            body = "encrypted PDU"
+        else:
+            shown = [f"{oid}" + (f" = {value}" if value != "" and self.pdu not in ("get", "getnext") else "")
+                     for oid, _type, value in self.varbinds[:3]]
+            body = ", ".join(shown) + (" …" if len(self.varbinds) > 3 else "")
+        error = f" {self.error_status}" if self.error_status else ""
+        return (f"SNMPv{self.version} {name}{error} ({who}) {body}".rstrip()
+                + f", port {self.src_port} → {self.dst_port}")
+
+
 IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe,
                     VoiceMessage, SipMessage, OSPFHello, HSRPMessage, VRRPMessage, GLBPMessage,
-                    TCPSegment, NTPMessage, AAAMessage, TFTPMessage]
+                    TCPSegment, NTPMessage, AAAMessage, TFTPMessage, SNMPMessage]
 
 
 @dataclass(frozen=True)
@@ -801,6 +862,11 @@ class IPv4Packet:
     def tftp(self) -> Optional[TFTPMessage]:
         """The TFTP packet this packet carries, if any."""
         return self.payload if isinstance(self.payload, TFTPMessage) else None
+
+    @property
+    def snmp(self) -> Optional[SNMPMessage]:
+        """The SNMP message this packet carries, if any."""
+        return self.payload if isinstance(self.payload, SNMPMessage) else None
 
     @property
     def icmp(self) -> Optional[ICMPMessage]:

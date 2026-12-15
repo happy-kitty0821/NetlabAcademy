@@ -356,6 +356,9 @@ class BootCommands:
         # ports coming up are, after the boot messages.
         self._syslog_cursor = self.simulation.syslog_last_seq
         self.simulation.set_device_offline(self.device_id, False)
+        if saved is not None:
+            from simulator_core.l3 import snmp
+            snmp.booted(self.simulation, self.device_id)        # coldStart
         self.history.clear()
         plat = self._router_platform() if router else self._switch_platform()
         platform = f"{plat.short} ({plat.name})"

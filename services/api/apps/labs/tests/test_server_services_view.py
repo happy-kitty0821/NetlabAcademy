@@ -2,8 +2,8 @@
 apps.labs.tests.test_server_services_view
 -----------------------------------------
 The Server appliance's Services endpoint: read and replace the DHCP, DNS,
-syslog and AAA configuration, clear the syslog and the AAA log, and the
-PC's DNS server from the lab document.
+syslog, AAA, file and SNMP configuration, clear the logs, poll an SNMP
+agent, and the PC's DNS server from the lab document.
 """
 
 from __future__ import annotations
@@ -182,3 +182,77 @@ class ServerFilesViewTests(ServerServicesViewTests):
         body = self.client.get(self.url()).json()
         self.assertFalse(body["files"]["ftp"])
         self.assertFalse(body["aaa"]["tacacs"])
+
+
+SNMP_AGENT = [
+    "interface vlan 1", "ip address 192.168.1.2 255.255.255.0", "no shutdown", "exit",
+    "snmp-server community LabRead9 RO", "snmp-server community LabWrite9 RW",
+    "snmp-server group NMS v3 priv",
+    "snmp-server user nms NMS v3 auth sha AuthPass77 priv aes 128 PrivPass77",
+    "snmp-server host 192.168.1.100 version 2c LabRead9", "snmp-server enable traps",
+]
+V3 = {"version": "3", "user": "nms", "level": "priv", "auth": "sha", "auth_password": "AuthPass77",
+      "priv": "aes128", "priv_password": "PrivPass77"}
+
+
+class ServerSnmpViewTests(ServerServicesViewTests):
+    def setUp(self):
+        super().setUp()
+        for command in ["", "enable", "configure terminal", *SNMP_AGENT, "end"]:
+            res = self.client.post(f"{self.base}/cli/", {"device_id": "sw1", "command": command}, format="json")
+            self.assertEqual(res.status_code, 200, res.content)
+
+    def poll(self, **body):
+        return self.client.post(self.url(), {"target": "192.168.1.2", **body}, format="json")
+
+    def test_get_walk_and_set(self):
+        res = self.poll(action="snmp_get", version="2c", community="LabRead9")
+        self.assertEqual(res.status_code, 200, res.content)
+        rows = {r["name"]: r["value"] for r in res.json()["varbinds"]}
+        self.assertEqual(rows["sysName.0"], "SW1")
+        self.assertEqual(len(rows), 6)
+        res = self.poll(action="snmp_walk", version="2c", community="LabRead9", subtree="ifDescr")
+        self.assertIn("FastEthernet0/1", [r["value"] for r in res.json()["varbinds"]])
+        res = self.poll(action="snmp_set", version="2c", community="LabRead9", oid="sysLocation.0", value="Lab")
+        self.assertFalse(res.json()["ok"])
+        res = self.poll(action="snmp_set", version="2c", community="LabWrite9", oid="sysLocation.0", value="Lab")
+        self.assertTrue(res.json()["ok"], res.json())
+        out = self.client.post(f"{self.base}/cli/", {"device_id": "sw1", "command": "show running-config"},
+                               format="json").json()["output"]
+        self.assertIn("snmp-server location Lab", out)
+
+    def test_v3_never_echoes_the_passwords(self):
+        res = self.poll(action="snmp_get", oids=["sysName.0"], **V3)
+        self.assertEqual(res.json()["varbinds"][0]["value"], "SW1")
+        res = self.poll(action="snmp_get", oids=["sysName.0"], **{**V3, "level": "auth"})
+        self.assertIn("authorizationError", res.json()["error"])
+        trace = self.client.get(f"{self.base}/trace/").content.decode()
+        for secret in ("AuthPass77", "PrivPass77"):
+            self.assertNotIn(secret, trace)
+            self.assertNotIn(secret, repr(self.client.get(self.url()).json()))
+
+    def test_bad_requests(self):
+        self.assertEqual(self.poll(action="snmp_get", version="2c", community="").status_code, 400)
+        self.assertEqual(self.poll(action="snmp_get", version="9", community="x").status_code, 400)
+        self.assertEqual(self.poll(action="snmp_walk", version="2c", community="x", subtree="nope").status_code, 400)
+        self.assertEqual(self.poll(action="snmp_get", target="", version="2c", community="x").status_code, 400)
+        self.assertEqual(self.client.post(self.url("pc1"), {"action": "snmp_get"}, format="json").status_code, 404)
+
+    def test_receiver_users_and_trap_log(self):
+        snmp = {"enabled": True, "users": [{"name": "nms", "auth": "sha", "auth_password": "AuthPass77",
+                                            "priv": "", "priv_password": ""}]}
+        res = self.client.put(self.url(), {**CONFIG, "snmp": snmp}, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.client.post(f"{self.base}/cli/", {"device_id": "sw1", "command": "configure terminal"}, format="json")
+        for command in ("snmp-server location Rack 2", "end"):
+            self.client.post(f"{self.base}/cli/", {"device_id": "sw1", "command": command}, format="json")
+        self.client.get(f"{self.base}/live/")
+        from apps.labs.services import simulation_adapter as adapter
+        sid = self.base.rsplit("/", 1)[1]
+        adapter._sessions[sid].simulation.advance_time(5)
+        body = self.client.get(self.url()).json()
+        self.assertNotIn("AuthPass77", repr(body))
+        self.assertEqual(body["snmp"]["users"][0]["auth_set"], True)
+        self.assertTrue(any(e["trap"] == "ciscoConfigManEvent" for e in body["snmp"]["log"]), body["snmp"])
+        res = self.client.post(self.url(), {"action": "clear_snmp_log"}, format="json")
+        self.assertEqual(res.json()["snmp"]["log"], [])

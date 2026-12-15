@@ -53,6 +53,7 @@ from simulator_core.cli.remote import RemoteCommands, host_cmds as _remote_host_
 from simulator_core.cli.ntp import NtpCommands
 from simulator_core.cli.aaa import AAACommands
 from simulator_core.cli.file_transfer import FileTransferCommands
+from simulator_core.cli.snmp import SnmpCommands
 from simulator_core.cli.fhrp import FhrpCommands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
@@ -156,6 +157,7 @@ class CLISession(
     Ipv6Commands,
     NameCommands,
     FileTransferCommands,
+    SnmpCommands,
 ):
     """
     Active terminal session on one simulated device.
@@ -331,10 +333,13 @@ class CLISession(
             self._session_started or not self._line_requires_login()
         )
         if self._exec_depth == 0 and raw.strip() and is_command:
+            # Passwords in a URL or an snmp-server user line are hidden.
             from simulator_core.cli.file_transfer import mask_url_password
-            self.history.append(mask_url_password(raw.strip()))
+            from simulator_core.cli.snmp import mask_snmp_passwords
+            line = mask_snmp_passwords(mask_url_password(raw.strip()))
+            self.history.append(line)
             if self._aaa_user is not None:
-                self._aaa_command(mask_url_password(raw.strip()))   # aaa accounting commands (cli/aaa.py)
+                self._aaa_command(line)             # aaa accounting commands (cli/aaa.py)
         # VTP: a command that changes the VLAN database is refused on a
         # client and raises a server's revision (cli/vtp.py).
         switch = self._get_switch() if self._exec_depth == 0 else None
