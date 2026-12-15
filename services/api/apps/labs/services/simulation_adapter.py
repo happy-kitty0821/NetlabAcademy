@@ -935,6 +935,30 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
     return get_server_services(session, device_id)
 
 
+def clear_server_file_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """Empty the transfer log of the server's Files tab."""
+    _server_services(session, device_id).files.clear_log()
+    return get_server_services(session, device_id)
+
+
+def delete_server_file(session: SimulationSession, device_id: str, name: str) -> dict[str, Any]:
+    """Delete a file the server received (KeyError: none; ValueError: an IOS image)."""
+    files = _server_services(session, device_id).files
+    if name not in files.files:
+        raise KeyError(f"No file {name!r} on the server.")
+    if not files.delete(name):
+        raise ValueError(f"{name} is a platform image and cannot be deleted.")
+    return get_server_services(session, device_id)
+
+
+def read_server_file(session: SimulationSession, device_id: str, name: str) -> dict[str, Any]:
+    """The text of a configuration file on the server (KeyError: none)."""
+    text = _server_services(session, device_id).files.file_text(name)
+    if text is None:
+        raise KeyError(f"No configuration file {name!r} on the server.")
+    return {"name": name, "text": text}
+
+
 def clear_server_aaa_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
     """Empty the TACACS+ / RADIUS log of the server's AAA tab."""
     _server_services(session, device_id).aaa.clear_log()
@@ -1584,14 +1608,18 @@ def _frame_summary(frame) -> tuple[str, str]:
             return inner.protocol_name, f"{inner.summary} {route}{tag}"
         if isinstance(inner, SipMessage):
             return "SIP", f"{inner.summary} {route}{tag}"
-        from simulator_core.frames import AAAMessage, NTPMessage, TCPSegment
+        from simulator_core.frames import AAAMessage, NTPMessage, TCPSegment, TFTPMessage
         if isinstance(inner, TCPSegment):
             if inner.aaa is not None:
                 return "TACACS+", f"{inner.summary} {route}{tag}"
+            if inner.app in ("ftp", "ftp-data"):
+                return "FTP", f"{inner.summary} {route}{tag}"
             label = {"ssh": "SSH", "telnet": "Telnet"}.get(inner.app, "TCP")
             return (label if inner.data else "TCP"), f"{inner.summary} {route}{tag}"
         if isinstance(inner, AAAMessage):
             return "RADIUS", f"{inner.summary} {route}{tag}"
+        if isinstance(inner, TFTPMessage):
+            return "TFTP", f"{inner.summary} {route}{tag}"
         if isinstance(inner, NTPMessage):
             return "NTP", f"{inner.summary} {route}{tag}"
         return "IPv4", f"{route}{tag}"

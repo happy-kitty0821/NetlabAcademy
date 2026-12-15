@@ -1,6 +1,8 @@
 """
-TCP connections for Telnet and SSH (cli/remote.py, l3/remote.py), and for
-TACACS+ (port 49, l3/aaa.py: one request and its reply per connection).
+TCP connections for Telnet and SSH (cli/remote.py, l3/remote.py), for
+TACACS+ (port 49, l3/aaa.py: one request and its reply per connection) and
+for FTP (port 21 and a passive data connection, l3/file_transfer.py and
+l3/file_server.py).
 
 The simulator has no byte stream.  A connection is the IOS-visible part of
 TCP, sent through the network as ``TCPSegment`` payloads so routing, ARP,
@@ -68,6 +70,11 @@ class Conn:
     # the server reset the connection instead.
     reply: object = None
     reset: bool = False
+    # FTP: the replies received on a control connection, and the blocks of
+    # a file received on a data connection (their text and size in bytes).
+    replies: list = field(default_factory=list)
+    chunks: list = field(default_factory=list)
+    received: int = 0
 
     @property
     def key(self) -> tuple:
@@ -226,23 +233,39 @@ def send_data(sim, owner, conn: Conn) -> bool:
     return conn.acked and conn.state == "established"
 
 
-def request(sim, owner, conn: Conn, msg) -> object:
+def request(sim, owner, conn: Conn, msg, carrier: str = "aaa") -> object:
     """
     TACACS+: send *msg* in a data segment and run the simulation.  The
     reply (an AAAMessage), "reset" when the server reset the connection,
-    or None when nothing came back.
+    or None when nothing came back.  With ``carrier="ftp"`` *msg* is an FTP
+    command; its replies collect in ``conn.replies``.
     """
     st = state(owner)
     if st.conns.get(conn.key) is not conn or conn.state != "established":
         return None
     conn.reply, conn.reset = None, False
-    seg = replace(_segment(conn, "PSH"), aaa=msg)
+    seg = replace(_segment(conn, "PSH"), **{carrier: msg})
     if send(owner, conn.local_ip, conn.remote_ip, seg) is not None:
         return None
     sim.run()
     if conn.reset:
         return "reset"
     return conn.reply
+
+
+def push(owner, conn: Conn, msg) -> None:
+    """Send an FTP message (a reply or a block of data) on *conn*; no run."""
+    send(owner, conn.local_ip, conn.remote_ip, replace(_segment(conn, "PSH"), ftp=msg))
+
+
+def finish(owner, conn: Conn) -> None:
+    """Close *conn* from inside the simulation (a server end): FIN, no run."""
+    st = state(owner)
+    if st.conns.get(conn.key) is conn:
+        del st.conns[conn.key]
+    if conn.state == "established":
+        send(owner, conn.local_ip, conn.remote_ip, _segment(conn, "FIN"))
+    conn.state = "closed"
 
 
 def close(sim, owner, conn: Conn, notify: bool = True) -> None:
@@ -291,6 +314,18 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
                              since=sim.lab_time, last_activity=sim.lab_time, isn=seg.seq)
         _reply(owner, pkt, "SYN-ACK")
         return
+    if flags == "SYN" and seg.app in ("ftp", "ftp-data"):
+        # The Server appliance's FTP service (l3/file_server.py).
+        from simulator_core.l3 import file_server
+        if not file_server.ftp_admits(sim, owner, pkt):
+            _reply(owner, pkt, "RST")
+            return
+        st.conns[key] = Conn(role="server", app=seg.app, local_ip=pkt.dst,
+                             local_port=seg.dst_port, remote_ip=pkt.src,
+                             remote_port=seg.src_port, state="syn_rcvd",
+                             since=sim.lab_time, last_activity=sim.lab_time, isn=seg.seq)
+        _reply(owner, pkt, "SYN-ACK")
+        return
     if flags == "SYN":
         from simulator_core.l3 import remote
         line = remote.admit(sim, owner, pkt)
@@ -317,8 +352,25 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
     if flags == "ACK":
         if conn.state == "syn_rcvd":
             conn.state = "established"
+            if conn.app in ("ftp", "ftp-data"):
+                from simulator_core.l3 import file_server
+                file_server.ftp_connected(sim, owner, conn)
         else:
             conn.acked = True
+        return
+    if flags == "PSH" and seg.ftp is not None:
+        if conn.role == "server":
+            from simulator_core.l3 import file_server
+            conn.last_activity = sim.lab_time
+            _reply(owner, pkt, "ACK")
+            file_server.ftp_segment(sim, owner, conn, seg.ftp)
+        else:
+            if seg.ftp.command == "DATA":
+                conn.chunks.append(seg.ftp.chunk)
+                conn.received += seg.ftp.size
+            else:
+                conn.replies.append(seg.ftp)
+            _reply(owner, pkt, "ACK")
         return
     if flags == "PSH" and seg.aaa is not None:
         if conn.role == "server":
@@ -345,6 +397,8 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
                 _reply(owner, pkt, "ACK")
         elif seg.data == KEX:
             conn.keyed = True
+        else:
+            _reply(owner, pkt, "ACK")       # data from the server (SCP)
         return
     if flags == "RST":
         if conn.state == "syn_sent":
@@ -352,17 +406,30 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
         conn.reset = True
         conn.state = "closed"
         del st.conns[key]
+        _ftp_closed(sim, owner, conn)
         return
     if flags == "FIN":
         _reply(owner, pkt, "ACK")
         conn.state = "closed"
         del st.conns[key]
+        _ftp_closed(sim, owner, conn)
+
+
+def _ftp_closed(sim, owner, conn: Conn) -> None:
+    if conn.role == "server" and conn.app in ("ftp", "ftp-data"):
+        from simulator_core.l3 import file_server
+        file_server.ftp_closed(sim, owner, conn)
 
 
 def on_icmp_error(owner, pkt: IPv4Packet) -> None:
     """ICMP unreachable about a SYN we sent: the connect fails at once."""
     icmp = pkt.icmp
     original = icmp.original if icmp is not None else None
+    if (icmp is not None and icmp.type == ICMPMessage.DEST_UNREACHABLE and original is not None
+            and original.tftp is not None):
+        from simulator_core.l3 import file_transfer
+        file_transfer.on_icmp_error(owner, original)    # a TFTP request nobody answers
+        return
     if (icmp is None or icmp.type != ICMPMessage.DEST_UNREACHABLE or original is None
             or original.tcp is None or "tcp" not in owner.__dict__):
         return

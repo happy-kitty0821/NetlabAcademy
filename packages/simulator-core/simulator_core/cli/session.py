@@ -52,6 +52,7 @@ from simulator_core.cli.raguard import RaGuardCommands
 from simulator_core.cli.remote import RemoteCommands, host_cmds as _remote_host_cmds
 from simulator_core.cli.ntp import NtpCommands
 from simulator_core.cli.aaa import AAACommands
+from simulator_core.cli.file_transfer import FileTransferCommands
 from simulator_core.cli.fhrp import FhrpCommands
 from simulator_core.cli.acl import AclCommands
 from simulator_core.cli.nat import NatCommands
@@ -154,6 +155,7 @@ class CLISession(
     NatCommands,
     Ipv6Commands,
     NameCommands,
+    FileTransferCommands,
 ):
     """
     Active terminal session on one simulated device.
@@ -248,6 +250,8 @@ class CLISession(
         """True while the terminal must not echo what the user types."""
         if self.remote is not None:
             return self.remote.input_hidden
+        if self.pending_input == "xfer":
+            return self._xfer_hidden()          # copy ... scp: asks for a password
         return self.pending_input in ("login_pw", "enable_pw")
 
     def prompt(self) -> str:
@@ -272,6 +276,8 @@ class CLISession(
         }
         if self.pending_input in pending_prompts:
             return pending_prompts[self.pending_input]
+        if self.pending_input == "xfer":
+            return self._xfer_prompt()          # copy / delete dialogs (cli/file_transfer.py)
         device = self.simulation.topology.devices.get(self.device_id)
         hostname = device.hostname if device else self.device_id
         suffixes = {
@@ -325,9 +331,10 @@ class CLISession(
             self._session_started or not self._line_requires_login()
         )
         if self._exec_depth == 0 and raw.strip() and is_command:
-            self.history.append(raw.strip())
+            from simulator_core.cli.file_transfer import mask_url_password
+            self.history.append(mask_url_password(raw.strip()))
             if self._aaa_user is not None:
-                self._aaa_command(raw.strip())      # aaa accounting commands (cli/aaa.py)
+                self._aaa_command(mask_url_password(raw.strip()))   # aaa accounting commands (cli/aaa.py)
         # VTP: a command that changes the VLAN database is refused on a
         # client and raises a server's revision (cli/vtp.py).
         switch = self._get_switch() if self._exec_depth == 0 else None
@@ -1079,6 +1086,9 @@ class CLISession(
         boot_output = self._handle_boot_input(kind, value)
         if boot_output is not None:
             return boot_output
+
+        if kind == "xfer":
+            return self._xfer_input(raw)        # copy / delete dialogs (cli/file_transfer.py)
 
         if kind == "ospf_clear":
             return self._ospf_clear_confirm(value)

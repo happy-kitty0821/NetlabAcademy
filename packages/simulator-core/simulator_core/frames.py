@@ -12,7 +12,7 @@ No host I/O, no socket imports.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv6Address, IPv6Network
 from typing import TYPE_CHECKING, ClassVar, Optional, Union
 
@@ -582,15 +582,104 @@ class TCPSegment:
     data: str = ""
     seq: int = 0                    # the client's initial sequence number on a SYN
     aaa: Optional["AAAMessage"] = None  # TACACS+: the message a data segment carries
+    ftp: Optional["FTPMessage"] = None  # FTP: a command, a reply or a block of data
 
     @property
     def summary(self) -> str:
         if self.aaa is not None:
             return f"{self.aaa.summary}, port {self.src_port} → {self.dst_port}"
+        if self.ftp is not None:
+            return f"{self.ftp.summary}, port {self.src_port} → {self.dst_port}"
         if self.data:
             label = {"ssh": "SSH", "telnet": "Telnet"}.get(self.app, "TCP")
             return f"{label} {self.data}, port {self.src_port} → {self.dst_port}"
         return f"TCP {self.src_port} → {self.dst_port} [{self.flags}]"
+
+
+@dataclass(frozen=True)
+class TFTPMessage:
+    """
+    A TFTP packet (UDP, l3/file_transfer.py and l3/file_server.py).  The
+    request (RRQ / WRQ) goes to port 69; the server answers from a port of
+    its own (its transfer ID), and every later DATA, ACK and ERROR travels
+    between the two transfer IDs, never port 69, as in RFC 1350.
+
+    DATA carries 512-byte blocks; the last one is shorter (empty when the
+    size is a multiple of 512).  A large file (an IOS image) is sent as a
+    few summarised packets, each standing for blocks ``block`` to
+    ``last_block``.  ``chunk`` is the text a DATA packet carries: it is
+    kept out of the trace (serialisation.py), which shows only block
+    numbers and sizes.
+    """
+
+    op: str                         # "RRQ", "WRQ", "DATA", "ACK", "ERROR"
+    src_port: int
+    dst_port: int
+    filename: str = ""              # RRQ / WRQ
+    block: int = 0
+    last_block: int = 0             # DATA standing for several blocks (0: just ``block``)
+    size: int = 0                   # bytes this DATA packet carries
+    error_code: int = 0
+    text: str = ""                  # ERROR: its message
+    chunk: str = field(default="", compare=False, repr=False)
+
+    #: RFC 1350 error codes.
+    NOT_FOUND = 1
+    ACCESS_VIOLATION = 2
+    DISK_FULL = 3
+    ILLEGAL_OPERATION = 4
+    UNKNOWN_TID = 5
+
+    @property
+    def summary(self) -> str:
+        if self.op in ("RRQ", "WRQ"):
+            what = "Read" if self.op == "RRQ" else "Write"
+            return f"TFTP {what} Request {self.filename}, port {self.src_port} → {self.dst_port}"
+        if self.op == "DATA":
+            blocks = (f"blocks {self.block}-{self.last_block}" if self.last_block > self.block
+                      else f"block {self.block}")
+            return f"TFTP DATA {blocks} ({self.size} bytes), port {self.src_port} → {self.dst_port}"
+        if self.op == "ACK":
+            return f"TFTP ACK block {self.block}, port {self.src_port} → {self.dst_port}"
+        return f"TFTP ERROR {self.error_code} {self.text}, port {self.src_port} → {self.dst_port}"
+
+
+@dataclass(frozen=True)
+class FTPMessage:
+    """
+    What an FTP segment carries (``TCPSegment.ftp``, l3/file_transfer.py
+    and l3/file_server.py): a command on the control connection (port 21),
+    a reply to it, or a block of a file on the passive data connection.
+
+    The password (PASS) is never carried: ``proof`` is a digest standing
+    for it, and the trace shows "PASS ****".  A data block's ``chunk`` (the
+    file's text) is kept out of the trace like a TFTP block's.
+    """
+
+    command: str = ""               # "USER", "PASS", "TYPE", "PASV", "RETR", "STOR", "QUIT", "DATA"
+    argument: str = ""
+    code: int = 0                   # a reply: 220, 331, 230, 530, 227, 150, 226, ...
+    text: str = ""
+    proof: str = ""                 # PASS: stands for the password
+    pasv_address: Optional[IPv4Address] = None      # 227: where to connect for data
+    pasv_port: int = 0
+    size: int = 0                   # 150: the file's size; DATA: bytes in this block
+    chunk: str = field(default="", compare=False, repr=False)
+
+    @property
+    def summary(self) -> str:
+        if self.command == "DATA":
+            return f"FTP-DATA {self.size} bytes"
+        if self.command == "PASS":
+            return "FTP Request PASS ****"
+        if self.command:
+            arg = f" {self.argument}" if self.argument else ""
+            return f"FTP Request {self.command}{arg}"
+        if self.code == 227 and self.pasv_address is not None:
+            a = str(self.pasv_address).replace(".", ",")
+            return (f"FTP Response 227 Entering Passive Mode "
+                    f"({a},{self.pasv_port // 256},{self.pasv_port % 256})")
+        return f"FTP Response {self.code} {self.text}".rstrip()
 
 
 @dataclass(frozen=True)
@@ -617,7 +706,7 @@ class NTPMessage:
 # syslog messages each stand for a UDP datagram carrying them.
 IPv4Payload = Union[ICMPMessage, DHCPMessage, DNSMessage, SyslogMessage, UDPProbe,
                     VoiceMessage, SipMessage, OSPFHello, HSRPMessage, VRRPMessage, GLBPMessage,
-                    TCPSegment, NTPMessage, AAAMessage]
+                    TCPSegment, NTPMessage, AAAMessage, TFTPMessage]
 
 
 @dataclass(frozen=True)
@@ -707,6 +796,11 @@ class IPv4Packet:
     def ntp(self) -> Optional[NTPMessage]:
         """The NTP message this packet carries, if any."""
         return self.payload if isinstance(self.payload, NTPMessage) else None
+
+    @property
+    def tftp(self) -> Optional[TFTPMessage]:
+        """The TFTP packet this packet carries, if any."""
+        return self.payload if isinstance(self.payload, TFTPMessage) else None
 
     @property
     def icmp(self) -> Optional[ICMPMessage]:

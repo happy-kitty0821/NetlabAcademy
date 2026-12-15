@@ -322,7 +322,10 @@ def test_copy_completes_and_saves():
     assert "[OK]" in s.execute("")
     assert s.execute("copy run") == "% Incomplete command."
     assert s.execute("copy") == "% Incomplete command."
-    assert "Invalid input" in s.execute("copy run tftp:")
+    assert "Invalid input" in s.execute("copy run bogus:")
+    s.execute("copy run tftp:")                     # cli/file_transfer.py
+    assert s.prompt() == "Address or name of remote host []? "
+    s.execute("")
     assert "Error opening flash:nothing" in s.execute("copy flash:nothing run")
 
 

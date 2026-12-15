@@ -453,6 +453,10 @@ class Host:
             from simulator_core.l3 import aaa_server
             aaa_server.receive(self._sim, self, pkt)     # RADIUS on the Server appliance
             return
+        if pkt.tftp is not None:
+            from simulator_core.l3 import file_server
+            file_server.receive_tftp(self._sim, self, pkt)   # TFTP on the Server appliance
+            return
         if pkt.ntp is not None:
             return                  # no NTP service on a PC
 

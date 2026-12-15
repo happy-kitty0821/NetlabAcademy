@@ -91,6 +91,9 @@ class SystemCommands:
         # copy startup-config running-config | copy flash:config.old running-config
         if len(tokens) < 3:
             return "% Incomplete command."
+        transfer = self._xfer_copy(tokens)      # tftp: ftp: scp: flash: (cli/file_transfer.py)
+        if transfer is not None:
+            return transfer
         src, dst = tokens[1].lower(), tokens[2].lower()
         to_running = "running-config".startswith(dst) or dst == "system:running-config"
         if "running-config".startswith(src) and "startup-config".startswith(dst):

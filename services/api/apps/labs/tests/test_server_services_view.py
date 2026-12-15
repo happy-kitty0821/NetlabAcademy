@@ -130,3 +130,55 @@ class ServerAAAViewTests(ServerServicesViewTests):
         res = self.client.post(self.url(), {"action": "clear_aaa_log"}, format="json")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["aaa"]["log"], [])
+
+
+FILES = {"tftp": True, "ftp": True, "anonymous": False,
+         "accounts": [{"username": "backup", "password": "Bk1Backup", "write": True}],
+         "files": [{"name": "r1-confg", "text": "hostname R1\n"}]}
+
+
+class ServerFilesViewTests(ServerServicesViewTests):
+    def test_files_section_never_returns_a_password_or_file_text(self):
+        res = self.client.put(self.url(), {**CONFIG, "files": FILES}, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        body = self.client.get(self.url()).json()
+        self.assertNotIn("Bk1Backup", repr(body))
+        self.assertNotIn("hostname R1", repr(body))
+        files = body["files"]
+        self.assertTrue(files["tftp"] and files["ftp"])
+        self.assertEqual(files["accounts"], [{"username": "backup", "write": True, "password_set": True}])
+        names = {f["name"]: f for f in files["files"]}
+        self.assertEqual(names["r1-confg"]["size"], 12)
+        self.assertTrue(any(f["readonly"] for f in files["files"]))      # the platform images
+
+    def test_read_and_delete_a_file(self):
+        self.client.put(self.url(), {**CONFIG, "files": FILES}, format="json")
+        res = self.client.post(self.url(), {"action": "read_file", "name": "r1-confg"}, format="json")
+        self.assertEqual(res.json(), {"name": "r1-confg", "text": "hostname R1\n"})
+        res = self.client.post(self.url(), {"action": "delete_file", "name": "r1-confg"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn("r1-confg", [f["name"] for f in res.json()["files"]["files"]])
+        res = self.client.post(self.url(), {"action": "read_file", "name": "r1-confg"}, format="json")
+        self.assertEqual(res.status_code, 404)
+        image = next(f["name"] for f in self.client.get(self.url()).json()["files"]["files"] if f["readonly"])
+        res = self.client.post(self.url(), {"action": "delete_file", "name": image}, format="json")
+        self.assertEqual(res.status_code, 400)
+        res = self.client.post(self.url(), {"action": "delete_file"}, format="json")
+        self.assertEqual(res.status_code, 400)
+
+    def test_put_without_files_keeps_them_and_the_log_clears(self):
+        self.client.put(self.url(), {**CONFIG, "files": FILES}, format="json")
+        self.client.put(self.url(), CONFIG, format="json")
+        body = self.client.get(self.url()).json()
+        self.assertTrue(body["files"]["ftp"])
+        res = self.client.post(self.url(), {"action": "clear_file_log"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["files"]["log"], [])
+
+    def test_a_bad_files_section_changes_nothing(self):
+        bad = {**FILES, "accounts": [{"username": "anonymous", "password": "x"}]}
+        res = self.client.put(self.url(), {**CONFIG, "files": bad, "aaa": AAA}, format="json")
+        self.assertEqual(res.status_code, 400)
+        body = self.client.get(self.url()).json()
+        self.assertFalse(body["files"]["ftp"])
+        self.assertFalse(body["aaa"]["tacacs"])

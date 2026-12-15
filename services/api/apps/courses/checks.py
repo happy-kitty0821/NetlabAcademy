@@ -47,7 +47,7 @@ from apps.labs.services import simulation_adapter as adapter
 
 KINDS = ("ping", "show", "config", "address", "interface", "vlan", "route", "neighbor",
          "stp_root", "dhcp", "ospf_neighbor", "ospf_interface", "ospf_router", "acl",
-         "nat", "ipv6_address", "ra_guard", "fhrp", "remote_access", "ntp")
+         "nat", "ipv6_address", "ra_guard", "fhrp", "remote_access", "ntp", "file")
 MAX_CHECKS = 50
 MAX_TEXT = 200
 MAX_LINES = 10
@@ -79,6 +79,7 @@ EXPECT = {
     "fhrp": ("active", "standby", "listen", "master", "backup", "avf"),
     "remote_access": ("login", "refused"),
     "ntp": ("synced", "unsynced"),
+    "file": ("present", "absent"),
 }
 
 # Which devices a kind can use: None = any.
@@ -103,6 +104,7 @@ _DEVICE_MODELS: dict[str, tuple[str, ...] | None] = {
     "fhrp": ("router", "switch"),
     "remote_access": ("router", "switch", "host"),
     "ntp": ("router", "switch"),
+    "file": ("host",),
 }
 
 _DEVICE_ERRORS = {
@@ -421,6 +423,20 @@ def _clean_ntp(raw, check, devices):
     check["server"] = _ipv4(server, "The NTP server") if server else ""
 
 
+def _clean_file(raw, check, devices):
+    """The Server appliance holds a file (a backup copied to it), optionally with some lines."""
+    from simulator_core.l3.file_server import valid_name
+    name = _text(raw, "name", "The file name", limit=64)
+    if not valid_name(name):
+        raise serializers.ValidationError("The file name: use letters, digits, '.', '_' or '-'.")
+    check["name"] = name
+    if check["expect"] == "present" and str(raw.get("line") or "").strip():
+        match = _match(raw)
+        check["line"] = _lines(raw, "line", "The lines to look for", regex=match == "regex")
+        if match != "text":
+            check["match"] = match
+
+
 def _clean_fhrp(raw, check, devices):
     check["interface"] = _interface(raw, "interface", "The port")
     proto = _choice(raw, "protocol", FHRP_PROTOCOLS, "The protocol must be hsrp, vrrp or glbp.")
@@ -652,6 +668,7 @@ _CLEAN: dict[str, Callable[[dict, dict, dict], None]] = {
     "fhrp": _clean_fhrp,
     "remote_access": _clean_remote_access,
     "ntp": _clean_ntp,
+    "file": _clean_file,
 }
 
 
@@ -718,6 +735,11 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
             return f"{name}'s clock is not synchronised by NTP"
         to = f" to {check['server']}" if check.get("server") else ""
         return f"{name}'s clock is synchronised by NTP{to}"
+    if kind == "file":
+        if expect == "absent":
+            return f"{name} has no file “{check['name']}”"
+        lines = f" containing {_quote_lines(check['line'])}" if check.get("line") else ""
+        return f"{name} has the file “{check['name']}”{lines}"
     if kind == "fhrp":
         proto = _FHRP_NAMES[check["protocol"]] + ("v6" if check.get("ipv6") and check["protocol"] == "hsrp" else "")
         role = {"active": "the active router", "standby": "the standby router", "listen": "a listening router",
@@ -1630,6 +1652,32 @@ def _run_nat(ctx, check):
     return glob == wanted, text
 
 
+def _run_file(ctx, check):
+    """A file on the Server appliance (TFTP / FTP, l3/file_server.py)."""
+    try:
+        host = ctx.session.simulation.get_host(check["device"])
+    except KeyError:
+        host = None
+    files = getattr(getattr(host, "services", None), "files", None)
+    if files is None:
+        return check["expect"] == "absent", "Not a server"
+    stored = files.files.get(check["name"])
+    if stored is None:
+        return check["expect"] == "absent", f"No file {check['name']}"
+    detail = f"{check['name']}: {stored.length} bytes"
+    if stored.source:
+        detail += f" from {stored.source}"
+    if check["expect"] == "absent":
+        return False, detail
+    if not check.get("line"):
+        return True, detail
+    if stored.kind != "config":
+        return False, f"{detail}, not a configuration file"
+    lines = [l.strip() for l in stored.text.splitlines()]
+    regex = check.get("match") == "regex"
+    return _all_or_none(check["line"].splitlines(), lambda p: _found(p, lines, regex, True), True)
+
+
 _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "ping": _run_ping, "show": _run_show, "config": _run_config, "address": _run_address,
     "interface": _run_interface, "vlan": _run_vlan, "route": _run_route,
@@ -1641,6 +1689,7 @@ _RUN: dict[str, Callable[[Any, dict], tuple[bool, str]]] = {
     "fhrp": _run_fhrp,
     "remote_access": _run_remote_access,
     "ntp": _run_ntp,
+    "file": _run_file,
 }
 
 

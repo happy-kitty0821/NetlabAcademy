@@ -290,6 +290,23 @@ class SavedConfig:
     snapshot: object = None
 
 
+@dataclass
+class FlashFile:
+    """
+    A file copied into flash (cli/file_transfer.py): a configuration text
+    file, or an IOS image.  An image is a reference (its name and size), not
+    its bytes: the simulator never runs a copied image.
+    """
+    kind: str                       # "config" or "image"
+    text: str = ""                  # kind "config"
+    image: str = ""                 # kind "image": the image's file name
+    size: int = 0                   # kind "image": bytes
+
+    @property
+    def length(self) -> int:
+        return len(self.text.encode()) if self.kind == "config" else self.size
+
+
 # Configuration register bit 6: ignore the startup-config when booting.
 CONFREG_IGNORE_CONFIG = 0x0040
 
@@ -384,6 +401,13 @@ class DeviceConfig:
     login_block: Optional[tuple[int, int, int]] = None
     password_min_length: int = 0    # "security passwords min-length"
 
+    # ── File transfer (cli/file_transfer.py, l3/file_transfer.py) ────────────
+    ftp_username: str = ""          # "ip ftp username"
+    ftp_password: str = ""          # "ip ftp password" (sent as a digest, never in clear)
+    ftp_source: str = ""            # "ip ftp source-interface"
+    tftp_source: str = ""           # "ip tftp source-interface"
+    scp_server: bool = False        # "ip scp server enable"
+
     # ── Clock and NTP (cli/ntp.py, l3/ntp.py) ────────────────────────────────
     clock_timezone: Optional[tuple[str, int, int]] = None   # (name, hours, minutes)
     ntp_master: Optional[int] = None                        # stratum
@@ -400,6 +424,8 @@ class DeviceConfig:
     # Saved configuration files by name: "startup-config" (router NVRAM) or
     # "config.text" (switch flash; password recovery renames it).
     saved_configs: dict[str, "SavedConfig"] = field(default_factory=dict)
+    # Other files copied into flash (copy tftp: flash:, ...), by name.
+    flash_files: dict[str, "FlashFile"] = field(default_factory=dict)
     # Configuration register (routers): the value the device booted with
     # and the one it boots with next.  0x2142 ignores the startup-config.
     config_register: int = 0x2102
@@ -525,6 +551,18 @@ class DeviceConfig:
             lines.append(f"ip ssh time-out {self.ssh_timeout}")
         if self.ssh_retries != 3:
             lines.append(f"ip ssh authentication-retries {self.ssh_retries}")
+        if self.ftp_source:
+            lines.append(f"ip ftp source-interface {self.ftp_source}")
+        if self.ftp_username:
+            lines.append(f"ip ftp username {self.ftp_username}")
+        if self.ftp_password:
+            lines.append("ip ftp password " + (f"7 {type7_encode(self.ftp_password)}"
+                                               if self.service_password_encryption
+                                               else self.ftp_password))
+        if self.tftp_source:
+            lines.append(f"ip tftp source-interface {self.tftp_source}")
+        if self.scp_server:
+            lines.append("ip scp server enable")
         if self.aaa.tacacs_source:
             lines.append(f"ip tacacs source-interface {self.aaa.tacacs_source}")
         if self.aaa.radius_source:
