@@ -8,6 +8,8 @@ The lab: PC1 and PC2 on SW1, two gateways R1 (192.168.1.1) and R2
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from simulator_core.frames import ARPMessage, HSRPMessage
 from simulator_core.serialisation import trace_from_json, trace_to_json
 
@@ -319,7 +321,8 @@ def test_hellos_appear_in_the_trace_and_survive_serialisation():
     again = trace_from_json(trace_to_json(events))
     assert [e.frame.payload.payload for e in again if type(e).__name__ == "FrameTransmit"
             and e.device_id != "sw1" and isinstance(getattr(e.frame.payload, "payload", None), HSRPMessage)
-            ] == [e.frame.payload.payload for e in hellos]
+            ] == [replace(e.frame.payload.payload, auth="") for e in hellos], "all but the key"
+    assert hellos[0].frame.payload.payload.auth == "cisco", "the IOS default key stays on the device"
 
 
 def test_the_same_lab_gives_the_same_log():

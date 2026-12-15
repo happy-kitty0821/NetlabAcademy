@@ -1142,20 +1142,21 @@ def is_hello_group(dst) -> bool:
 # Trace serialisation
 # ---------------------------------------------------------------------------
 
+# The authentication key (text or MD5) never goes into the trace.
 def message_to_dict(m) -> dict:
     from simulator_core.frames import GLBPMessage, HSRPMessage
     if isinstance(m, HSRPMessage):
         return {"kind": "hsrp", "version": m.version, "op": m.op, "state": m.state, "group": m.group,
                 "priority": m.priority, "hello": m.hello, "hold": m.hold,
-                "vip": str(m.vip) if m.vip is not None else None, "auth": m.auth, "summary": m.summary}
+                "vip": str(m.vip) if m.vip is not None else None, "summary": m.summary}
     if isinstance(m, GLBPMessage):
         return {"kind": "glbp", "group": m.group, "state": m.state, "priority": m.priority,
                 "weighting": m.weighting, "hello": m.hello, "hold": m.hold,
                 "vip": str(m.vip) if m.vip is not None else None,
-                "forwarders": [list(f) for f in m.forwarders], "auth": m.auth,
+                "forwarders": [list(f) for f in m.forwarders],
                 "forwarding": m.forwarding, "summary": m.summary}
     return {"kind": "vrrp", "version": m.version, "group": m.group, "priority": m.priority,
-            "interval": m.interval, "vips": [str(v) for v in m.vips], "auth": m.auth,
+            "interval": m.interval, "vips": [str(v) for v in m.vips],
             "summary": m.summary}
 
 
@@ -1165,16 +1166,14 @@ def message_from_dict(d: dict):
     vip = ip_address(d["vip"]) if d.get("vip") else None
     if d["kind"] == "hsrp":
         return HSRPMessage(version=d["version"], op=d["op"], state=d["state"], group=d["group"],
-                           priority=d["priority"], hello=d["hello"], hold=d["hold"], vip=vip,
-                           auth=d.get("auth", ""))
+                           priority=d["priority"], hello=d["hello"], hold=d["hold"], vip=vip)
     if d["kind"] == "glbp":
         return GLBPMessage(group=d["group"], state=d["state"], priority=d["priority"],
                            weighting=d["weighting"], hello=d["hello"], hold=d["hold"], vip=vip,
                            forwarders=tuple(tuple(f) for f in d.get("forwarders", [])),
-                           auth=d.get("auth", ""), forwarding=d.get("forwarding", True))
+                           forwarding=d.get("forwarding", True))
     return VRRPMessage(version=d["version"], group=d["group"], priority=d["priority"],
-                       interval=d["interval"], vips=tuple(ip_address(v) for v in d.get("vips", [])),
-                       auth=d.get("auth", ""))
+                       interval=d["interval"], vips=tuple(ip_address(v) for v in d.get("vips", [])))
 
 
 def protocol_name(m) -> str:
