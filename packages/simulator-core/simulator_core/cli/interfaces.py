@@ -553,7 +553,7 @@ class InterfaceCommands:
             lines.append(f"  Internet address is {iface.ip_config.address}/{iface.ip_config.prefix_length}")
             lines.append(f"  Broadcast address is {iface.ip_config.broadcast}")
             lines.append(f"  Address determined by {'DHCP' if iface.ip_dhcp else 'manual'}")
-            lines.append(f"  MTU is 1500 bytes")
+            lines.append(f"  MTU is {iface.ip_mtu or iface.mtu} bytes")
             lines.append(f"  Helper address is not set")
             lines.append(f"  Directed broadcast forwarding is disabled")
             outgoing, inbound = self._acl_iface_summary(iface_name)
@@ -620,7 +620,7 @@ class InterfaceCommands:
         elif iface.ip_dhcp:
             lines.append("  Internet address will be negotiated using DHCP")
         bw = speed_kbps if speed_kbps else 8000000
-        lines.append(f"  MTU 1500 bytes, BW {bw} Kbit/sec, DLY 100 usec,")
+        lines.append(f"  MTU {iface.mtu} bytes, BW {bw} Kbit/sec, DLY 100 usec,")
         lines.append(f"     reliability 255/255, txload 1/255, rxload 1/255")
         if iface.is_subinterface and iface.dot1q_vlan is not None:
             lines.append(f"  Encapsulation 802.1Q Virtual LAN, Vlan ID  {iface.dot1q_vlan}.")

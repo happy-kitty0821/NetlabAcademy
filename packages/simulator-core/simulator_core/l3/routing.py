@@ -22,6 +22,10 @@ from enum import Enum, auto
 from ipaddress import IPv4Address, IPv4Network
 from typing import Optional
 
+#: The discard interface: packets routed to it are dropped ("ip route ...
+#: Null0", OSPF summary discard routes).
+NULL0 = "Null0"
+
 
 class RouteSource(Enum):
     CONNECTED = auto()
@@ -214,6 +218,9 @@ class RoutingTable:
         """
         connected = [r for r in self._routes if r.source == RouteSource.CONNECTED]
         for route in self.static_routes:
+            if route.exit_interface == NULL0:
+                route.outgoing_interface, route.active = NULL0, True
+                continue
             if route.exit_interface is not None:
                 # Installed while the exit interface is up with an address.
                 route.outgoing_interface = route.exit_interface

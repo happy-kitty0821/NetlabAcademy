@@ -127,6 +127,8 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=No
         native = " native" if iface.dot1q_native else ""
         lines.append(f" encapsulation dot1Q {iface.dot1q_vlan}{native}")
     is_switchport = device.model == DeviceModel.SWITCH and iface.is_physical_switchport
+    if getattr(iface, "mtu", 1500) != 1500:
+        lines.append(f" mtu {iface.mtu}")
     if iface.is_routed_port:
         lines.append(" no switchport")
     if iface.ip_dhcp:
@@ -136,6 +138,8 @@ def _iface_config_lines(device, name: str, iface, stp=None, psec=None, switch=No
         lines.append(f" ip address {iface.ip_config.address} {mask}")
     elif not is_switchport and device.model != DeviceModel.HOST:
         lines.append(" no ip address")
+    if getattr(iface, "ip_mtu", None):
+        lines.append(f" ip mtu {iface.ip_mtu}")
     lines += [f" ip helper-address {h}" for h in getattr(iface, "helper_addresses", [])]
     if getattr(iface, "dhcp_relay_trusted", False):
         lines.append(" ip dhcp relay information trusted")

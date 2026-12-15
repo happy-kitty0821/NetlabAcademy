@@ -198,7 +198,10 @@ class L3Switching:
             return
         path = self.l3_next_hop(pkt.dst)
         if isinstance(path, str):
-            self._l3_drop(time, frame, svi.name, DROP_NO_ROUTE)
+            route = self.routing_table.lookup(pkt.dst)
+            discard = route is not None and route.outgoing_interface == "Null0"
+            self._l3_drop(time, frame, svi.name,
+                          "discard route (Null0)" if discard else DROP_NO_ROUTE)
             self._l3_error(pkt, svi, ICMPMessage.DEST_UNREACHABLE, ICMPMessage.HOST_UNREACHABLE)
             return
         # The outbound access list of the SVI / routed port it leaves by.
@@ -214,6 +217,12 @@ class L3Switching:
 
     def _l3_local(self, time: int, pkt: IPv4Packet) -> None:
         """A packet for another of the switch's SVI addresses."""
+        if pkt.ospf is not None:
+            # A virtual link's hello (l3/ospf.py).
+            if self.routing_enabled:
+                from simulator_core.l3 import ospf
+                ospf.receive_virtual(self._sim, self, pkt.src, pkt.ospf)
+            return
         if pkt.dhcp is not None:
             self.l3_dhcp_unicast(pkt)
             return

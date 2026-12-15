@@ -113,6 +113,10 @@ class Interface:
     # The port's rated speed in Kbps (from the port type or the device
     # catalog): what it can run at, not what it negotiated.
     speed_kbps: Optional[int] = None
+    # "mtu <bytes>" (the interface MTU) and "ip mtu <bytes>" (the largest IP
+    # packet; None = the interface MTU).  OSPF compares them (l3/ospf.py).
+    mtu: int = 1500
+    ip_mtu: Optional[int] = None
     # "switchport voice vlan": a VLAN id (an IP phone tags its frames with
     # it on this access port), "dot1p" (priority-tagged, VLAN 0), "untagged",
     # or None.

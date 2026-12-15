@@ -400,8 +400,8 @@ class OSPFHello:
     An OSPFv2 Hello packet (IP protocol 89), sent every hello interval to
     224.0.0.5 out of each OSPF interface that is not passive.
 
-    Neighbours only form when area, hello / dead intervals, the stub flag,
-    authentication and (on broadcast networks) the subnet mask agree.
+    Neighbours only form when area, hello / dead intervals, the stub and
+    NSSA flags, authentication and (on broadcast networks) the subnet mask agree.
     ``neighbors`` lists the router IDs heard on the segment, which is how
     a router sees itself in a neighbour's hello (two-way).  Area IDs and
     router IDs are carried as integers / addresses, DR and BDR as the
@@ -421,6 +421,7 @@ class OSPFHello:
     auth_type: int = 0              # 0 none, 1 plain text, 2 message digest
     auth_key: str = ""
     key_id: int = 0
+    nssa: bool = False              # N-bit set: the area is a not-so-stubby area
 
     @property
     def summary(self) -> str:

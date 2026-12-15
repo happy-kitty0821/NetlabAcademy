@@ -399,7 +399,7 @@ Initial implementation stages:
 - Wireless: simplified AP/WLC model (section 5.2).
 
 **Stage E — CCNP Enterprise (ENCOR)**
-- EIGRP (named and classic), OSPF advanced features (LSA types in depth, filtering, summarization), redistribution and route maps.
+- EIGRP (named and classic), redistribution and route maps. OSPFv2 advanced features are done (NSSA, area range / summary-address, virtual links, distribute-list / filter-list with prefix lists, MTU mismatch); OSPFv3 parity is next.
 - BGP: eBGP/iBGP, best-path selection, attributes, policy with prefix lists and route maps.
 - VRF-lite, GRE tunnels, IPsec site-to-site (state and policy model, not real cryptography).
 - MST, advanced EtherChannel, private VLANs where justified.

@@ -120,11 +120,13 @@ _DEVICE_ERRORS = {
 
 INTERFACE_STATUS = ("", "up", "down", "admin-down")
 INTERFACE_MODES = ("", "access", "trunk", "routed")
-ROUTE_SOURCES = ("any", "connected", "static", "ospf", "ospf_intra", "ospf_inter", "ospf_external")
+ROUTE_SOURCES = ("any", "connected", "static", "ospf", "ospf_intra", "ospf_inter", "ospf_external",
+                 "ospf_nssa")
 _ROUTE_SOURCE_WORDS = {"connected": "connected ", "static": "static ", "ospf": "OSPF ",
                        "ospf_intra": "OSPF intra-area ", "ospf_inter": "OSPF inter-area ",
-                       "ospf_external": "OSPF external "}
-OSPF_STATES = ("full", "2way", "any")
+                       "ospf_external": "OSPF external ", "ospf_nssa": "OSPF NSSA external "}
+# exstart: a neighbour stuck in the database exchange, EXSTART or EXCHANGE (an MTU mismatch).
+OSPF_STATES = ("full", "2way", "exstart", "any")
 OSPF_ROLES = ("", "DR", "BDR", "DROTHER", "P2P")
 OSPF_NETWORKS = ("", "broadcast", "point-to-point")
 YES_NO = ("", "yes", "no")
@@ -575,7 +577,8 @@ def _clean_route(raw, check, devices):
     source = raw.get("source") or "any"
     if source not in ROUTE_SOURCES:
         raise serializers.ValidationError(
-            "The route source must be any, connected, static, ospf, ospf_intra, ospf_inter or ospf_external.")
+            "The route source must be any, connected, static, ospf, ospf_intra, ospf_inter, ospf_external "
+            "or ospf_nssa.")
     check["source"] = source
     next_hop = _text(raw, "next_hop", "The next hop", required=False)
     if not next_hop:
@@ -633,7 +636,8 @@ def _clean_ospf_neighbor(raw, check, devices):
         raise serializers.ValidationError("An OSPF neighbor is a router or a multilayer switch.")
     check["neighbor"] = neighbor
     check["interface"] = _interface(raw, "interface", "The local port", required=False)
-    check["state"] = _choice(raw, "state", OSPF_STATES, "The state must be full, 2way or any.")
+    check["state"] = _choice(raw, "state", OSPF_STATES,
+                             "The state must be full, 2way, exstart or any.")
     check["ipv6"] = bool(raw.get("ipv6"))
 
 
@@ -863,7 +867,8 @@ def describe(check: dict, hostnames: dict[str, str]) -> str:
     ospf = "OSPFv3" if check.get("ipv6") else "OSPF"
     if kind == "ospf_neighbor":
         other = hostnames.get(check["neighbor"], check["neighbor"])
-        state = {"full": "a FULL", "2way": "a 2WAY"}.get(check.get("state"), "an")
+        state = {"full": "a FULL", "2way": "a 2WAY",
+                 "exstart": "a stuck (EXSTART/EXCHANGE)"}.get(check.get("state"), "an")
         where = f" on {check['interface']}" if check.get("interface") else ""
         if expect == "absent":
             return f"{name} has no {ospf} adjacency with {other}{where}"
@@ -990,7 +995,8 @@ _ROUTE = re.compile(r"^([A-Za-z]{1,2})\*?(?: ?(IA|E1|E2|N1|N2))?\s+(\d+\.\d+\.\d
 _MORE_PATH = re.compile(r"^\s+\[\d+/\d+\] via (\d+\.\d+\.\d+\.\d+)")
 _VIA = re.compile(r"via (\d+\.\d+\.\d+\.\d+)")
 _ROUTE_CODES = {"C": "connected", "L": "local", "S": "static", "O": "ospf_intra"}
-_OSPF_SUBCODES = {"IA": "ospf_inter", "E1": "ospf_external", "E2": "ospf_external"}
+_OSPF_SUBCODES = {"IA": "ospf_inter", "E1": "ospf_external", "E2": "ospf_external",
+                  "N1": "ospf_nssa", "N2": "ospf_nssa"}
 
 
 def _first_error(output: str) -> str:
@@ -1407,7 +1413,7 @@ def _source_ok(wanted: str, source: str) -> bool:
 
 
 _SOURCE_NAMES = {"ospf_intra": "OSPF intra-area", "ospf_inter": "OSPF inter-area",
-                 "ospf_external": "OSPF external"}
+                 "ospf_external": "OSPF external", "ospf_nssa": "OSPF NSSA external"}
 
 
 def _run_route_ipv6(ctx, check):
@@ -1545,7 +1551,8 @@ def _run_ospf_neighbor(ctx, check):
             if n.rid in their_ids]
     if check.get("interface"):
         seen = [(oi, n) for oi, n in seen if iface_key(oi.name) == iface_key(check["interface"])]
-    wanted = {"full": ("FULL",), "2way": ("2WAY",)}.get(check.get("state"), ("FULL", "2WAY"))
+    wanted = {"full": ("FULL",), "2way": ("2WAY",),
+              "exstart": ("EXSTART", "EXCHANGE")}.get(check.get("state"), ("FULL", "2WAY"))
     good = [(oi, n) for oi, n in seen if n.state in wanted]
     where = f" on {check['interface']}" if check.get("interface") else ""
     if check["expect"] == "absent":
@@ -1557,6 +1564,8 @@ def _run_ospf_neighbor(ctx, check):
         return True, f"{n.state} on {short_name(oi.name)} (router ID {n.rid})"
     if seen:
         oi, n = seen[0]
+        if n.state == "FULL":
+            return False, f"FULL on {short_name(oi.name)}, not stuck"
         return False, f"Stuck in {n.state} on {short_name(oi.name)}"
     return False, f"{other.hostname} is not an {ospf} neighbor{where}"
 

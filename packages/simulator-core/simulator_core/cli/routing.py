@@ -122,6 +122,12 @@ class RoutingCommands:
         try:
             next_hop = IPv4Address(tokens[4])
         except ValueError:
+            if tokens[4].lower() in ("null0", "nu0") or (
+                    "null".startswith(tokens[4].lower()) and len(tokens) > 5 and tokens[5] == "0"):
+                # The discard interface: matching packets are dropped.
+                router.routing_table.add_static_route(network, None, "", exit_interface="Null0")
+                router.routing_table.resolve_static_routes()
+                return ""
             device = self.simulation.topology.devices[self.device_id]
             found = _match_iface(tokens[4], list(device.interfaces))
             if len(found) != 1:
@@ -463,6 +469,10 @@ class RoutingCommands:
             code = routes[0].ospf_type
             if net.prefixlen == 0:
                 code = "O*" + code[2:]
+            if routes[0].outgoing_interface == "Null0":
+                # A summary's discard route (area range / summary-address).
+                out.append((net, "O", f"is a summary, {hms(now - routes[0].installed_at)}, Null0"))
+                continue
             paths = [f"[110/{r.ospf_cost}] via {r.next_hop}, {hms(now - r.installed_at)}, "
                      f"{_long_name(r.outgoing_interface)}" for r in routes]
             out.append((net, code, "\n\x00".join(paths)))
@@ -486,7 +496,8 @@ class RoutingCommands:
             from simulator_core.cli.ospf import hms
             now = self.simulation.lab_time
             kind = {"O": "intra area", "O IA": "inter area", "O E1": "extern 1",
-                    "O E2": "extern 2"}.get(route.ospf_type, "intra area")
+                    "O E2": "extern 2", "O N1": "NSSA extern 1",
+                    "O N2": "NSSA extern 2"}.get(route.ospf_type, "intra area")
             paths = [r for r in rt.routes
                      if r.network == route.network and r.source == RouteSource.OSPF]
             lines += [
@@ -496,6 +507,11 @@ class RoutingCommands:
                 f"{hms(now - route.installed_at)} ago",
                 "  Routing Descriptor Blocks:",
             ]
+            if route.outgoing_interface == "Null0":
+                lines[2] = "  Last update from 0.0.0.0 on Null0"
+                lines += ["  * directly connected, via Null0",
+                          f"      Route metric is {route.ospf_cost}, traffic share count is 1"]
+                paths = []
             for i, r in enumerate(paths):
                 lines += [
                     f"  {'*' if i == 0 else ' '} {r.next_hop}, from {r.origin}, "
