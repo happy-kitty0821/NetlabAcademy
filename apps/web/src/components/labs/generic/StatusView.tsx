@@ -188,8 +188,15 @@ export function RouterStatusView({ status, lldp }: { status: GenericRouterStatus
 }
 
 export function HubStatusView({ status }: { status: HubStatus }) {
+  const storm = status.storm ?? [];
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      {storm.length > 0 && (
+        <p role="status" className="rounded border border-danger px-3 py-2 text-danger lg:col-span-2">
+          Broadcast storm: {storm.join(", ")} are cabled in a loop, so every frame circles and multiplies and the
+          segment carries nothing else ({status.storm_drops} frames lost). Remove a cable from the loop to end it.
+        </p>
+      )}
       <Section title={`Ports · ${status.repeated} frames repeated`}>
         <Table head={["Port", "State", "Connected to", "Frames in", "Frames out"]}>
           {status.ports.map((p) => (
@@ -212,6 +219,8 @@ export function HubStatusView({ status }: { status: HubStatus }) {
             replaced hubs.</p>
           <p className="text-warn">Spanning tree here doesn&apos;t see through a hub: cabling a hub to two ports of
             the same switched network makes a loop that nothing blocks, and traffic across it stops.</p>
+          <p className="text-warn">Hubs cabled in a ring, or two hubs joined by two cables, are a broadcast storm:
+            nothing gets through until a cable in the loop is removed.</p>
         </div>
       </Section>
     </div>
