@@ -421,15 +421,19 @@ def test_running_config_replays_the_new_commands():
     assert replay("r2", lambda: three(wait=1), run) == run
 
 
-def test_ospfv3_keeps_its_area_options():
+def test_ospfv3_takes_the_area_options_but_not_virtual_link_authentication():
     sim = pair()
     s = cli(sim, "r1")
     s.execute("configure terminal")
     s.execute("ipv6 unicast-routing")
     s.execute("ipv6 router ospf 1")
     s.execute("router-id 1.1.1.1")
-    assert "% Invalid input" in s.execute("area 1 nssa")
-    assert s.execute("area 1 stub") == ""
+    assert s.execute("area 1 nssa") == ""
+    assert s.execute("area 2 range 2001:db8::/32") == ""
+    assert "% Invalid input" in s.execute("area 2 range 10.0.0.0 255.0.0.0")
+    assert "% Invalid input" in s.execute("area 3 virtual-link 2.2.2.2 authentication message-digest")
+    assert s.execute("area 3 virtual-link 2.2.2.2") == ""
+    assert s.execute("area 4 stub") == ""
 
 
 # ---------------------------------------------------------------------------

@@ -399,7 +399,7 @@ Initial implementation stages:
 - Wireless: simplified AP/WLC model (section 5.2).
 
 **Stage E — CCNP Enterprise (ENCOR)**
-- EIGRP (named and classic), redistribution and route maps. OSPFv2 advanced features are done (NSSA, area range / summary-address, virtual links, distribute-list / filter-list with prefix lists, MTU mismatch); OSPFv3 parity is next.
+- EIGRP (named and classic), redistribution and route maps. OSPFv2 advanced features are done (NSSA, area range / summary-address, virtual links, distribute-list / filter-list with prefix lists, MTU mismatch), and OSPFv3 has them too (with `ipv6 prefix-list`, `summary-prefix` and `ipv6 mtu`).
 - BGP: eBGP/iBGP, best-path selection, attributes, policy with prefix lists and route maps.
 - VRF-lite, GRE tunnels, IPsec site-to-site (state and policy model, not real cryptography).
 - MST, advanced EtherChannel, private VLANs where justified.
@@ -527,7 +527,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | 3 IP routing | Routing table and next hop interpretation | Done |
 | | IPv4 and IPv6 static routing | Done |
 | | Single-area OSPFv2 | Done (multi-area too) |
-| | OSPFv3 | Done (multi-area, stub areas too) |
+| | OSPFv3 | Done (multi-area, stub and NSSA areas, ranges, virtual links, filtering, MTU mismatch) |
 | | HSRP and VRRP | Done (HSRP v1/v2, VRRPv2/v3 and GLBP; IPv4 and IPv6; object tracking) |
 | 4 Services and security | SSH and Telnet device access (keys, vty lines, transport input, access-class, login block-for) | Done |
 | | AAA client (TACACS+, RADIUS) | Done |

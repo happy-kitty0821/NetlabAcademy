@@ -59,6 +59,7 @@ UNSPECIFIED = IPv6Address("::")
 ALL_NODES = IPv6Address("FF02::1")
 ALL_ROUTERS = IPv6Address("FF02::2")
 ALL_SPF_ROUTERS = IPv6Address("FF02::5")      # OSPFv3
+NULL0 = "Null0"                               # discard routes (static, OSPFv3 summaries)
 ALL_DR_ROUTERS = IPv6Address("FF02::6")
 LINK_LOCAL_NET = IPv6Network("FE80::/10")
 MULTICAST_NET = IPv6Network("FF00::/8")
@@ -237,7 +238,8 @@ class IPv6RoutingTable:
         """Longest match for *dst* (lowest distance among equals), not via *skip*."""
         best: Optional[Route6] = None
         for r in self._routes:
-            if r.interface == "Null0" or dst not in r.network or r.network == skip:
+            if (r.interface == "Null0" and r.code == "L") or dst not in r.network \
+                    or r.network == skip:
                 continue
             if (best is None or r.network.prefixlen > best.network.prefixlen
                     or (r.network.prefixlen == best.network.prefixlen
@@ -455,7 +457,9 @@ class IPv6Stack:
         found: list[Route6] = []
         pending = []
         for s in self.static_routes:
-            if s.interface:
+            if s.interface == NULL0:
+                found.append(Route6(s.prefix, "S", NULL0, None, s.distance))
+            elif s.interface:
                 iface = self._device.interfaces.get(s.interface)
                 if iface is not None and usable(iface) and is_active(iface):
                     found.append(Route6(s.prefix, "S", s.interface, s.next_hop, s.distance))
@@ -593,8 +597,8 @@ class IPv6Stack:
         if self.is_router:
             r = self.routes.lookup(dst)
             hop = self.resolve(r) if r is not None else None
-            if hop is None:
-                return None
+            if hop is None or hop[0] == NULL0:
+                return None             # no route, or a discard route (Null0)
             return hop[0], (hop[1] or dst)
         for name, iface in self._ifaces():
             if not usable(iface) or not is_active(iface):
@@ -655,9 +659,12 @@ class IPv6Stack:
         if pkt.icmp is not None:
             self._icmp_in(name, iface, frame, pkt, pkt.icmp, time)
         elif pkt.ospfv3 is not None:
+            from simulator_core.l3 import ospfv3
             if is_link_local(pkt.src):
-                from simulator_core.l3 import ospfv3
                 ospfv3.receive(self._sim, self.owner, name, pkt.src, pkt.ospfv3)
+            elif pkt.dst not in MULTICAST_NET:
+                # A unicast hello from a global address: a virtual-link neighbour.
+                ospfv3.receive_virtual(self._sim, self.owner, pkt.src, pkt.ospfv3)
         elif pkt.fhrp is not None:
             if is_link_local(pkt.src):
                 from simulator_core.l3 import fhrp
@@ -1043,7 +1050,8 @@ def packet_to_dict(pkt: IPv6Packet) -> dict:
         d["ospfv3"] = {"router_id": str(h.router_id), "area": h.area, "iface_id": h.iface_id,
                        "hello": h.hello, "dead": h.dead, "priority": h.priority,
                        "dr": str(h.dr), "bdr": str(h.bdr),
-                       "neighbors": [str(n) for n in h.neighbors], "stub": h.stub}
+                       "neighbors": [str(n) for n in h.neighbors], "stub": h.stub,
+                       "nssa": h.nssa}
     if pkt.fhrp is not None:
         from simulator_core.l3 import fhrp
         d["fhrp"] = fhrp.message_to_dict(pkt.fhrp)
@@ -1073,7 +1081,7 @@ def packet_from_dict(d: dict) -> IPv6Packet:
             router_id=IPv4Address(h["router_id"]), area=h["area"], iface_id=h["iface_id"],
             hello=h["hello"], dead=h["dead"], priority=h["priority"], dr=IPv4Address(h["dr"]),
             bdr=IPv4Address(h["bdr"]), neighbors=tuple(IPv4Address(n) for n in h["neighbors"]),
-            stub=h["stub"])
+            stub=h["stub"], nssa=h.get("nssa", False))
     if d.get("fhrp"):
         from simulator_core.l3 import fhrp
         payload = fhrp.message_from_dict(d["fhrp"])

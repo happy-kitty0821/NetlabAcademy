@@ -965,6 +965,7 @@ class OSPFv3Hello:
     bdr: IPv4Address
     neighbors: tuple = ()
     stub: bool = False              # E-bit clear: the area is a stub area
+    nssa: bool = False              # N-bit set: the area is a not-so-stubby area
 
     @property
     def summary(self) -> str:

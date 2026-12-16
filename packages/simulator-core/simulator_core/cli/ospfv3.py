@@ -5,15 +5,26 @@ OSPFv3 commands (the protocol is l3/ospfv3.py):
     (config-rtr)# router-id 1.1.1.1
     (config-rtr)# passive-interface Loopback0 | default
     (config-rtr)# area 1 stub [no-summary] | area 1 default-cost 10
+    (config-rtr)# area 1 nssa [no-summary] [default-information-originate ...] [no-redistribution]
+    (config-rtr)# area 1 range 2001:DB8:1::/48 [advertise | not-advertise] [cost <n>]
+    (config-rtr)# area 1 virtual-link 3.3.3.3 [hello-interval <n>] [dead-interval <n>]
+    (config-rtr)# area 1 filter-list prefix <name> {in | out}
     (config-rtr)# default-information originate [always] [metric <n>] [metric-type <1-2>]
+    (config-rtr)# redistribute {connected | static} [metric <n>] [metric-type <1-2>]
+    (config-rtr)# summary-prefix 2001:DB8:100::/40 [not-advertise] [tag <n>]
+    (config-rtr)# [no] discard-route [internal] [external]
+    (config-rtr)# distribute-list prefix-list <name> {in [<if>] | out [connected | static]}
     (config-rtr)# auto-cost reference-bandwidth 1000
     (config-rtr)# maximum-paths 2, log-adjacency-changes [detail]
     (config-if)# ipv6 ospf 1 area 0
     (config-if)# ipv6 ospf cost 10 | priority 0 | hello-interval 5 | dead-interval 20
-    (config-if)# ipv6 ospf network point-to-point | broadcast
+    (config-if)# ipv6 ospf network point-to-point | broadcast, ipv6 ospf mtu-ignore
 
     show ipv6 ospf [<pid>] | neighbor [detail] | interface [brief | <if>] | database
+    show ipv6 ospf virtual-links
     show ipv6 protocols, show ipv6 route ospf, clear ipv6 ospf [<pid>] process
+
+Virtual links take no authentication here (IPsec on IOS), as areas take none.
 
 The router-mode settings are the same as OSPFv2's, so those handlers
 (cli/ospf.py) run against the OSPFv3 process.
@@ -21,6 +32,7 @@ The router-mode settings are the same as OSPFv2's, so those handlers
 
 from __future__ import annotations
 
+from ipaddress import IPv6Network
 from typing import Optional
 
 from simulator_core.cli.engine import CLIMode, Cmd, _invalid_at
@@ -49,6 +61,7 @@ _IF_KEYWORDS = [
     ("cost", "Interface cost", "<1-65535>"),
     ("dead-interval", "Interval after which a neighbor is declared dead", "<1-65535>"),
     ("hello-interval", "Time between HELLO packets", "<1-65535>"),
+    ("mtu-ignore", "Ignores the MTU in DBD packets", ""),
     ("network", "Network type", "broadcast | point-to-point"),
     ("priority", "Router priority", "<0-255>"),
 ]
@@ -78,6 +91,8 @@ def ospfv3_show_cmds() -> list[Cmd]:
                             handler=lambda s, t: s._cmd_show_ospfv3_iface_brief(t)),
                     ]),
                 Cmd("database", "Database summary", handler=lambda s, t: s._cmd_show_ospfv3_db(t)),
+                Cmd("virtual-links", "Virtual link information",
+                    handler=lambda s, t: s._cmd_show_ospfv3_vlinks(t)),
             ]),
         Cmd("protocols", "IPv6 Routing Protocols", handler=lambda s, t: s._cmd_show_ipv6_protocols(t)),
     ]
@@ -111,6 +126,8 @@ def ospfv3_iface_lines(owner, name: str) -> list[str]:
         lines.append(f" ipv6 ospf priority {cfg.priority}")
     if cfg.cost is not None:
         lines.append(f" ipv6 ospf cost {cfg.cost}")
+    if cfg.mtu_ignore:
+        lines.append(" ipv6 ospf mtu-ignore")
     if cfg.process is not None and cfg.area is not None:
         lines.append(f" ipv6 ospf {cfg.process} area {V2.area_text(cfg.area, cfg.area_dotted)}")
     return lines
@@ -133,13 +150,48 @@ def ospfv3_running_config(owner) -> list[str]:
             lines.append(" log-adjacency-changes detail")
         if p.ref_bw != 100:
             lines.append(f" auto-cost reference-bandwidth {p.ref_bw}")
+        if not (p.discard_internal or p.discard_external):
+            lines.append(" no discard-route")
+        elif not p.discard_internal:
+            lines.append(" no discard-route internal")
+        elif not p.discard_external:
+            lines.append(" no discard-route external")
         for area in sorted(p.areas):
             a = p.areas[area]
             name = p.area_name(area)
             if a.stub:
                 lines.append(f" area {name} stub" + (" no-summary" if a.no_summary else ""))
+            if a.nssa:
+                line = f" area {name} nssa"
+                if a.nssa_no_redist:
+                    line += " no-redistribution"
+                if a.nssa_default is not None:
+                    line += " default-information-originate"
+                    if a.nssa_default.get("metric") is not None:
+                        line += f" metric {a.nssa_default['metric']}"
+                    if a.nssa_default.get("metric_type") == 1:
+                        line += " metric-type 1"
+                if a.no_summary:
+                    line += " no-summary"
+                lines.append(line)
             if a.default_cost != 1:
                 lines.append(f" area {name} default-cost {a.default_cost}")
+            for net in sorted(a.ranges, key=lambda n: (int(n.network_address), n.prefixlen)):
+                r = a.ranges[net]
+                lines.append(f" area {name} range {_v6(net)}"
+                             + ("" if r.get("advertise", True) else " not-advertise")
+                             + (f" cost {r['cost']}" if r.get("cost") is not None else ""))
+            if a.filter_in:
+                lines.append(f" area {name} filter-list prefix {a.filter_in} in")
+            if a.filter_out:
+                lines.append(f" area {name} filter-list prefix {a.filter_out} out")
+        for (transit, rid), vl in sorted(p.vlinks.items()):
+            line = f" area {p.area_name(transit)} virtual-link {rid}"
+            if vl.hello != 10:
+                line += f" hello-interval {vl.hello}"
+            if vl.dead != 4 * vl.hello:
+                line += f" dead-interval {vl.dead}"
+            lines.append(line)
         if p.passive_default:
             lines.append(" passive-interface default")
             lines += [f" no passive-interface {long_name(n)}" for n in sorted(p.nonpassive)]
@@ -155,9 +207,33 @@ def ospfv3_running_config(owner) -> list[str]:
             if di.get("metric_type") == 1:
                 line += " metric-type 1"
             lines.append(line)
+        for kind in ("connected", "static"):
+            r = p.redistribute.get(kind)
+            if r is None:
+                continue
+            line = f" redistribute {kind}"
+            if r.get("metric"):
+                line += f" metric {r['metric']}"
+            if r.get("metric_type") == 1:
+                line += " metric-type 1"
+            lines.append(line)
+        for net in sorted(p.summary_addrs, key=lambda n: (int(n.network_address), n.prefixlen)):
+            sa = p.summary_addrs[net]
+            lines.append(f" summary-prefix {_v6(net)}"
+                         + ("" if sa.get("advertise", True) else " not-advertise")
+                         + (f" tag {sa['tag']}" if sa.get("tag") else ""))
+        for key, (_kind, name) in sorted(p.dist_in.items()):
+            lines.append(f" distribute-list prefix-list {name} in" + (f" {long_name(key)}" if key else ""))
+        for key, (_kind, name) in sorted(p.dist_out.items()):
+            lines.append(f" distribute-list prefix-list {name} out" + (f" {key}" if key else ""))
         if p.max_paths != 4:
             lines.append(f" maximum-paths {p.max_paths}")
     return lines
+
+
+def _v6(net) -> str:
+    """A prefix as IOS prints it: 2001:DB8:1::/48."""
+    return f"{str(net.network_address).upper()}/{net.prefixlen}"
 
 
 # ---------------------------------------------------------------------------
@@ -230,18 +306,45 @@ class Ospfv3Commands:
             return lambda s, t: s._ospfv3_run(fn, t, False)
 
         def area(on_):
-            # NSSA, ranges, virtual links and filter lists are OSPFv2 only here.
+            # The OSPFv2 handler, but ranges are IPv6 prefixes and virtual
+            # links take no authentication (IPsec on IOS).
             def run(s, t):
                 args = t[1:] if on_ else t[2:]
-                if len(args) >= 2 and any(w.startswith(args[1].lower()) for w in
-                                          ("nssa", "range", "virtual-link", "filter-list")):
-                    return _invalid_at(" ".join(t), args[1])
+                if len(args) >= 2 and _kw(args[1], "range"):
+                    return s._ospfv3_run(Ospfv3Commands._ospfv3_area_range, t, on_)
+                if len(args) >= 2 and _kw(args[1], "virtual-link") and len(args[1]) > 1:
+                    for w in args[3:]:
+                        if len(w) > 1 and any(k.startswith(w.lower()) for k in
+                                              ("authentication", "authentication-key",
+                                               "message-digest-key")):
+                            return _invalid_at(" ".join(t), w)
                 return s._ospfv3_run(R._ospf_area, t, on_)
             return run
 
+        def redistribute(on_, kind):
+            return lambda s, t: s._ospfv3_run(
+                lambda self, tk, o: self._ospfv3_redistribute(tk, o, kind), t, on_)
+
+        V3 = Ospfv3Commands
         common = [
             Cmd("area", "OSPF area parameters",
-                args_hint="<area-id> {stub [no-summary] | default-cost <n>}", handler=area(True)),
+                args_hint="<area-id> {stub [no-summary] | nssa [...] | default-cost <n> | "
+                          "range <X:X::X/len> [...] | virtual-link <A.B.C.D> [...] | "
+                          "filter-list prefix <name> {in | out}}", handler=area(True)),
+            Cmd("discard-route", "Enable or disable discard-route installation",
+                args_hint="[internal] [external]", handler=on(R._ospf_discard)),
+            Cmd("distribute-list", "Filter networks in routing updates",
+                args_hint="prefix-list <name> {in [<interface>] | out [connected | static]}",
+                handler=on(V3._ospfv3_distribute)),
+            Cmd("redistribute", "Redistribute IPv6 prefixes from another routing protocol", children=[
+                Cmd("connected", "Connected", args_hint="[metric <0-16777214>] [metric-type <1-2>]",
+                    handler=redistribute(True, "connected")),
+                Cmd("static", "Static routes", args_hint="[metric <0-16777214>] [metric-type <1-2>]",
+                    handler=redistribute(True, "static")),
+            ]),
+            Cmd("summary-prefix", "Configure IPv6 summary prefix",
+                args_hint="<X:X:X:X::X/<0-128>> [not-advertise] [tag <n>]",
+                handler=on(V3._ospfv3_summary)),
             Cmd("auto-cost", "Calculate OSPF interface cost according to bandwidth", children=[
                 Cmd("reference-bandwidth", "Use reference bandwidth method to assign OSPF cost",
                     args_hint="<1-4294967>  (Mbits per second)", handler=on(R._ospf_ref_bw)),
@@ -264,6 +367,15 @@ class Ospfv3Commands:
         ]
         negated = [
             Cmd("area", "OSPF area parameters", args_hint="<area-id> ...", handler=area(False)),
+            Cmd("discard-route", "Enable or disable discard-route installation",
+                args_hint="[internal] [external]", handler=off(R._ospf_discard)),
+            Cmd("distribute-list", "Filter networks in routing updates",
+                handler=off(V3._ospfv3_distribute)),
+            Cmd("redistribute", "Redistribute IPv6 prefixes from another routing protocol", children=[
+                Cmd("connected", "Connected", handler=redistribute(False, "connected")),
+                Cmd("static", "Static routes", handler=redistribute(False, "static")),
+            ]),
+            Cmd("summary-prefix", "Configure IPv6 summary prefix", handler=off(V3._ospfv3_summary)),
             Cmd("auto-cost", "Calculate OSPF interface cost according to bandwidth",
                 handler=off(R._ospf_ref_bw), children=[
                     Cmd("reference-bandwidth", "Use reference bandwidth method to assign OSPF cost",
@@ -314,6 +426,107 @@ class Ospfv3Commands:
             del self._ospf_proc
         return out.replace("% OSPF:", "% OSPFv3:").replace("clear ip ospf", "clear ipv6 ospf")
 
+    def _ospfv3_area_range(self, tokens: list[str], on: bool) -> str:
+        """[no] area N range X:X::X/len [advertise | not-advertise] [cost n]"""
+        from simulator_core.l3 import ipv6 as V6
+        proc = self._ospf_proc()
+        args = self._args(tokens, on)
+        area = V2.parse_area(args[0]) if args else None
+        if area is None:
+            return _invalid_at(" ".join(tokens[:len(tokens) - len(args) + 1]), args[0])
+        if len(args) < 3:
+            return _INCOMPLETE
+        parsed = V6.parse_prefixed(args[2])
+        if parsed is None:
+            return _invalid_at(" ".join(tokens), args[2])
+        net = IPv6Network(f"{parsed[0]}/{parsed[1]}", strict=False)
+        rest = args[3:]
+        advertise, cost = True, None
+        i = 0
+        while i < len(rest):
+            if _kw(rest[i], "not-advertise") and len(rest[i]) > 1:
+                advertise = False
+            elif _kw(rest[i], "advertise"):
+                advertise = True
+            elif _kw(rest[i], "cost"):
+                if i + 1 >= len(rest):
+                    return _INCOMPLETE
+                cost = _num(rest[i + 1], 0, 16777215)
+                if cost is None:
+                    return _invalid_at(" ".join(tokens), rest[i + 1])
+                i += 1
+            else:
+                return _invalid_at(" ".join(tokens), rest[i])
+            i += 1
+        cfg = proc.areas.setdefault(area, V2.AreaCfg())
+        proc.area_dotted.setdefault(area, "." in args[0])
+        if on:
+            cfg.ranges[net] = {"advertise": advertise, "cost": cost}
+        elif cost is not None and net in cfg.ranges and len(rest) == 2:
+            cfg.ranges[net]["cost"] = None          # no area N range ... cost n
+        else:
+            cfg.ranges.pop(net, None)
+        if cfg == V2.AreaCfg():
+            proc.areas.pop(area, None)
+        return ""
+
+    def _ospfv3_summary(self, tokens: list[str], on: bool) -> str:
+        """[no] summary-prefix X:X::X/len [not-advertise] [tag n]"""
+        from simulator_core.l3 import ipv6 as V6
+        proc = self._ospf_proc()
+        args = self._args(tokens, on)
+        if not args:
+            return _INCOMPLETE
+        parsed = V6.parse_prefixed(args[0])
+        if parsed is None:
+            return _invalid_at(" ".join(tokens), args[0])
+        net = IPv6Network(f"{parsed[0]}/{parsed[1]}", strict=False)
+        advertise, tag = True, 0
+        i = 1
+        while i < len(args):
+            if _kw(args[i], "not-advertise"):
+                advertise = False
+            elif _kw(args[i], "tag"):
+                if i + 1 >= len(args):
+                    return _INCOMPLETE
+                value = _num(args[i + 1], 0, 4294967295)
+                if value is None:
+                    return _invalid_at(" ".join(tokens), args[i + 1])
+                tag = value
+                i += 1
+            else:
+                return _invalid_at(" ".join(tokens), args[i])
+            i += 1
+        if on:
+            proc.summary_addrs[net] = {"advertise": advertise, "tag": tag}
+        else:
+            proc.summary_addrs.pop(net, None)
+        return ""
+
+    def _ospfv3_distribute(self, tokens: list[str], on: bool) -> str:
+        """[no] distribute-list prefix-list NAME {in [<if>] | out [connected | static]}"""
+        args = self._args(tokens, on)
+        if not args:
+            return _INCOMPLETE
+        word = args[0].lower()
+        if len(word) > 1 and "route-map".startswith(word):
+            return "% Route maps are not supported in this simulator; use a prefix list."
+        if not (len(word) > 2 and "prefix-list".startswith(word)):
+            return _invalid_at(" ".join(tokens), args[0])
+        return OspfCommands._ospf_distribute(self, tokens, on)
+
+    def _ospfv3_redistribute(self, tokens: list[str], on: bool, kind: str) -> str:
+        """[no] redistribute {connected | static} [metric n] [metric-type 1|2]"""
+        proc = self._ospf_proc()
+        if not on:
+            proc.redistribute.pop(kind, None)
+            return ""
+        opts = self._metric_opts(tokens, tokens[2:], ())
+        if isinstance(opts, str):
+            return opts
+        proc.redistribute[kind] = opts
+        return ""
+
     # -- interface ---------------------------------------------------------
 
     def _cmd_ipv6_ospf(self, tokens: list[str], negate: bool, keyword: Optional[str]) -> str:
@@ -354,6 +567,12 @@ class Ospfv3Commands:
             proc.area_dotted.setdefault(area, "." in args[2])
             return ""
         args = tokens[base + 1:]
+        if keyword == "mtu-ignore":
+            if args:
+                return _invalid_at(line, args[0])
+            cfg.mtu_ignore = not negate
+            self._ospfv3_tidy(st, name)
+            return ""
         if negate:
             if keyword == "network":
                 cfg.network = None
@@ -430,7 +649,7 @@ class Ospfv3Commands:
 
     @staticmethod
     def _ospfv3_role(oi, nbr) -> str:
-        if oi.kind == V2.P2P:
+        if oi.kind in (V2.P2P, V2.VIRTUAL):
             return "  -"
         if nbr.rid == oi.dr:
             return "DR"
@@ -462,7 +681,9 @@ class Ospfv3Commands:
                         f"    Neighbor: interface-id {nbr.iface_id}, link-local address {V6.fmt(nbr.ll)}",
                         f"    Neighbor priority is {nbr.priority}, State is {nbr.state}",
                         f"    DR is {nbr.dr} BDR is {nbr.bdr}",
-                        "    Options is 0x000013 in Hello (V6-Bit, E-Bit, R-Bit)"
+                        "    Options is 0x000019 in Hello (V6-Bit, N-Bit, R-Bit)"
+                        if p.area_cfg(oi.area).nssa
+                        else "    Options is 0x000013 in Hello (V6-Bit, E-Bit, R-Bit)"
                         if not p.area_cfg(oi.area).stub
                         else "    Options is 0x000011 in Hello (V6-Bit, R-Bit)",
                         f"    Dead timer due in {dead}",
@@ -491,8 +712,12 @@ class Ospfv3Commands:
         args = tokens[4:]
         procs = self._ospfv3_procs()
         if args:
-            name = self._ospf_iface_name(tokens, 4)
+            vl = next((n for p in procs for n in p.ifaces if n.upper() == args[0].upper()
+                       and n.startswith("OSPFv3_VL")), None) if len(args) == 1 else None
+            name = vl or self._ospf_iface_name(tokens, 4)
             if name is None:
+                if args[0].upper().startswith("OSPFV3_VL") and len(args) == 1:
+                    return ""
                 return _invalid_at(" ".join(tokens), args[0])
             targets = [name]
         else:
@@ -500,6 +725,12 @@ class Ospfv3Commands:
         blocks = []
         for name in targets:
             proc = next((p for p in procs if name in p.ifaces), None)
+            if name not in device.interfaces:
+                # A virtual link (OSPFv3_VLn): up while it has a transit path.
+                if proc is not None:
+                    blocks.append(self._ospfv3_iface_block(
+                        proc, proc.ifaces[name], f"{name} is up, line protocol is up"))
+                continue
             status, proto = _status_words(device.interfaces[name])
             head = f"{long_name(name)} is {status}, line protocol is {proto}"
             if proc is None:
@@ -513,6 +744,7 @@ class Ospfv3Commands:
         now = self.simulation.lab_time
         lines = [
             head,
+            f"  Interface ID {oi.iface_id}" if oi.kind == V2.VIRTUAL else
             f"  Link Local Address {V6.fmt(oi.ll)}, Interface ID {oi.iface_id}",
             f"  Area {p.area_name(oi.area)}, Process ID {p.pid}, Instance ID 0, Router ID {p.router_id}",
             f"  Network Type {oi.kind}, Cost: {oi.cost}",
@@ -569,6 +801,7 @@ class Ospfv3Commands:
                 continue
             areas = sorted({oi.area for oi in p.ifaces.values()} | set(p.areas))
             stub = sum(1 for a in areas if p.area_cfg(a).stub)
+            nssa = sum(1 for a in areas if p.area_cfg(a).nssa)
             lines = [f" OSPFv3 {p.pid} address-family ipv6",
                      f" Router ID {p.router_id}"]
             if p.is_abr:
@@ -588,8 +821,8 @@ class Ospfv3Commands:
                 " Retransmission pacing timer 66 msecs",
                 f" Number of external LSA {len(p.db.get('external', []))}. "
                 f"Checksum Sum 0x{sum(e['meta'][2] for e in p.db.get('external', [])):06X}",
-                f" Number of areas in this router is {len(areas)}. {len(areas) - stub} normal "
-                f"{stub} stub 0 nssa",
+                f" Number of areas in this router is {len(areas)}. {len(areas) - stub - nssa} normal "
+                f"{stub} stub {nssa} nssa",
                 f" Reference bandwidth unit is {p.ref_bw} mbps",
                 " Relay willingness value is 128",
                 " Pushback timer value is 2000 msecs",
@@ -603,7 +836,8 @@ class Ospfv3Commands:
                 cfg = p.area_cfg(a)
                 ifs = [oi for oi in p.ifaces.values() if oi.area == a]
                 adb = p.db.get("areas", {}).get(a, {})
-                rows = [r for k in ("router", "network", "link", "prefix", "inter") for r in adb.get(k, [])]
+                rows = [r for k in ("router", "network", "link", "prefix", "inter", "nssa")
+                        for r in adb.get(k, [])]
                 lines.append(f"    Area BACKBONE({p.area_name(a)})" if a == 0 else f"    Area {p.area_name(a)}")
                 lines.append(f"        Number of interfaces in this area is {len(ifs)}")
                 if cfg.stub:
@@ -611,6 +845,13 @@ class Ospfv3Commands:
                                                                   if cfg.no_summary else ""))
                     if p.is_abr:
                         lines.append(f"          generates stub default route with cost {cfg.default_cost}")
+                if cfg.nssa:
+                    lines.append("        It is a NSSA area" + (", no summary LSA in this area"
+                                                                 if cfg.no_summary else ""))
+                    if a in p.translates:
+                        lines.append("        Perform type-7/type-5 LSA translation")
+                    if p.is_abr and cfg.nssa_default is not None:
+                        lines.append("        generates NSSA default route")
                 if p.last_spf is not None:
                     lines.append(f"        SPF algorithm executed {p.spf_runs} times")
                 lines += [f"        Number of LSA {len(rows)}. "
@@ -618,7 +859,16 @@ class Ospfv3Commands:
                           "        Number of DCbitless LSA 0",
                           "        Number of indication LSA 0",
                           "        Number of DoNotAge LSA 0",
-                          "        Flood list length 0", ""]
+                          "        Flood list length 0"]
+                if cfg.ranges:
+                    lines.append("        Area ranges are")
+                    for net in sorted(cfg.ranges, key=lambda n: (int(n.network_address), n.prefixlen)):
+                        r = cfg.ranges[net]
+                        active = p.discards.get(net)
+                        state = f"Active({active[1]})" if active is not None else "Passive"
+                        lines.append(f"           {_v6(net)} {state} "
+                                     + ("Advertise" if r.get("advertise", True) else "DoNotAdvertise"))
+                lines.append("")
             out.append("\n".join(lines))
         return "\n".join(out).rstrip("\n")
 
@@ -651,6 +901,11 @@ class Ospfv3Commands:
                         [f"{str(r['adv']):<15} {r['meta'][0]:<11} 0x{r['meta'][1]:08X}  "
                          f"{V6.fmt(r['prefix'].network_address)}/{r['prefix'].prefixlen}"
                          for r in adb["inter"]])
+                section("Type-7 AS External Link States",
+                        "ADV Router      Age         Seq#        Prefix",
+                        [f"{str(r['adv']):<15} {r['meta'][0]:<11} 0x{r['meta'][1]:08X}  "
+                         f"{V6.fmt(r['prefix'].network_address)}/{r['prefix'].prefixlen}"
+                         for r in adb.get("nssa", [])])
                 section("Link (Type-8) Link States",
                         "ADV Router      Age         Seq#        Link ID    Interface",
                         [f"{str(r['adv']):<15} {r['meta'][0]:<11} 0x{r['meta'][1]:08X}  {r['id']:<10} "
@@ -667,6 +922,44 @@ class Ospfv3Commands:
                         f"{V6.fmt(r['prefix'].network_address)}/{r['prefix'].prefixlen}" for r in ext]
         return "\n".join(out)
 
+    def _cmd_show_ospfv3_vlinks(self, tokens: list[str]) -> str:
+        """show ipv6 ospf virtual-links"""
+        from simulator_core.l3 import ipv6 as V6
+        now = self.simulation.lab_time
+        stack = self._ipv6_stack()
+        out: list[str] = []
+        for p in self._ospfv3_procs():
+            for key in sorted(p.vlinks):
+                transit, rid = key
+                cfg = p.vlinks[key]
+                oi = next((o for o in p.ifaces.values() if o.vlink == key), None)
+                nbr = next(iter(oi.neighbors.values()), None) if oi is not None else None
+                name = ospfv3.vl_name(p, key)
+                out.append(f"Virtual Link {name} to router {rid} is {'up' if oi is not None else 'down'}")
+                if oi is not None:
+                    out.append(f"  Interface ID {oi.iface_id}, IPv6 address {V6.fmt(oi.peer_addr)}")
+                out += ["  Run as demand circuit", "  DoNotAge LSA allowed."]
+                via = ""
+                if oi is not None and stack is not None:
+                    hop = stack.route(oi.peer_addr)
+                    if hop is not None:
+                        via = f", via interface {long_name(hop[0])}, Cost of using {oi.cost}"
+                out.append(f"  Transit area {p.area_name(transit)}{via}")
+                if oi is None:
+                    out += [f"  Timer intervals configured, Hello {cfg.hello}, Dead {cfg.dead}, "
+                            f"Wait {cfg.dead}, Retransmit 5", ""]
+                    continue
+                out += ["  Transmit Delay is 1 sec, State POINT_TO_POINT,",
+                        f"  Timer intervals configured, Hello {oi.hello}, Dead {oi.dead}, "
+                        f"Wait {oi.dead}, Retransmit 5"]
+                due = oi.hello if oi.last_tx is None else oi.hello - ((now - oi.last_tx) % oi.hello)
+                out.append(f"    Hello due in {hms(due)}")
+                if nbr is not None:
+                    out.append(f"    Adjacency State {nbr.state}"
+                               + (" (Hello suppressed)" if nbr.state == V2.FULL else ""))
+                out += ["    Index 1/1/1, retransmission queue length 0, number of retransmission 0", ""]
+        return "\n".join(out).rstrip("\n")
+
     def _cmd_show_ipv6_protocols(self, tokens: list[str]) -> str:
         stack = self._ipv6_stack()
         if stack is None or not stack.is_router:
@@ -679,13 +972,14 @@ class Ospfv3Commands:
             p = st.processes[pid]
             areas = sorted({oi.area for oi in p.ifaces.values()} | set(p.areas))
             stub = sum(1 for a in areas if p.area_cfg(a).stub)
+            nssa = sum(1 for a in areas if p.area_cfg(a).nssa)
             out += [f'IPv6 Routing Protocol is "ospf {pid}"',
                     f"  Router ID {p.router_id or '0.0.0.0'}"]
             if p.is_abr:
                 out.append("  Area border router")
             if p.is_asbr:
                 out.append("  Autonomous system boundary router")
-            out.append(f"  Number of areas: {len(areas) - stub} normal, {stub} stub, 0 nssa")
+            out.append(f"  Number of areas: {len(areas) - stub - nssa} normal, {stub} stub, {nssa} nssa")
             by_area: dict = {}
             for name, cfg in sorted(st.iface_cfg.items()):
                 if cfg.process == pid and cfg.area is not None:
@@ -693,7 +987,19 @@ class Ospfv3Commands:
             for area, names in sorted(by_area.items()):
                 out.append(f"  Interfaces (Area {p.area_name(area)}):")
                 out += [f"    {long_name(n)}" for n in names]
-            out += ["  Redistribution:", "    None"]
+            out.append("  Redistribution:")
+            kinds = [k for k in ("connected", "static") if k in p.redistribute]
+            out += [f"    Redistributing protocol {k}" for k in kinds] or ["    None"]
+            if p.dist_in.get(""):
+                out.append(f"  Incoming update filter list for all interfaces is (prefix-list) "
+                           f"{p.dist_in[''][1]}")
+            for key, spec in sorted(p.dist_in.items()):
+                if key:
+                    out.append(f"  Incoming update filter list for {long_name(key)} is "
+                               f"(prefix-list) {spec[1]}")
+            if p.dist_out.get(""):
+                out.append(f"  Outgoing update filter list for all interfaces is (prefix-list) "
+                           f"{p.dist_out[''][1]}")
         if stack.static_routes:
             out.append('IPv6 Routing Protocol is "static"')
         return "\n".join(out)

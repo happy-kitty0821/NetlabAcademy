@@ -6,6 +6,8 @@ IPv6 commands (the protocol is l3/ipv6.py):
     (config-if)# ipv6 address 2001:DB8:1::1/64 | 2001:DB8:1::/64 eui-64
     (config-if)# ipv6 address FE80::1 link-local | ipv6 address autoconfig
     (config-if)# ipv6 enable | ipv6 nd ra suppress [all]     (and the no forms)
+    (config-if)# ipv6 mtu <1280-mtu>
+    (config)# ipv6 route <prefix> Null0                      (a discard route)
     show ipv6 interface [brief | <interface>], show ipv6 neighbors,
     show ipv6 route [static | <address> | <prefix>], show ipv6 static,
     clear ipv6 neighbors
@@ -60,6 +62,8 @@ def ipv6_iface_cmd(negate: bool) -> Cmd:
             handler=lambda s, t: s._cmd_ipv6_address(t, negate)),
         Cmd("enable", "Enable IPv6 on interface",
             handler=lambda s, t: s._cmd_ipv6_enable(not negate)),
+        Cmd("mtu", "Set IPv6 Maximum Transmission Unit", args_hint="" if negate else "<1280-9216>",
+            handler=lambda s, t: _ipv6_mtu(s, t, negate)),
         ospfv3_iface_cmd(negate),
         Cmd("nd", "IPv6 interface Neighbor Discovery subcommands", children=[
             Cmd("ra", "Router Advertisement control", children=[
@@ -87,10 +91,33 @@ def ipv6_show_cmd() -> Cmd:
                           handler=lambda s, t: s._cmd_show_ipv6_route(t, codes=("S",))),
                       Cmd("ospf", "Open Shortest Path First (OSPFv3)",
                           handler=lambda s, t: s._cmd_show_ipv6_route(
-                              t, codes=("O", "OI", "OE1", "OE2")))]),
+                              t, codes=("O", "OI", "OE1", "OE2", "ON1", "ON2")))]),
         Cmd("static", "Show static routes",
             handler=lambda s, t: s._cmd_show_ipv6_static(t)),
     ])
+
+
+def _ipv6_mtu(session, tokens: list[str], negate: bool) -> str:
+    """[no] ipv6 mtu <1280-mtu>: the largest IPv6 packet on the interface."""
+    device = session.simulation.topology.devices.get(session.device_id)
+    iface = device.interfaces.get(session.current_iface or "") if device is not None else None
+    if iface is None:
+        return ""
+    if negate:
+        iface.ipv6_mtu = None
+        return ""
+    args = tokens[2:]
+    if not args:
+        return _INCOMPLETE
+    if not args[0].isdigit() or int(args[0]) < 1280:
+        return _invalid_at(" ".join(tokens), args[0])
+    if len(args) > 1:
+        return _invalid_at(" ".join(tokens), args[1])
+    value = int(args[0])
+    if value > iface.mtu:
+        return f"% Interface {long_name(iface.name)} IPv6 MTU can not be larger than its MTU ({iface.mtu})"
+    iface.ipv6_mtu = None if value == iface.mtu else value
+    return ""
 
 
 def ipv6_clear_cmd() -> Cmd:
@@ -115,6 +142,8 @@ def ipv6_iface_lines(iface) -> list[str]:
         lines.append(f" ipv6 address {V6.fmt(IPv6Address(text))}/{plen}" + (" eui-64" if eui else ""))
     if iface.ipv6_enable:
         lines.append(" ipv6 enable")
+    if getattr(iface, "ipv6_mtu", None):
+        lines.append(f" ipv6 mtu {iface.ipv6_mtu}")
     if iface.ipv6_ra_suppress:
         lines.append(" ipv6 nd ra suppress" + (" all" if iface.ipv6_ra_suppress == "all" else ""))
     return lines
@@ -309,7 +338,13 @@ class Ipv6Commands:
         i = 0
         if rest:
             next_hop = V6.parse_address(rest[0])
-            if next_hop is None:
+            if next_hop is None and rest[0].lower() in ("null0", "null"):
+                # A discard route: what it covers is dropped (no next hop).
+                if rest[0].lower() == "null" and not (len(rest) > 1 and rest[1] == "0"):
+                    return _invalid_at(typed, rest[0])
+                iface_name = V6.NULL0
+                rest = rest[1:] if rest[0].lower() == "null" else rest
+            elif next_hop is None:
                 found = _match_iface(rest[0], list(device.interfaces))
                 if len(found) != 1:
                     return _invalid_at(typed, rest[0])
@@ -442,7 +477,7 @@ class Ipv6Commands:
         lines.append("  Joined group address(es):")
         lines += [f"    {V6.fmt(g)}" for g in groups]
         lines += [
-            "  MTU is 1500 bytes",
+            f"  MTU is {iface.ipv6_mtu or iface.mtu} bytes",
             "  ICMP error messages limited to one every 100 milliseconds",
             "  ICMP redirects are enabled",
             "  ICMP unreachables are sent",

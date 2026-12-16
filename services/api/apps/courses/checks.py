@@ -1426,7 +1426,7 @@ def _run_route_ipv6(ctx, check):
         return check["expect"] == "absent", "This device has no IPv6 routing table."
     prefix = ipaddress.IPv6Network(check["prefix"])
     sources = {"C": "connected", "S": "static", "O": "ospf_intra", "OI": "ospf_inter",
-               "OE1": "ospf_external", "OE2": "ospf_external"}
+               "OE1": "ospf_external", "OE2": "ospf_external", "ON1": "ospf_nssa", "ON2": "ospf_nssa"}
     routes = [{"source": sources.get(r.code, r.code),
                "next_hop": V6.fmt(r.next_hop) if r.next_hop is not None else ""}
               for r in stack.routes.routes if r.network == prefix and r.code != "L"]
