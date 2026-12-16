@@ -150,6 +150,8 @@ def _iface_mtu(session, tokens: list[str], negate: bool, ip: bool) -> str:
             iface.mtu = 1500
             if iface.ip_mtu is not None and iface.ip_mtu > 1500:
                 iface.ip_mtu = None
+            if getattr(iface, "ipv6_mtu", None) is not None and iface.ipv6_mtu > 1500:
+                iface.ipv6_mtu = None
         return ""
     args = tokens[2:] if ip else tokens[1:]
     if not args:
@@ -168,6 +170,8 @@ def _iface_mtu(session, tokens: list[str], negate: bool, ip: bool) -> str:
     iface.mtu = value
     if iface.ip_mtu is not None and iface.ip_mtu > value:
         iface.ip_mtu = None
+    if getattr(iface, "ipv6_mtu", None) is not None and iface.ipv6_mtu > value:
+        iface.ipv6_mtu = None
     return ""
 
 

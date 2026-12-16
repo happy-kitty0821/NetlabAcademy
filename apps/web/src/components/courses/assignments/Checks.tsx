@@ -730,7 +730,7 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
                 <option value="ospf_intra">OSPF intra-area (O)</option>
                 <option value="ospf_inter">OSPF inter-area (O IA, IPv6 OI)</option>
                 <option value="ospf_external">OSPF external (O E1/E2, IPv6 OE1/OE2)</option>
-                <option value="ospf_nssa">OSPF NSSA external (O N1/N2)</option>
+                <option value="ospf_nssa">OSPF NSSA external (O N1/N2, ON1/ON2)</option>
               </select>
             </Field>
             {!absent && (

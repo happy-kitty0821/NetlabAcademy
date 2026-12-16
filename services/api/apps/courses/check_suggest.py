@@ -159,7 +159,8 @@ class _Lab:
         stack = getattr(owner, "ipv6", None)
         if stack is None:
             return []
-        sources = {"O": "ospf_intra", "OI": "ospf_inter", "OE1": "ospf_external", "OE2": "ospf_external"}
+        sources = {"O": "ospf_intra", "OI": "ospf_inter", "OE1": "ospf_external", "OE2": "ospf_external",
+                   "ON1": "ospf_nssa", "ON2": "ospf_nssa"}
         seen, out = set(), []
         for r in stack.routes.routes:
             prefix = f"{V6.fmt(r.network.network_address)}/{r.network.prefixlen}"

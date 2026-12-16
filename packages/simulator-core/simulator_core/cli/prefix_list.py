@@ -7,13 +7,15 @@ Prefix-list commands (the matching is l3/prefix_list.py):
     (config)# no ip prefix-list LOOPS seq 5   |   no ip prefix-list LOOPS
     show ip prefix-list [detail | summary] [<name>]
     clear ip prefix-list [<name>]
+    (config)# ipv6 prefix-list V6 seq 5 permit 2001:DB8::/32 le 64
+    show ipv6 prefix-list ..., clear ipv6 prefix-list ...   (the same, for IPv6)
 
 On routers and multilayer switches (whoever keeps routes).
 """
 
 from __future__ import annotations
 
-from ipaddress import IPv4Network
+from ipaddress import IPv4Network, IPv6Network
 from typing import Optional
 
 from simulator_core.cli.engine import Cmd, _invalid_at
@@ -30,17 +32,21 @@ def _num(token: str, low: int, high: int) -> Optional[int]:
     return int(token) if token.isdigit() and low <= int(token) <= high else None
 
 
-def _prefix(token: str) -> Optional[IPv4Network]:
-    """A.B.C.D/LEN; host bits are cleared, as IOS does."""
+def _prefix(token: str, v6: bool = False):
+    """A.B.C.D/LEN (X:X::X/LEN); host bits are cleared, as IOS does."""
     if "/" not in token:
         return None
     try:
-        return IPv4Network(token, strict=False)
+        return (IPv6Network if v6 else IPv4Network)(token, strict=False)
     except ValueError:
         return None
 
 
-def _parse_entry(tokens: list[str], i: int):
+def _family(v6: bool) -> str:
+    return "ipv6" if v6 else "ip"
+
+
+def _parse_entry(tokens: list[str], i: int, v6: bool = False):
     """
     ``[seq N] {permit | deny} A.B.C.D/LEN [ge G] [le L]`` from tokens[i];
     returns (seq or None, action, network, ge, le) or an error string.
@@ -64,7 +70,7 @@ def _parse_entry(tokens: list[str], i: int):
     i += 1
     if i >= len(tokens):
         return _INCOMPLETE
-    net = _prefix(tokens[i])
+    net = _prefix(tokens[i], v6)
     if net is None:
         return _invalid_at(" ".join(tokens[:i + 1]), tokens[i])
     i += 1
@@ -79,7 +85,7 @@ def _parse_entry(tokens: list[str], i: int):
             return _invalid_at(" ".join(tokens[:i + 1]), word)
         if i + 1 >= len(tokens):
             return _INCOMPLETE
-        value = _num(tokens[i + 1], 1, 32)
+        value = _num(tokens[i + 1], 1, 128 if v6 else 32)
         if value is None:
             return _invalid_at(" ".join(tokens[:i + 2]), tokens[i + 1])
         if key == "ge":
@@ -89,7 +95,8 @@ def _parse_entry(tokens: list[str], i: int):
         i += 2
     low = ge if ge is not None else le
     if low is not None and not (net.prefixlen < low and (ge is None or le is None or ge <= le)):
-        return (f"% Invalid prefix range for {net}, make sure: "
+        shown = f"{str(net.network_address).upper()}/{net.prefixlen}" if v6 else str(net)
+        return (f"% Invalid prefix range for {shown}, make sure: "
                 f"len < ge-value <= le-value")
     return seq, action, net, ge, le
 
@@ -102,22 +109,22 @@ def _owner(session):
 # Configuration
 # ---------------------------------------------------------------------------
 
-def _cmd_ip_prefix_list(session, tokens: list[str]) -> str:
-    """ip prefix-list NAME {[seq N] permit|deny P/L [ge G] [le L] | description TEXT}"""
+def _cmd_ip_prefix_list(session, tokens: list[str], v6: bool = False) -> str:
+    """ip[v6] prefix-list NAME {[seq N] permit|deny P/L [ge G] [le L] | description TEXT}"""
     owner = _owner(session)
     if owner is None:
         return _invalid_at(" ".join(tokens[:2]), tokens[1])
     if len(tokens) < 4:
         return _INCOMPLETE
     name = tokens[2]
-    st = P.state_of(owner)
+    st = P.state_of(owner, v6)
     if _kw(tokens[3], "description") and len(tokens[3]) > 1:
         text = " ".join(tokens[4:])
         if not text:
             return _INCOMPLETE
         st.lists.setdefault(name, P.PrefixList(name=name)).description = text[:80]
         return ""
-    parsed = _parse_entry(tokens, 3)
+    parsed = _parse_entry(tokens, 3, v6)
     if isinstance(parsed, str):
         return parsed
     seq, action, net, ge, le = parsed
@@ -131,15 +138,15 @@ def _cmd_ip_prefix_list(session, tokens: list[str]) -> str:
     return ""
 
 
-def _cmd_no_ip_prefix_list(session, tokens: list[str]) -> str:
-    """no ip prefix-list NAME [seq N | description | [seq N] permit|deny P/L ...]"""
+def _cmd_no_ip_prefix_list(session, tokens: list[str], v6: bool = False) -> str:
+    """no ip[v6] prefix-list NAME [seq N | description | [seq N] permit|deny P/L ...]"""
     owner = _owner(session)
     if owner is None:
         return ""
     if len(tokens) < 4:
         return _INCOMPLETE
     name = tokens[3]
-    st = P.state_of(owner)
+    st = P.state_of(owner, v6)
     pl = st.lists.get(name)
     if len(tokens) == 4:
         st.lists.pop(name, None)
@@ -154,7 +161,7 @@ def _cmd_no_ip_prefix_list(session, tokens: list[str]) -> str:
             return _invalid_at(" ".join(tokens), tokens[5])
         pl.entries = [e for e in pl.entries if e.seq != seq]
     else:
-        parsed = _parse_entry(tokens, 4)
+        parsed = _parse_entry(tokens, 4, v6)
         if isinstance(parsed, str):
             return parsed
         seq, action, net, ge, le = parsed
@@ -171,10 +178,11 @@ def _cmd_no_ip_prefix_list(session, tokens: list[str]) -> str:
 # Show and clear
 # ---------------------------------------------------------------------------
 
-def _cmd_show_ip_prefix_list(session, tokens: list[str]) -> str:
-    """show ip prefix-list [detail | summary] [NAME]"""
+def _cmd_show_ip_prefix_list(session, tokens: list[str], v6: bool = False) -> str:
+    """show ip[v6] prefix-list [detail | summary] [NAME]"""
     owner = _owner(session)
-    st = P.peek_state(owner)
+    st = P.peek_state(owner, v6)
+    family = _family(v6)
     args = tokens[3:]
     mode = None
     if args and _kw(args[0], "detail") and len(args[0]) > 1:
@@ -194,12 +202,12 @@ def _cmd_show_ip_prefix_list(session, tokens: list[str]) -> str:
     for name in names:
         pl = st.lists[name]
         if mode is None:
-            out.append(f"ip prefix-list {name}: {len(pl.entries)} entries")
+            out.append(f"{family} prefix-list {name}: {len(pl.entries)} entries")
             if pl.description:
                 out.append(f"   Description: {pl.description}")
             out += [f"   {e.text()}" for e in pl.entries]
             continue
-        out.append(f"ip prefix-list {name}:")
+        out.append(f"{family} prefix-list {name}:")
         if pl.description:
             out.append(f"   Description: {pl.description}")
         seqs = f"{pl.entries[0].seq} - {pl.entries[-1].seq}" if pl.entries else "-"
@@ -210,9 +218,9 @@ def _cmd_show_ip_prefix_list(session, tokens: list[str]) -> str:
     return "\n".join(out)
 
 
-def _cmd_clear_ip_prefix_list(session, tokens: list[str]) -> str:
-    """clear ip prefix-list [NAME]: the hit counts start again."""
-    st = P.peek_state(_owner(session))
+def _cmd_clear_ip_prefix_list(session, tokens: list[str], v6: bool = False) -> str:
+    """clear ip[v6] prefix-list [NAME]: the hit counts start again."""
+    st = P.peek_state(_owner(session), v6)
     if st is not None:
         st.clear_counters(tokens[3] if len(tokens) > 3 else None)
     return ""
@@ -222,40 +230,43 @@ def _cmd_clear_ip_prefix_list(session, tokens: list[str]) -> str:
 # Command trees
 # ---------------------------------------------------------------------------
 
-def prefix_list_ip_cmd(negate: bool) -> Cmd:
-    """``[no] ip prefix-list ...`` under ``ip`` / ``no ip`` in global configuration."""
+def prefix_list_ip_cmd(negate: bool, v6: bool = False) -> Cmd:
+    """``[no] ip[v6] prefix-list ...`` under ``ip`` / ``ipv6`` (and their no) in global configuration."""
     if negate:
         return Cmd("prefix-list", "Build a prefix list",
                    args_hint="<name> [seq <n> | description | [seq <n>] permit|deny <prefix>/<len> ...]",
-                   handler=_cmd_no_ip_prefix_list)
+                   handler=lambda s, t: _cmd_no_ip_prefix_list(s, t, v6))
+    target = "<X:X:X:X::X/<0-128>>" if v6 else "<A.B.C.D/len>"
     return Cmd("prefix-list", "Build a prefix list",
-               args_hint="<name> [seq <1-4294967294>] {permit | deny} <A.B.C.D/len> [ge <n>] [le <n>]"
+               args_hint=f"<name> [seq <1-4294967294>] {{permit | deny}} {target} [ge <n>] [le <n>]"
                          " | <name> description <text>",
-               handler=_cmd_ip_prefix_list)
+               handler=lambda s, t: _cmd_ip_prefix_list(s, t, v6))
 
 
-def prefix_list_show_cmd() -> Cmd:
-    return Cmd("prefix-list", "List IP prefix lists", args_hint="[detail | summary] [<name>]",
-               handler=_cmd_show_ip_prefix_list)
+def prefix_list_show_cmd(v6: bool = False) -> Cmd:
+    return Cmd("prefix-list", f"List {'IPv6' if v6 else 'IP'} prefix lists",
+               args_hint="[detail | summary] [<name>]",
+               handler=lambda s, t: _cmd_show_ip_prefix_list(s, t, v6))
 
 
-def prefix_list_clear_cmd() -> Cmd:
-    return Cmd("prefix-list", "Clear IP prefix list hit counters", args_hint="[<name>]",
-               handler=_cmd_clear_ip_prefix_list)
+def prefix_list_clear_cmd(v6: bool = False) -> Cmd:
+    return Cmd("prefix-list", f"Clear {'IPv6' if v6 else 'IP'} prefix list hit counters",
+               args_hint="[<name>]", handler=lambda s, t: _cmd_clear_ip_prefix_list(s, t, v6))
 
 
 # ---------------------------------------------------------------------------
 # Running configuration
 # ---------------------------------------------------------------------------
 
-def prefix_list_running_config(owner) -> list[str]:
-    st = P.peek_state(owner)
+def prefix_list_running_config(owner, v6: bool = False) -> list[str]:
+    st = P.peek_state(owner, v6)
     if st is None or not st.lists:
         return []
+    family = _family(v6)
     lines = ["!"]
     for name in sorted(st.lists):
         pl = st.lists[name]
         if pl.description:
-            lines.append(f"ip prefix-list {name} description {pl.description}")
-        lines += [f"ip prefix-list {name} {e.text()}" for e in pl.entries]
+            lines.append(f"{family} prefix-list {name} description {pl.description}")
+        lines += [f"{family} prefix-list {name} {e.text()}" for e in pl.entries]
     return lines

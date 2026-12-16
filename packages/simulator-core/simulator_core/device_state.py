@@ -106,10 +106,11 @@ def _reset_learned(proto) -> None:
     if acl is not None:
         # Access-list match counters and log timers restart at boot.
         acl.clear_runtime()
-    prefix_lists = proto.__dict__.get("prefix_lists")
-    if prefix_lists is not None:
-        # Prefix-list hit counts restart at boot.
-        prefix_lists.clear_runtime()
+    for key in ("prefix_lists", "ipv6_prefix_lists"):
+        prefix_lists = proto.__dict__.get(key)
+        if prefix_lists is not None:
+            # Prefix-list hit counts restart at boot.
+            prefix_lists.clear_runtime()
     nat = proto.__dict__.get("nat")
     if nat is not None:
         # NAT translations are learned; static mappings stay.

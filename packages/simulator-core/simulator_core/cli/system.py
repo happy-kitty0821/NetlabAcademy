@@ -735,6 +735,7 @@ class SystemCommands:
         lines += ipv6_route_lines(router or switch)
         lines += ospfv3_running_config(router or switch)
         lines += prefix_list_running_config(route_owner)
+        lines += prefix_list_running_config(route_owner, v6=True)
         from simulator_core.cli.acl import acl_running_config
         lines += acl_running_config(self._acl_owner())
         if switch is not None and switch.span_sessions:

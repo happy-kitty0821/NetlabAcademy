@@ -117,6 +117,9 @@ class Interface:
     # packet; None = the interface MTU).  OSPF compares them (l3/ospf.py).
     mtu: int = 1500
     ip_mtu: Optional[int] = None
+    # "ipv6 mtu <bytes>": the largest IPv6 packet (None = the interface MTU).
+    # OSPFv3 compares it (l3/ospfv3.py).
+    ipv6_mtu: Optional[int] = None
     # "switchport voice vlan": a VLAN id (an IP phone tags its frames with
     # it on this access port), "dot1p" (priority-tagged, VLAN 0), "untagged",
     # or None.
