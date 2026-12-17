@@ -11,11 +11,17 @@ as they are.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
+from io import StringIO
 
+from django.core.management import call_command
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
+from apps.courses.models import Assignment, Course
+from apps.labs.models import Lab
 from apps.labs.services import simulation_adapter as adapter
 
 
@@ -175,6 +181,102 @@ class PersistConfigsTests(TestCase):
             moved["r1"]["snmp_users"][0].update(change)
             self.restart(moved)
             self.assertIn("can't be read", self.created["config_errors"]["r1"][0])
+
+    # -- the Server's AAA keys, AAA users and FTP accounts ------------------
+
+    SERVER_SECRETS = ("Shared-Key-9", "Aaa-Pass-1", "Ftp-Pass-1")
+
+    def server_lab(self) -> dict:
+        saved = self.snmp_lab()
+        res = self.client.put(f"{self.base}/devices/srv1/services/", {
+            "aaa": {"tacacs": True, "clients": [{"address": "10.0.0.1", "key": "Shared-Key-9"}],
+                    "users": [{"username": "ann", "password": "Aaa-Pass-1", "privilege": 15}]},
+            "files": {"ftp": True, "accounts": [{"username": "ann", "password": "Ftp-Pass-1", "write": True}]},
+        }, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        return {**saved, "srv1": self.configs(self.base)["srv1"]}
+
+    def server(self, base: str):
+        return adapter.get_session(base.rsplit("/", 1)[1]).simulation.get_host("srv1").services
+
+    def bare(self, base: str) -> dict:
+        """What the Server's lists looked like in a lab saved before they were encrypted."""
+        server = self.server(base)
+        return {"aaa": server.aaa.saved(), "files": server.files.saved()}
+
+    def assert_no_server_secret(self, text: str):
+        from simulator_core.l3 import aaa_server, file_server
+        secrets = (*self.SERVER_SECRETS, aaa_server.password_hash("Aaa-Pass-1"),
+                   file_server.password_hash("Ftp-Pass-1"), "password_hash")
+        self.assertFalse(any(s in text for s in secrets), "a key or password hash is readable")
+
+    def test_server_keys_and_passwords_survive_encrypted(self):
+        saved = self.server_lab()
+        self.assert_no_server_secret(json.dumps(saved))
+        self.assertTrue(self.configs(self.base)["srv1"] == saved["srv1"])     # no change, same text
+        before = self.bare(self.base)
+        self.assertEqual(before["aaa"]["clients"][0]["key"], "Shared-Key-9")
+
+        base = self.restart(saved)
+        self.assertEqual(self.created["config_errors"], {})
+        self.assertTrue(self.bare(base) == before)
+        self.assert_no_server_secret(self.client.get(f"{base}/configs/").content.decode())
+
+    def test_server_labs_saved_in_the_open_still_load(self):
+        saved = self.server_lab()
+        before = self.bare(self.base)
+        saved["srv1"]["services"].update(before)
+        base = self.restart(saved)
+        self.assertEqual(self.created["config_errors"], {})
+        self.assertTrue(self.bare(base) == before)
+        self.assert_no_server_secret(self.client.get(f"{base}/configs/").content.decode())
+
+    def test_unreadable_server_entries_are_left_out(self):
+        saved = self.server_lab()
+        with self.settings(SECRET_KEY="another-key"):
+            base = self.restart(saved)
+        errors = self.created["config_errors"]["srv1"]
+        for text in ("aaa client 10.0.0.1: its saved key can't be read, enter the key again",
+                     "aaa user ann: its saved password can't be read", "ftp account ann: its saved password"):
+            self.assertTrue(any(text in e for e in errors), (text, errors))
+        left = self.bare(base)
+        self.assertEqual((left["aaa"]["clients"], left["aaa"]["users"], left["files"]["accounts"]), ([], [], []))
+        self.assertTrue(left["aaa"]["tacacs"] and left["files"]["ftp"])
+        # An FTP account's password doesn't open an AAA user's account of the same name.
+        moved = json.loads(json.dumps(saved))
+        services = moved["srv1"]["services"]
+        services["aaa"]["users"][0]["sealed"] = services["files"]["accounts"][0]["sealed"]
+        self.restart(moved)
+        self.assertEqual(len(self.created["config_errors"]["srv1"]), 1)
+
+    def test_command_encrypts_labs_saved_earlier(self):
+        saved = self.server_lab()
+        sealed = {"nodes": [{"id": "srv1", "data": {"hostname": "SRV1", "config": saved["srv1"]}},
+                            {"id": "note", "data": None}], "edges": []}
+        old = json.loads(json.dumps(sealed))
+        old["nodes"][0]["data"]["config"]["services"].update(self.bare(self.base))
+        user = User.objects.get()
+        lab = Lab.objects.create(owner=user, name="Old", topology=old)
+        then = timezone.now() - timedelta(days=30)
+        Lab.objects.filter(pk=lab.pk).update(updated_at=then)
+        empty = Lab.objects.create(owner=user, name="Empty", topology=[])
+        course = Course.objects.create(name="C", instructor=user)
+        task = Assignment.objects.create(course=course, title="A", starter_topology=old)
+
+        def run(*args) -> str:
+            out = StringIO()
+            call_command("encrypt_saved_keys", *args, stdout=out)
+            return out.getvalue()
+
+        self.assertEqual(run("--dry-run"), "1 labs would be encrypted.\n1 assignments would be encrypted.\n")
+        lab.refresh_from_db()
+        self.assertTrue(lab.topology == old)
+        self.assertEqual(run(), "1 labs encrypted.\n1 assignments encrypted.\n")
+        for row in (lab, task, empty):
+            row.refresh_from_db()
+        self.assertTrue(lab.topology == sealed and task.starter_topology == sealed)
+        self.assertEqual((lab.updated_at, empty.topology), (then, []))
+        self.assertEqual(run(), "0 labs encrypted.\n0 assignments encrypted.\n")
 
     def test_bad_saved_lines_are_reported(self):
         base = self.start(topology({"r1": {"startup_config": "hostname OK\nfrobnicate\n"}}))
