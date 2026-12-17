@@ -2,10 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
-import { takeReturnPath } from "@/lib/return-path";
 import type { APIError } from "@/types/api";
 
 const fieldClass =
@@ -17,7 +15,6 @@ const fieldClass =
 const labelClass = "block mb-1.5 text-sm font-medium text-fg";
 
 export function LoginForm() {
-  const router = useRouter();
   const { login } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -43,7 +40,7 @@ export function LoginForm() {
     setLoading(true);
     try {
       await login(email.trim(), password);
-      router.push(takeReturnPath("/dashboard"));
+      // The auth layout sends them on from here.
     } catch (err) {
       const apiErr = err as APIError;
       setError(

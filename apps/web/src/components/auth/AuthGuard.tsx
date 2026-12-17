@@ -11,18 +11,20 @@
  * authorization on every request via JWT validation.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { rememberInviteLink } from "@/lib/return-path";
+import { rememberLink } from "@/lib/return-path";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const { isLoading, isAuthenticated } = useAuth();
   const router = useRouter();
+  const wasSignedIn = useRef(false);
 
   useEffect(() => {
+    if (isAuthenticated) wasSignedIn.current = true;
     if (!isLoading && !isAuthenticated) {
-      rememberInviteLink();
+      rememberLink(wasSignedIn.current);
       router.replace("/login");
     }
   }, [isLoading, isAuthenticated, router]);

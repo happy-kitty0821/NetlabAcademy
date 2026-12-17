@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { Markdown, MarkdownField } from "@/components/ui/Markdown";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
+import { CantOpen, CopyLinkButton } from "@/components/courses/ShareLink";
 import {
   assignmentHref, checkMyWork, deleteAssignment, dueFor, dueRelative, formatDue, formatWhen, getAssignment,
   gradeMissing, isClosed, listSubmissions, rerunChecks, resetMyLab, resetStudentLab, resubmitLabel, returnSubmission,
@@ -116,18 +117,7 @@ export function AssignmentDetail() {
 
   useEffect(() => { void load(); }, [load]);
 
-  if (missing) {
-    return (
-      <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
-        <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-overlay text-fg-subtle">
-          <ClipboardList size={20} aria-hidden="true" />
-        </span>
-        <p className="text-sm font-medium text-fg">Assignment not found</p>
-        <p className="text-xs text-fg-muted">It may have been deleted, or it isn&apos;t published yet.</p>
-        <Button as="a" size="sm" variant="secondary" href={`/courses/${courseId}`} data-ripple>Back to the course</Button>
-      </div>
-    );
-  }
+  if (missing) return <CantOpen what="assignment" />;
   if (loadError) {
     return (
       <div role="alert" className="mx-auto max-w-md py-16 text-center text-sm text-danger">
@@ -246,6 +236,7 @@ export function AssignmentDetail() {
                   <Send size={13} aria-hidden="true" /> Publish
                 </Button>
               )}
+              {!draft && <CopyLinkButton path={assignmentHref(courseId, assignment.id)} />}
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)} data-ripple>
                 <Pencil size={13} aria-hidden="true" /> Edit
               </Button>

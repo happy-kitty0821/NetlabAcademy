@@ -1,16 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/lib/auth-context";
-import { takeReturnPath } from "@/lib/return-path";
 import type { APIError } from "@/types/api";
 import { ArrowRight } from "lucide-react";
 
 export function RegisterForm() {
-  const router = useRouter();
   const { register } = useAuth();
   const [loading, setLoading] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -38,7 +35,7 @@ export function RegisterForm() {
     setLoading(true);
     try {
       await register(form);
-      router.push(takeReturnPath("/dashboard"));
+      // The auth layout sends them on from here.
     } catch (err) {
       const apiErr = err as APIError;
       if (apiErr?.error?.detail) {
