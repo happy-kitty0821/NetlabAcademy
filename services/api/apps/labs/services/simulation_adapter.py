@@ -843,7 +843,7 @@ def _boot_devices(session: SimulationSession) -> None:
 def get_lab_configs(session: SimulationSession) -> dict[str, Any]:
     """
     What each device keeps when the lab stops (simulator_core.startup), with
-    SNMPv3 keys encrypted (saved_keys).
+    keys and password hashes encrypted (saved_keys).
     """
     from simulator_core.startup import lab_state
     from apps.labs.services import saved_keys
