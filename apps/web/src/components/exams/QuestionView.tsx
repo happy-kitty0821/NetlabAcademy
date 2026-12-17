@@ -2,7 +2,8 @@
 
 /**
  * One question: the text, its exhibit, and the options to tick, items to
- * place or fields to fill in.
+ * place or fields to fill in.  A lab question's way into its lab is given
+ * as ``children``.
  *
  * The same component shows a question everywhere, so what an instructor
  * previews is what a student gets: answering it (``onChange``), or reading
@@ -35,7 +36,7 @@ export function Exhibit({ text }: { text: string }) {
 }
 
 export function QuestionView({
-  kind, prompt, exhibit, options, choose, targets, many, fields, answer, correct, right, explanation, disabled, onChange,
+  kind, prompt, exhibit, options, choose, targets, many, fields, answer, correct, right, explanation, disabled, onChange, children,
 }: {
   kind: QuestionKind;
   prompt: string;
@@ -56,6 +57,7 @@ export function QuestionView({
   explanation?: string;
   disabled?: boolean;
   onChange?: (answer: string[]) => void;
+  children?: React.ReactNode;
 }) {
   const name = useId();
   const multiple = kind === "multiple";
@@ -90,7 +92,8 @@ export function QuestionView({
         <TypedFields options={options} fields={fields ?? {}} answer={answer} correct={correct} right={right}
           disabled={disabled} onChange={onChange} />
       )}
-      {!placing && !typing && <fieldset className="space-y-2" disabled={disabled || !onChange}>
+      {children}
+      {!placing && !typing && kind !== "lab" && <fieldset className="space-y-2" disabled={disabled || !onChange}>
         <legend className="mb-2 text-xs font-medium text-fg-muted">
           {multiple ? `Choose ${NUMBER_WORDS[choose] ?? choose}.` : kind === "true_false" ? "True or false?" : "Choose one."}
         </legend>

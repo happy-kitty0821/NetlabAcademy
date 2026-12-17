@@ -38,7 +38,7 @@ from apps.courses.models import CourseStatus
 from apps.courses.serializers import PersonSerializer, can_manage
 from apps.courses.views import managed_course, visible_course
 
-from . import engine, kinds, notices
+from . import engine, kinds, labs, notices
 from .exam_serializers import (
     AllowanceSerializer,
     ExamQuestionsInput,
@@ -57,7 +57,12 @@ from .models import (
     ExamStatus,
     Feedback,
     Question,
+    QuestionKind,
 )
+
+# How long one page may spend on grading labs the server closed at their
+# deadline; what is left over is graded by the next ones.
+GRADING_SECONDS = 4
 from .question_serializers import usable_questions
 
 
@@ -86,6 +91,7 @@ def attempts_by_student(exams, students=None) -> dict:
     if students is not None:
         qs = qs.filter(student__in=students)
     engine.close_overdue(qs)
+    labs.grade_pending(qs, budget=GRADING_SECONDS)
     out = defaultdict(list)
     for a in qs.order_by("number"):
         out[(a.exam_id, a.student_id)].append(a)
@@ -322,7 +328,7 @@ def _question_stats(exam: Exam, counting_ids: list) -> tuple[list[dict], list[di
     tried ten times doesn't weigh ten times.
     """
     items = list(AttemptItem.objects.filter(attempt__in=counting_ids)
-                 .select_related("exam_question__question"))
+                 .select_related("exam_question__question", "lab").defer("lab__topology"))
     by_question = defaultdict(list)
     for item in items:
         by_question[item.exam_question_id].append(item)
@@ -330,7 +336,9 @@ def _question_stats(exam: Exam, counting_ids: list) -> tuple[list[dict], list[di
     for eq in exam.exam_questions.select_related("question", "version"):
         asked = by_question[eq.pk]
         picks, parts = {}, []
-        if eq.version.kind in kinds.PAIR_KINDS:
+        if eq.version.kind == QuestionKind.LAB:
+            parts = labs.stats(eq.version, asked)
+        elif eq.version.kind in kinds.PAIR_KINDS:
             parts = kinds.stats(eq.version, asked)
         else:
             picks = {o["id"]: 0 for o in eq.version.options}

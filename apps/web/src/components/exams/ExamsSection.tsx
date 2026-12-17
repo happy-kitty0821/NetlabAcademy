@@ -140,6 +140,7 @@ export function ExamState({ exam }: { exam: Exam }) {
     const tone = scoreTone(mine.percent);
     return <span className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold tabular-nums ${tone.bg} ${tone.text}`}>{mine.percent}%</span>;
   }
+  if (mine.attempts.some((a) => a.grading)) return <span className={chip + "border-line bg-overlay text-fg-muted"}>Being graded</span>;
   if (mine.state === "upcoming") return <span className={chip + "border-line bg-overlay text-fg-muted"}>Not open yet</span>;
   if (mine.state === "closed") return <span className={chip + "border-danger/25 bg-danger/10 text-danger"}>Missed</span>;
   return <span className={chip + "border-ok/25 bg-ok/10 text-ok"}>Open</span>;

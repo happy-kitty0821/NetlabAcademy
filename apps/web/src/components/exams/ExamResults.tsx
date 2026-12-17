@@ -244,7 +244,7 @@ function StudentRow({ exam, row: r, onAllow }: { exam: Exam; row: StudentResult;
             <li key={t.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-fg-muted">
               {t.status === "submitted" ? (
                 <Link href={attemptHref(exam.course_id, exam.id, t.id)} className="font-medium text-accent hover:underline">
-                  Attempt {t.number}: {t.percent}%
+                  Attempt {t.number}: {t.grading ? "being graded" : `${t.percent}%`}
                 </Link>
               ) : <span className="font-medium text-fg">Attempt {t.number}: started {formatWhen(t.started_at)}</span>}
               {t.id === r.counting_id && r.attempts.length > 1 && <span className="text-ok">counts</span>}
@@ -315,7 +315,7 @@ function QuestionRow({ question: q, onExclude }: { question: QuestionResult; onE
   );
 }
 
-/** Drag and drop and typed answers: how many had each part right, and what the others gave. */
+/** Drag and drop, typed answers and labs (by check): how many had each part right, and what the others gave. */
 function Parts({ question: q }: { question: QuestionResult }) {
   return (
     <ul className="space-y-2.5">

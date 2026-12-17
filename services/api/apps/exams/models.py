@@ -10,6 +10,8 @@ The question bank, and the exams courses set from it.
     ExamAllowance     one student's extra time, attempts or later closing
     ExamAttempt       one student's go at an exam
     AttemptItem       one question of an attempt, as it was shown, and the answer
+    QuestionLab       the lab a lab question starts from
+    AttemptLab        one student's lab for such a question, and its check results
 
 Editing a question saves a new ``QuestionVersion``.  Exams and attempts point
 at the version they were set with, so an edit never changes an exam that is
@@ -35,6 +37,8 @@ class QuestionKind(models.TextChoices):
     ORDER = "order", "Put in order"
     BLANK = "blank", "Fill in the blank"
     SUBNET = "subnet", "Subnetting problem"
+    # A lab to configure or repair, graded by automatic checks (apps.exams.labs).
+    LAB = "lab", "Lab"
 
 
 class QuestionStatus(models.TextChoices):
@@ -88,6 +92,18 @@ class Question(models.Model):
         return self.current.prompt[:60] if self.current else str(self.pk)
 
 
+class QuestionLab(models.Model):
+    """
+    The lab a lab question starts from: a copy of the author's lab, so later
+    changes to that one don't reach the question.  Versions with the same
+    starting lab share the row; it is a table of its own because a canvas is
+    far bigger than the rest of a question, which is read all the time.
+    """
+
+    topology = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class QuestionVersion(models.Model):
     """
     What a question asks.  Rows are only ever added.
@@ -98,6 +114,10 @@ class QuestionVersion(models.Model):
 
     For the kinds in ``apps.exams.kinds`` the options are items or fields to
     fill in, and ``config`` has the rest (the targets, the fields' types).
+
+    A lab question has no options; ``config`` has its automatic checks, the lab
+    it was made from (id and name) and the devices in it, ``starting_lab`` the
+    lab itself.
     """
 
     question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name="versions")
@@ -109,6 +129,8 @@ class QuestionVersion(models.Model):
     options = models.JSONField()
     answer = models.JSONField()
     config = models.JSONField(default=dict, blank=True)
+    starting_lab = models.ForeignKey(
+        QuestionLab, on_delete=models.PROTECT, null=True, blank=True, related_name="versions")
     explanation = models.TextField(blank=True, default="")
     # Off for options that only make sense in order ("All of the above").
     shuffle = models.BooleanField(default=True)
@@ -304,3 +326,22 @@ class AttemptItem(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["attempt", "position"], name="unique_attempt_position"),
         ]
+
+
+class AttemptLab(models.Model):
+    """
+    A student's lab for a lab question.  It isn't one of their labs
+    (``labs.Lab``): it can only be reached through the attempt, so it is never
+    listed, copied or shared, and stops changing when the attempt does.
+    """
+
+    item = models.OneToOneField(AttemptItem, on_delete=models.CASCADE, related_name="lab")
+    topology = models.JSONField()
+    opened_at = models.DateTimeField(auto_now_add=True)
+    saved_at = models.DateTimeField(null=True, blank=True)
+    # What the automatic checks found on the saved lab:
+    # [{"id", "passed", "earned", "detail"}], and why it couldn't start, if it couldn't.
+    results = models.JSONField(default=list, blank=True)
+    error = models.TextField(blank=True, default="")
+    # Set while the checks run, so two requests don't both run them.
+    grading_since = models.DateTimeField(null=True, blank=True)

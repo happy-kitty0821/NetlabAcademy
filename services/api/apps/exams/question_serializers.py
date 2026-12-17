@@ -14,12 +14,13 @@ from rest_framework import serializers
 from apps.accounts.models import Role
 from apps.courses.serializers import PersonSerializer
 
-from . import kinds
+from . import kinds, labs
 from .blueprints import TRACK_IDS, is_domain
 from .models import Question, QuestionKind, QuestionStatus, QuestionVersion
 
 MIN_OPTIONS, MAX_OPTIONS = 2, 10
-CONTENT_FIELDS = ("kind", "prompt", "exhibit", "options", "answer", "config", "explanation", "shuffle")
+CONTENT_FIELDS = ("kind", "prompt", "exhibit", "options", "answer", "config", "starting_lab",
+                  "explanation", "shuffle")
 
 
 def can_edit(user, question: Question) -> bool:
@@ -97,9 +98,11 @@ def clean_options(kind: str, options: list[dict], known: set[str]) -> tuple[list
 
 def version_data(version: QuestionVersion) -> dict:
     """A version with its answers marked (for instructors)."""
-    extra = {"targets": [], "subnet": None, "sample": None}
+    extra = {"targets": [], "subnet": None, "sample": None, "lab": None, "checks": []}
     if version.kind in kinds.PAIR_KINDS:
         extra.update(kinds.author_data(version))
+    elif version.kind == QuestionKind.LAB:
+        extra.update(labs.author_data(version))
     return {
         "version": version.number,
         "kind": version.kind,
@@ -123,6 +126,10 @@ class QuestionSerializer(serializers.ModelSerializer):
     options = OptionSerializer(many=True, write_only=True, required=False)
     targets = TargetSerializer(many=True, write_only=True, required=False)
     subnet = SubnetSerializer(write_only=True, required=False, allow_null=True)
+    # Lab questions: the lab to start from (the question keeps a copy; sending
+    # it again takes the lab as it is now) and the checks (courses.checks).
+    lab_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
+    checks = serializers.JSONField(write_only=True, required=False)
     explanation = serializers.CharField(
         max_length=5000, allow_blank=True, required=False, write_only=True)
     shuffle = serializers.BooleanField(required=False, write_only=True)
@@ -135,8 +142,8 @@ class QuestionSerializer(serializers.ModelSerializer):
         model = Question
         fields = [
             "id", "author", "status", "shared", "track", "domain", "topic", "difficulty",
-            "kind", "prompt", "exhibit", "options", "targets", "subnet", "explanation", "shuffle",
-            "can_edit", "exam_count", "created_at", "updated_at",
+            "kind", "prompt", "exhibit", "options", "targets", "subnet", "lab_id", "checks",
+            "explanation", "shuffle", "can_edit", "exam_count", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
@@ -151,6 +158,11 @@ class QuestionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Choose one of the listed certifications.")
         return track
 
+    def validate_checks(self, checks):
+        if not isinstance(checks, list):
+            raise serializers.ValidationError("Checks must be a list.")
+        return checks
+
     def validate_topic(self, topic):
         return " ".join(topic.split())
 
@@ -164,18 +176,24 @@ class QuestionSerializer(serializers.ModelSerializer):
 
         current = self.instance.current if self.instance else None
         targets, subnet = data.pop("targets", None), data.pop("subnet", None)
-        if (current is None or targets is not None or subnet is not None
+        lab_id, checks = data.pop("lab_id", None), data.pop("checks", None)
+        if (current is None or any(v is not None for v in (targets, subnet, lab_id, checks))
                 or any(f in data for f in CONTENT_FIELDS)):
             kind = data.get("kind") or current.kind
             options = data.pop("options", None)
-            if options is None and current is None and kind != QuestionKind.SUBNET:
+            if options is None and current is None and kind not in (QuestionKind.SUBNET, QuestionKind.LAB):
                 raise serializers.ValidationError({"options": ["This field is required."]})
             before = version_data(current) if current else {"options": [], "targets": [], "subnet": None}
             options = before["options"] if options is None else options
             known = {o["id"] for o in before["options"]}
             prompt = data.pop("prompt", current.prompt if current else "")
-            config = {}
-            if kind in kinds.PAIR_KINDS:
+            config, start = {}, None
+            if kind == QuestionKind.LAB:
+                made = labs.content(
+                    self.context["request"].user,
+                    current if current and current.kind == QuestionKind.LAB else None, lab_id, checks)
+                stored, answer, config, start = [], [], made["config"], made["starting_lab"]
+            elif kind in kinds.PAIR_KINDS:
                 made = kinds.content(
                     kind, prompt, options, before["targets"] if targets is None else targets,
                     subnet or before["subnet"] or {}, known, {t["id"] for t in before["targets"]})
@@ -186,6 +204,7 @@ class QuestionSerializer(serializers.ModelSerializer):
                 "kind": kind,
                 "prompt": prompt,
                 "config": config,
+                "starting_lab": start,
                 "exhibit": data.pop("exhibit", current.exhibit if current else "").strip("\r\n").rstrip(),
                 "options": stored,
                 "answer": answer,
@@ -220,6 +239,8 @@ def save_version(question: Question, content: dict, user) -> None:
     current = question.current
     if current is not None and all(getattr(current, f) == content[f] for f in CONTENT_FIELDS):
         return
+    if content["starting_lab"] is not None and content["starting_lab"].pk is None:
+        content["starting_lab"].save()
     last = question.versions.order_by("-number").values_list("number", flat=True).first() or 0
     question.current = QuestionVersion.objects.create(
         question=question, number=last + 1, created_by=user, **content)

@@ -8,6 +8,9 @@ Taking an exam, and looking at an attempt afterwards.
                                                  its result once it is submitted
     PATCH attempts/<id>/items/<position>/        save an answer or a flag
     POST  attempts/<id>/items/<position>/check/  see if it's right (feedback after each question)
+    POST  attempts/<id>/items/<position>/lab/    open a lab question's lab, or start it over
+    GET   attempts/<id>/items/<position>/lab/    the student's lab, for the workspace
+    PUT   attempts/<id>/items/<position>/lab/    save it, while the question is open
     POST  attempts/<id>/next/                    one-way exams: leave the question for good
     POST  attempts/<id>/submit/                  hand it in
     POST  attempts/<id>/left/                    the student left the page
@@ -16,7 +19,9 @@ Correct answers and explanations are only put in a response once the exam's
 feedback setting allows it.  A student only ever reaches their own attempts;
 the course's managers can read anyone's finished ones.
 
-In a one-way exam the student only ever gets the question they are at.
+In a one-way exam the student only ever gets the question they are at, and
+the lab of that one.  A lab's checks are answers: they are never sent before
+the exam shows its answers.
 """
 
 from __future__ import annotations
@@ -36,11 +41,14 @@ from rest_framework.views import APIView
 from apps.courses.models import CourseStatus
 from apps.courses.serializers import PersonSerializer, can_manage
 
-from . import engine, kinds, notices
+from . import engine, kinds, labs, notices
 from .blueprints import domain_name
 from .exam_serializers import attempt_summary
 from .exam_views import visible_exam
-from .models import AttemptStatus, ExamAttempt, ExamStatus, Feedback, QuestionKind
+from .models import AttemptItem, AttemptStatus, ExamAttempt, ExamStatus, Feedback, QuestionKind
+
+# How long handing in may take to grade the attempt's labs; the page asks again for the rest.
+GRADING_SECONDS = 20
 
 
 def _item_data(item, *, reveal: bool) -> dict:
@@ -55,7 +63,7 @@ def _item_data(item, *, reveal: bool) -> dict:
         "options": [{"id": oid, "text": texts[oid]} for oid in item.option_order],
         "choose": (kinds.parts(version) if version.kind in kinds.PAIR_KINDS
                    else len(version.answer) if version.kind == QuestionKind.MULTIPLE else 1),
-        "targets": [], "many": False, "fields": {},
+        "targets": [], "many": False, "fields": {}, "lab": None,
         **kinds.shape(version),
         "points": eq.points,
         "answer": item.answer,
@@ -63,6 +71,9 @@ def _item_data(item, *, reveal: bool) -> dict:
         "checked": item.checked_at is not None,
         "result": None,
     }
+    lab = getattr(item, "lab", None)
+    if version.kind == QuestionKind.LAB:
+        data["lab"] = {"opened": lab is not None, "saved_at": lab.saved_at if lab else None}
     if reveal:
         data["result"] = {
             "correct": version.answer,
@@ -73,7 +84,13 @@ def _item_data(item, *, reveal: bool) -> dict:
             "topic": engine.topic_label(eq.question),
             "domain": domain_name(eq.question.track, eq.question.domain),
             "excluded": eq.excluded,
+            # Lab questions: each check and how it went, and why the lab didn't start.
+            "checks": [], "lab_error": "",
         }
+        if version.kind == QuestionKind.LAB:
+            data["result"].update(
+                checks=labs.check_rows(version, lab.results if lab else []),
+                lab_error=lab.error if lab else "")
         if version.kind in kinds.PAIR_KINDS:
             data["result"].update(
                 correct=kinds.right_answer(version, item.params),
@@ -86,7 +103,7 @@ def _attempt_data(request, attempt: ExamAttempt) -> dict:
     manager = can_manage(request.user, exam.course)
     done = attempt.status == AttemptStatus.SUBMITTED
     released = done and (manager or engine.answers_released(exam, now))
-    items = list(attempt.items.select_related("exam_question__version", "exam_question__question"))
+    items = list(_items(attempt))
     data = {
         **attempt_summary(exam, attempt),
         "exam": {
@@ -118,6 +135,17 @@ def _attempt_data(request, attempt: ExamAttempt) -> dict:
         data["topics"] = engine.by_topic(items)
         data["domains"] = engine.by_domain(exam.blueprint, items)
     return data
+
+
+def _items(attempt):
+    return attempt.items.select_related(
+        "exam_question__version", "exam_question__question", "lab").defer("lab__topology")
+
+
+def _grade_labs(attempt: ExamAttempt, budget: float | None = GRADING_SECONDS) -> None:
+    """Grade the labs of an attempt just handed in; outside any transaction."""
+    labs.grade_pending(ExamAttempt.objects.filter(pk=attempt.pk), budget)
+    attempt.refresh_from_db(fields=["earned", "possible", "percent"])
 
 
 def _attempts():
@@ -164,10 +192,13 @@ class AttemptView(APIView):
         attempt = readable_attempt(request.user, attempt_id)
         engine.close_overdue(ExamAttempt.objects.filter(pk=attempt.pk))
         attempt = readable_attempt(request.user, attempt_id)
+        _grade_labs(attempt)
         if attempt.status == AttemptStatus.IN_PROGRESS:
             if attempt.student_id != request.user.pk:
                 raise ValidationError({"detail": ["The student is still taking this exam."]})
-            ExamAttempt.objects.filter(pk=attempt.pk).update(times_opened=F("times_opened") + 1)
+            # Coming back from a question's lab isn't opening the exam again.
+            if request.query_params.get("from") != "lab":
+                ExamAttempt.objects.filter(pk=attempt.pk).update(times_opened=F("times_opened") + 1)
         return Response(_attempt_data(request, attempt))
 
 
@@ -186,11 +217,12 @@ def open_item(attempt: ExamAttempt, position: int):
     if attempt.exam.one_way and position != attempt.position:
         raise ValidationError({"detail": ["You have left this question, and this exam doesn't go back."]
                                if position < attempt.position else ["You haven't reached this question yet."]})
-    return get_object_or_404(
-        attempt.items.select_related("exam_question__version", "exam_question__question"), position=position)
+    return get_object_or_404(_items(attempt), position=position)
 
 
 def save_answer(item, answer) -> None:
+    if item.exam_question.version.kind == QuestionKind.LAB:
+        return      # its answer is the lab, which the workspace saves
     if item.checked_at is not None:
         raise ValidationError({"answer": ["You have checked this answer, so it can't change."]})
     item.answer = engine.clean_answer(item.exam_question.version, answer)
@@ -223,14 +255,112 @@ class AttemptCheckView(APIView):
                 raise ValidationError(
                     {"detail": ["This exam doesn't show answers while you take it."]})
             item = open_item(attempt, position)
+            lab_question = item.exam_question.version.kind == QuestionKind.LAB
             if not item.answer:
-                raise ValidationError({"detail": ["Choose an answer first."]})
-            if item.checked_at is None:
+                raise ValidationError({"detail": [
+                    "Open the lab first." if lab_question else "Choose an answer first."]})
+            if item.checked_at is None and lab_question:
+                # From here on the lab can't change, so the checks can run below.
+                item.checked_at = timezone.now()
+                item.save(update_fields=["checked_at"])
+            elif item.checked_at is None:
                 item.checked_at = timezone.now()
                 item.credit = engine.credit_for(
                     item.exam_question.version, item.answer, attempt.exam.partial_credit, item.params)
                 item.save(update_fields=["checked_at", "credit"])
+        if lab_question and item.credit is None:
+            if not labs.grade_item(item):
+                raise ValidationError({"detail": ["The checks are still running. Try again in a moment."]})
+            item = _items(attempt).get(pk=item.pk)
         return Response(_item_data(item, reveal=True))
+
+
+class LabInput(serializers.Serializer):
+    start_over = serializers.BooleanField(default=False)
+
+
+class AttemptLabView(APIView):
+    """
+    A lab question's lab.  While the question is open only its student reaches
+    it; afterwards whoever may see the attempt's answers can look at it, and
+    nobody can change it.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _data(self, request, attempt, item, *, editable: bool) -> Response:
+        version = item.exam_question.version
+        now = timezone.now()
+        return Response({
+            "attempt_id": str(attempt.pk),
+            "position": item.position,
+            "exam_id": str(attempt.exam_id),
+            "exam_title": attempt.exam.title,
+            "course_id": str(attempt.exam.course_id),
+            "question_count": attempt.items.count(),
+            "one_way": attempt.exam.one_way,
+            "student": PersonSerializer(attempt.student).data,
+            "is_mine": attempt.student_id == request.user.pk,
+            "editable": editable,
+            "seconds_left": (max(0, ceil((attempt.deadline - now).total_seconds()))
+                             if attempt.deadline and editable else None),
+            "prompt": version.prompt,
+            "exhibit": version.exhibit,
+            "saved_at": item.lab.saved_at,
+            "topology": item.lab.topology,
+            # The devices it started with, so the workspace can warn before one
+            # is deleted: the checks find devices by these ids.
+            "starter_devices": version.config["devices"] if editable else [],
+        })
+
+    def _lab_item(self, attempt, position):
+        item = open_item(attempt, position)
+        if item.exam_question.version.kind != QuestionKind.LAB:
+            raise NotFound("This question has no lab.")
+        return item
+
+    def post(self, request, attempt_id, position):
+        data = LabInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        with transaction.atomic():
+            attempt = open_attempt(request.user, attempt_id)
+            item = self._lab_item(attempt, position)
+            if item.checked_at is not None:
+                raise ValidationError({"detail": ["You have checked this lab, so it can't change."]})
+            item.lab = labs.open_lab(item, data.validated_data["start_over"])
+        return self._data(request, attempt, item, editable=True)
+
+    def get(self, request, attempt_id, position):
+        attempt = readable_attempt(request.user, attempt_id)
+        if attempt.status == AttemptStatus.IN_PROGRESS and attempt.student_id == request.user.pk:
+            engine.close_overdue(ExamAttempt.objects.filter(pk=attempt.pk))
+            attempt = readable_attempt(request.user, attempt_id)
+        item = get_object_or_404(
+            AttemptItem.objects.select_related("exam_question__version", "lab"),
+            attempt=attempt, position=position, lab__isnull=False)
+        if attempt.status == AttemptStatus.IN_PROGRESS:
+            if attempt.student_id != request.user.pk:
+                raise ValidationError({"detail": ["The student is still taking this exam."]})
+            open_item(attempt, position)
+            return self._data(request, attempt, item, editable=item.checked_at is None)
+        if not (can_manage(request.user, attempt.exam.course)
+                or engine.answers_released(attempt.exam, timezone.now())):
+            raise PermissionDenied("This exam doesn't show its labs afterwards.")
+        return self._data(request, attempt, item, editable=False)
+
+    def put(self, request, attempt_id, position):
+        topology = labs.clean_canvas(request.data.get("topology"))
+        now = timezone.now()
+        with transaction.atomic():
+            attempt = open_attempt(request.user, attempt_id)
+            item = self._lab_item(attempt, position)
+            if item.checked_at is not None:
+                raise ValidationError({"detail": ["You have checked this lab, so it can't change."]})
+            if not hasattr(item, "lab"):
+                raise ValidationError({"detail": ["Open the lab first."]})
+            item.lab.topology, item.lab.saved_at = topology, now
+            item.lab.save(update_fields=["topology", "saved_at"])
+        return Response({"saved_at": now})
 
 
 class NextInput(serializers.Serializer):
@@ -269,6 +399,7 @@ class AttemptNextView(APIView):
                     submitted = True
         if submitted:
             notices.exam_submitted(attempt)
+            _grade_labs(attempt)
         return Response(_attempt_data(request, attempt))
 
 
@@ -290,6 +421,7 @@ class AttemptSubmitView(APIView):
                 submitted = True
         if submitted:
             notices.exam_submitted(attempt)
+        _grade_labs(attempt)
         return Response(_attempt_data(request, attempt))
 
 
@@ -301,3 +433,26 @@ class AttemptLeftView(APIView):
             pk=attempt_id, student=request.user, status=AttemptStatus.IN_PROGRESS,
         ).update(times_left=F("times_left") + 1)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RunningConfigsView(APIView):
+    """
+    GET /api/v1/labs/simulations/<session>/running-configs/
+
+    Like ``configs/``, but as if every router and switch had been told ``write
+    memory`` first (which nothing in the lab notices).  The workspace saves an
+    exam's lab with it.  Under the lab simulations path so the request reaches
+    the lab worker that runs the lab.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, session_id):
+        from apps.labs.views import _session_or_404
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
+        try:
+            return Response(labs.running_configs(session))
+        except RuntimeError:    # the lab kept changing while it was copied
+            raise ValidationError({"detail": ["The lab is busy. Try again in a moment."]}) from None

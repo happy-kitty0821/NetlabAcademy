@@ -28,6 +28,8 @@ def attempt_summary(exam: Exam, attempt) -> dict:
         "deadline": attempt.deadline,
         "submitted_at": attempt.submitted_at,
         "timed_out": attempt.timed_out,
+        # A lab's checks haven't run yet, so the score isn't known.
+        "grading": engine.being_graded(attempt),
         "earned": attempt.earned,
         "possible": attempt.possible,
         "percent": attempt.percent,
