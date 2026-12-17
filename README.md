@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-111.4k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-112.8k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -257,9 +257,9 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 374 | 80,730 | 13,974 | 14,691 | `██████████████░░░░░░` 72.4% |
-| TSX | 129 | 24,489 | 1,300 | 1,957 | `████░░░░░░░░░░░░░░░░` 22.0% |
-| TypeScript | 28 | 3,825 | 762 | 551 | `█░░░░░░░░░░░░░░░░░░░` 3.4% |
+| Python | 376 | 81,385 | 14,104 | 14,831 | `██████████████░░░░░░` 72.2% |
+| TSX | 133 | 24,960 | 1,353 | 1,985 | `████░░░░░░░░░░░░░░░░` 22.1% |
+| TypeScript | 29 | 4,024 | 796 | 584 | `█░░░░░░░░░░░░░░░░░░░` 3.6% |
 | Markdown | 5 | 1,083 | 0 | 311 | `░░░░░░░░░░░░░░░░░░░░` 1.0% |
 | JSON | 3 | 749 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.7% |
 | CSS | 2 | 411 | 60 | 68 | `░░░░░░░░░░░░░░░░░░░░` 0.4% |
@@ -268,7 +268,7 @@ locally.
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **553** | **111,433** | **16,099** | **17,597** | |
+| **Total** | **560** | **112,758** | **16,316** | **17,798** | |
 <sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-17.</sub>
 <!-- LOC:END -->
 
