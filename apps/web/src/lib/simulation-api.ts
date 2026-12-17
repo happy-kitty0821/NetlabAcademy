@@ -141,6 +141,21 @@ export async function getSimulation(sessionId: string): Promise<SimulationSessio
   return apiFetch<SimulationSession>(`/labs/simulations/${sessionId}/`);
 }
 
+/** Where a tab remembers its running lab, so a reload finds it still running instead of showing it stopped. */
+export const RUNNING_KEY = "netlab_running_session";
+export const examRunningKey = (attemptId: string, position: number) => `${RUNNING_KEY}:${attemptId}:${position}`;
+
+export function loadRunningSession(key: string): string | null {
+  try { return sessionStorage.getItem(key); } catch { return null; }
+}
+
+export function storeRunningSession(key: string, id: string | null) {
+  try {
+    if (id) sessionStorage.setItem(key, id);
+    else sessionStorage.removeItem(key);
+  } catch { /* storage unavailable */ }
+}
+
 export async function deleteSimulation(sessionId: string): Promise<void> {
   await apiFetch<void>(`/labs/simulations/${sessionId}/`, {
     method: "DELETE",
@@ -930,6 +945,11 @@ export interface DeviceKeptState extends DeviceSavedState {
 
 export async function getLabConfigs(sessionId: string): Promise<{ devices: Record<string, DeviceKeptState> }> {
   return apiFetch(`/labs/simulations/${sessionId}/configs/`);
+}
+
+/** The same, as if "write memory" had just been typed on every router and switch. */
+export async function getRunningConfigs(sessionId: string): Promise<{ devices: Record<string, DeviceKeptState> }> {
+  return apiFetch(`/labs/simulations/${sessionId}/running-configs/`);
 }
 
 // ── Editing a running device ──────────────────────────────────────────────────

@@ -7,12 +7,14 @@
  */
 
 import { apiFetch } from "./api";
+import type { AssignmentCheck, CheckSuggestions, StarterDevice } from "./assignments-api";
 import type { CoursePerson } from "./courses-api";
+import type { LabTopology } from "./lab-api";
 import type { PaginatedResponse } from "@/types/api";
 
 // ── Question bank ────────────────────────────────────────────────────────────
 
-export type QuestionKind = "single" | "multiple" | "true_false" | "match" | "order" | "blank" | "subnet";
+export type QuestionKind = "single" | "multiple" | "true_false" | "match" | "order" | "blank" | "subnet" | "lab";
 export type QuestionStatus = "draft" | "published" | "archived";
 export type Difficulty = "easy" | "medium" | "hard";
 
@@ -24,6 +26,7 @@ export const KIND_LABEL: Record<QuestionKind, string> = {
   order: "Put in order",
   blank: "Fill in the blank",
   subnet: "Subnetting problem",
+  lab: "Lab",
 };
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = { easy: "Easy", medium: "Medium", hard: "Hard" };
 
@@ -61,6 +64,8 @@ export const SUBNET_LABEL: Record<SubnetAsk, string> = {
   wildcard: "Wildcard mask",
 };
 
+export interface QuestionLab { id: string; name: string; devices: StarterDevice[] }
+
 /** What a question asks, with its answers: instructors only. */
 export interface QuestionContent {
   kind: QuestionKind;
@@ -72,6 +77,10 @@ export interface QuestionContent {
   targets: { id?: string; text: string }[];
   /** Subnetting problems: what to work out, for prefixes from min to max. */
   subnet: { ask: SubnetAsk[]; min: number; max: number } | null;
+  /** Lab questions: the lab they start from (the question has its own copy) ... */
+  lab: QuestionLab | null;
+  /** ... and the automatic checks that grade the student's. */
+  checks: AssignmentCheck[];
   explanation: string;
   /** False keeps the options in the order they were written. */
   shuffle: boolean;
@@ -101,7 +110,12 @@ export interface Question extends QuestionContent, QuestionTags {
   updated_at: string;
 }
 
-export type QuestionInput = QuestionContent & QuestionTags & { status: QuestionStatus; shared: boolean };
+export type QuestionInput = QuestionContent & QuestionTags & {
+  status: QuestionStatus;
+  shared: boolean;
+  /** Lab questions: take this lab, as it is now, as the starting lab. */
+  lab_id?: string | null;
+};
 
 export interface QuestionFilters {
   search?: string;
@@ -151,6 +165,26 @@ export function duplicateQuestion(id: string): Promise<Question> {
   return apiFetch(`/exams/questions/${id}/duplicate/`, { method: "POST" });
 }
 
+/** A lab a question could start from, and the devices its checks can name. */
+export function getQuestionLab(labId: string): Promise<QuestionLab> {
+  return apiFetch(`/exams/questions/lab-devices/${labId}/`);
+}
+
+/** The starting lab of a question being written: one just chosen, or the saved question's. */
+export type StartingLab = { lab_id: string } | { question_id: string };
+
+/** Looks the checks over (and gives new ones an id) without saving them. */
+export function cleanChecks(start: StartingLab, checks: AssignmentCheck[]): Promise<{ checks: AssignmentCheck[] }> {
+  return apiFetch("/exams/questions/clean-checks/", { method: "POST", body: JSON.stringify({ ...start, checks }) });
+}
+
+/** Checks a finished lab passes and the starting lab doesn't.  Takes a few seconds: both are started. */
+export function suggestQuestionChecks(start: StartingLab, checks: AssignmentCheck[], solutionId: string): Promise<CheckSuggestions> {
+  return apiFetch("/exams/questions/suggest-checks/", {
+    method: "POST", body: JSON.stringify({ ...start, checks, solution_id: solutionId }),
+  });
+}
+
 export type BulkAction = "publish" | "draft" | "archive" | "share" | "unshare" | "delete";
 
 export function bulkQuestions(ids: string[], action: BulkAction): Promise<{ updated: number; skipped: number }> {
@@ -194,6 +228,8 @@ export interface AttemptSummary {
   submitted_at: string | null;
   /** The server closed it when the time ran out. */
   timed_out: boolean;
+  /** Handed in, but the checks on a lab in it haven't finished: no score yet. */
+  grading: boolean;
   earned: number | null;
   possible: number | null;
   percent: number | null;
@@ -381,6 +417,21 @@ export function removeAllowance(examId: string, studentId: string): Promise<void
 
 // ── Taking an exam ───────────────────────────────────────────────────────────
 
+export interface LabCheckResult {
+  id: string;
+  label: string;
+  points: number;
+  hint?: string;
+  group?: string;
+  /** Every check of the group must pass for any of its points. */
+  group_all?: boolean;
+  passed: boolean;
+  earned: number;
+  detail: string;
+  /** Another check of its all-or-nothing group failed. */
+  group_failed: boolean;
+}
+
 export interface AttemptItem {
   position: number;
   kind: QuestionKind;
@@ -393,6 +444,8 @@ export interface AttemptItem {
   targets: { id: string; text: string }[];
   many: boolean;
   fields: Record<string, AnswerField>;
+  /** Lab questions only. */
+  lab: { opened: boolean; saved_at: string | null } | null;
   points: number;
   /** Option ids, or "item>target" and "field>typed text". */
   answer: string[];
@@ -409,6 +462,9 @@ export interface AttemptItem {
     topic: string;
     domain: string;
     excluded: boolean;
+    /** Lab questions: how each check went, and why the lab didn't start, if it didn't. */
+    checks: LabCheckResult[];
+    lab_error: string;
   } | null;
 }
 
@@ -441,8 +497,45 @@ export function startExam(id: string): Promise<{ id: string }> {
   return apiFetch(`/exams/${id}/start/`, { method: "POST" });
 }
 
-export function getAttempt(id: string): Promise<Attempt> {
-  return apiFetch(`/exams/attempts/${id}/`);
+/** ``fromLab``: coming back from a question's lab, which doesn't count as opening the exam again. */
+export function getAttempt(id: string, fromLab = false): Promise<Attempt> {
+  return apiFetch(`/exams/attempts/${id}/${fromLab ? "?from=lab" : ""}`);
+}
+
+/** The student's lab for a lab question, as the workspace needs it. */
+export interface ExamLab {
+  attempt_id: string;
+  position: number;
+  exam_id: string;
+  exam_title: string;
+  course_id: string;
+  question_count: number;
+  one_way: boolean;
+  student: CoursePerson;
+  is_mine: boolean;
+  /** False once the question is checked or the exam submitted: it can be run, not saved. */
+  editable: boolean;
+  seconds_left: number | null;
+  prompt: string;
+  exhibit: string;
+  saved_at: string | null;
+  topology: LabTopology;
+  starter_devices: StarterDevice[];
+}
+
+const examLabPath = (attemptId: string, position: number) => `/exams/attempts/${attemptId}/items/${position}/lab/`;
+
+/** Open a lab question's lab for the first time, or put the starting lab back. */
+export function openExamLab(attemptId: string, position: number, startOver = false): Promise<ExamLab> {
+  return apiFetch(examLabPath(attemptId, position), { method: "POST", body: JSON.stringify({ start_over: startOver }) });
+}
+
+export function getExamLab(attemptId: string, position: number): Promise<ExamLab> {
+  return apiFetch(examLabPath(attemptId, position));
+}
+
+export function saveExamLab(attemptId: string, position: number, topology: LabTopology): Promise<{ saved_at: string }> {
+  return apiFetch(examLabPath(attemptId, position), { method: "PUT", body: JSON.stringify({ topology }) });
 }
 
 export function saveItem(
@@ -480,6 +573,8 @@ export function reportLeft(id: string): Promise<void> {
 export const examHref = (courseId: string, examId: string) => `/courses/${courseId}/exams/${examId}`;
 export const attemptHref = (courseId: string, examId: string, attemptId: string) =>
   `${examHref(courseId, examId)}/attempts/${attemptId}`;
+export const examLabHref = (attemptId: string, position: number) =>
+  `/labs/workspace?exam=${attemptId}&question=${position}`;
 
 /** What a student would get of a question, with the right answer, for previews. */
 export function asStudent(q: Pick<QuestionContent, "kind" | "prompt" | "options" | "targets" | "subnet"> & { sample?: SubnetSample | null }) {
@@ -507,7 +602,7 @@ export function asStudent(q: Pick<QuestionContent, "kind" | "prompt" | "options"
     kind: q.kind, prompt: q.sample?.prompt ?? q.prompt, options, targets, fields,
     many: q.kind === "match" && new Set(places).size < places.length,
     correct: q.sample?.correct ?? correct,
-    choose: q.kind === "subnet" || q.kind === "blank" ? options.length : correct.length,
+    choose: q.kind === "lab" ? 1 : q.kind === "subnet" || q.kind === "blank" ? options.length : correct.length,
   };
 }
 

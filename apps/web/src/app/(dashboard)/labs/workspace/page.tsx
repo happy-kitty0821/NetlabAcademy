@@ -28,7 +28,8 @@ import { DEFAULT_DEVICE_CATALOG } from "@/lib/deviceTypes";
 import { MAJOR_EVERY, snapPoint, useWorkspacePrefs } from "@/lib/workspacePrefs";
 import { NODE_TILE } from "@/components/labs/FlowNodes";
 import {
-  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLabUpdates, getSimulation,
+  addSimulationLink, createSimulation, deleteSimulation, getLabConfigs, getLabUpdates, getRunningConfigs, getSimulation,
+  examRunningKey, loadRunningSession, RUNNING_KEY, storeRunningSession,
   readLabStream, simulationGone,
   removeSimulationLink, updateLiveDevice, addSimulationDevice, removeSimulationDevice,
 } from "@/lib/simulation-api";
@@ -38,6 +39,7 @@ import {
   type LabAssignment, type LabFolder,
 } from "@/lib/lab-api";
 import { assignmentHref, submitAssignment } from "@/lib/assignments-api";
+import { attemptHref, getExamLab, type ExamLab } from "@/lib/exams-api";
 import type {
   LabUpdates, LiveState, PortLiveState, SyslogEntry, TopologyDocument, TraceEvent,
 } from "@/lib/simulation-api";
@@ -51,6 +53,9 @@ import { LinkDialog }       from "@/components/labs/workspace/LinkDialog";
 import { LabRunningContext, LiveStateContext } from "@/components/labs/FlowNodes";
 import { SaveLabDialog }    from "@/components/labs/workspace/SaveLabDialog";
 import { AssignmentPanel }  from "@/components/labs/workspace/AssignmentPanel";
+import { ExamPanel }        from "@/components/labs/workspace/ExamPanel";
+import { useExamLab }       from "@/components/labs/workspace/useExamLab";
+import { Countdown }        from "@/components/exams/Countdown";
 import { useConfirm, type ConfirmOptions } from "@/components/ui/ConfirmDialog";
 import { FilePlus2, LayoutGrid, Network, Send, Trash2 } from "lucide-react";
 
@@ -131,19 +136,16 @@ function storeCurrentLab(lab: CurrentLab | null) {
   } catch { /* quota */ }
 }
 
-// The lab this tab has running on the server, so a page reload picks it up
-// again (the server keeps it running) instead of showing it stopped.
-const RUNNING_KEY = "netlab_running_session";
-
-function loadRunningSession(): string | null {
-  try { return sessionStorage.getItem(RUNNING_KEY); } catch { return null; }
-}
-
-function storeRunningSession(id: string | null) {
-  try {
-    if (id) sessionStorage.setItem(RUNNING_KEY, id);
-    else sessionStorage.removeItem(RUNNING_KEY);
-  } catch { /* storage unavailable */ }
+/**
+ * The exam question the workspace was opened for (?exam=<attempt>&question=<n>).
+ * Its lab is the server's: it never becomes this tab's canvas, and what the
+ * tab had open before stays as it was.
+ */
+function examFromUrl(): { attempt: string; question: number } | null {
+  const params = new URLSearchParams(window.location.search);
+  const attempt = params.get("exam");
+  const question = Number(params.get("question"));
+  return isLabId(attempt) && Number.isInteger(question) && question > 0 ? { attempt, question } : null;
 }
 
 const snapshot = (nodes: DeviceNode[], edges: Edge[]) =>
@@ -223,9 +225,32 @@ export default function WorkspacePage() {
   // so a second run (React runs effects twice in development) would read an
   // empty canvas and replace the tab's with the saved lab.
   const loadedRef = useRef(false);
+  // The lab of an exam question (see examFromUrl), and where its running lab is remembered.
+  const [exam, setExam] = useState<ExamLab | null>(null);
+  const [examMode, setExamMode] = useState(false);
+  const runningKeyRef = useRef(RUNNING_KEY);
   useEffect(() => {
     if (loadedRef.current) return;
     loadedRef.current = true;
+    const examLab = examFromUrl();
+    if (examLab) {
+      setExamMode(true);
+      runningKeyRef.current = examRunningKey(examLab.attempt, examLab.question);
+      getExamLab(examLab.attempt, examLab.question)
+        .then((lab) => {
+          const shown = canvasForSaving(lab.topology.nodes, lab.topology.edges);
+          bumpCounter(shown.nodes);
+          setNodes(shown.nodes);
+          setEdges(shown.edges);
+          setExam(lab);
+          setResume("reattach");
+        })
+        .catch((err) => {
+          setLabError(`Could not open the exam's lab: ${labErrorText(err)}`);
+          setResume("forget");
+        });
+      return;
+    }
     const saved = loadCanvas();
     const storedLab = loadCurrentLab();
     const requested = new URLSearchParams(window.location.search).get("lab");
@@ -297,9 +322,10 @@ export default function WorkspacePage() {
   }, []);
 
   const dirty = useMemo(() => {
+    if (examMode) return false;       // saved by itself (useExamLab)
     if (!currentLab) return nodes.length > 0;
     return snapshot(nodes, edges) !== currentLab.savedSnapshot;
-  }, [nodes, edges, currentLab]);
+  }, [examMode, nodes, edges, currentLab]);
 
   // Clear the "Saved" notice after a moment.
   useEffect(() => {
@@ -353,11 +379,13 @@ export default function WorkspacePage() {
     }
   }, [edges, currentLab, rememberLab]);
 
+  const saveExamRef = useRef<() => void>(() => {});
   const handleSave = useCallback(() => {
-    if (currentLab?.readOnly) setSaveDialog("copy");
+    if (examMode) saveExamRef.current();
+    else if (currentLab?.readOnly) setSaveDialog("copy");
     else if (currentLab) void persistLab("update", currentLab.name, currentLab.description);
     else setSaveDialog("save");
-  }, [currentLab, persistLab]);
+  }, [examMode, currentLab, persistLab]);
 
   // Turn in the assignment this lab is for (saving unsaved changes first).
   const handleTurnIn = useCallback(async () => {
@@ -417,7 +445,9 @@ export default function WorkspacePage() {
 
   // Persist on every change, once the canvas is loaded (until then the empty
   // canvas would replace the tab's, lost if the page is reloaded again).
-  useEffect(() => { if (resume !== "pending") saveCanvas(nodes, edges); }, [nodes, edges, resume]);
+  useEffect(() => {
+    if (resume !== "pending" && !examMode) saveCanvas(nodes, edges);
+  }, [nodes, edges, resume, examMode]);
 
   // Every cable must name a real, free port at each end (older saved labs
   // are migrated here); normalizeEdges returns the same array if unchanged.
@@ -437,6 +467,7 @@ export default function WorkspacePage() {
   // ── Selection, consoles, logs ──────────────────────────────────────────────
   const [selection,   setSelection]   = useState<Selection>({ kind: "lab" });
   // An assignment lab's right-hand panel: the assignment, or the inspector.
+  // (For an exam's lab: the question, or the inspector.)
   const [sideTab, setSideTab] = useState<"assignment" | "inspector">("assignment");
   // Picking a device or a cable shows it in the inspector.
   useEffect(() => { if (selection.kind !== "lab") setSideTab("inspector"); }, [selection]);
@@ -460,16 +491,20 @@ export default function WorkspacePage() {
   const keepDeviceState = useCallback(async (): Promise<DeviceNode[]> => {
     if (!sessionId || simState !== "running") return nodes;
     try {
-      const { devices } = await getLabConfigs(sessionId);
+      // An exam's lab keeps its running configurations: it is graded on what was done, saved or not.
+      const { devices } = await (examMode ? getRunningConfigs : getLabConfigs)(sessionId);
       const updated = nodes.map((n) => devices[n.id] ? { ...n, data: withKeptState(n.data, devices[n.id]) } : n);
       setNodes(updated);
       return updated;
     } catch {
       return nodes;      // the lab is gone: keep what the nodes had
     }
-  }, [sessionId, simState, nodes, setNodes]);
+  }, [sessionId, simState, nodes, setNodes, examMode]);
 
   keepStateRef.current = keepDeviceState;
+
+  const examSaving = useExamLab({ exam, nodes, edges, sessionId: running ? sessionId : null, setNodes });
+  saveExamRef.current = () => void examSaving.save();
 
 
   const openConsole = useCallback((deviceId: string) => {
@@ -519,7 +554,7 @@ export default function WorkspacePage() {
     const ended = (message: string) => {
       if (stopped) return;
       stopped = true;
-      storeRunningSession(null);
+      storeRunningSession(runningKeyRef.current, null);
       setSimState("stopped"); setSessionId(null); setTopology(null);
       setSimError(message);
     };
@@ -598,9 +633,10 @@ export default function WorkspacePage() {
   // trace are read again from the start) instead of stopped.
   useEffect(() => {
     if (resume === "pending") return;
-    const id = loadRunningSession();
+    const key = runningKeyRef.current;
+    const id = loadRunningSession(key);
     if (!id) return;
-    if (resume === "forget") { storeRunningSession(null); return; }
+    if (resume === "forget") { storeRunningSession(key, null); return; }
     let current = true;
     setSimState("starting");
     getSimulation(id)
@@ -611,7 +647,7 @@ export default function WorkspacePage() {
       })
       .catch((err) => {
         if (!current) return;
-        storeRunningSession(null);
+        storeRunningSession(key, null);
         setSimState("stopped");
         setSimError(simulationGone(err)
           ?? "Could not reconnect to the running lab. Start it again to carry on.");
@@ -681,7 +717,7 @@ export default function WorkspacePage() {
   // asks first: the automatic checks find devices by the starting lab's ids,
   // so its checks fail unless a new device with the same name replaces it.
   const onBeforeDelete = useCallback(async ({ nodes: gone, edges: cut }: { nodes: DeviceNode[]; edges: Edge[] }) => {
-    const starter = currentLab?.isOwner ? currentLab.assignment?.starter_devices ?? [] : [];
+    const starter = exam ? exam.starter_devices : currentLab?.isOwner ? currentLab.assignment?.starter_devices ?? [] : [];
     const names = new Map(starter.map((d) => [d.id, d.hostname]));
     const hit = gone.filter((n) => names.has(n.id))
       .map((n) => n.data.hostname || names.get(n.id) || n.id);
@@ -689,9 +725,10 @@ export default function WorkspacePage() {
     const list = hit.length === 1 ? hit[0] : `${hit.slice(0, -1).join(", ")} and ${hit[hit.length - 1]}`;
     const ok = await confirm({
       title: `Delete ${list}?`,
-      message: `${hit.length === 1 ? "It came" : "They came"} with the assignment's starting lab, and the automatic `
+      message: `${hit.length === 1 ? "It came" : "They came"} with the ${exam ? "question" : "assignment"}'s starting lab, and the automatic `
         + `checks may use ${hit.length === 1 ? "it" : "them"}. Checks on a deleted device fail, unless you add a new `
-        + `device of the same kind with the same name. To start over, reset the lab on the assignment page.`,
+        + `device of the same kind with the same name. To start over, `
+        + (exam ? "go back to the exam." : "reset the lab on the assignment page."),
       confirmLabel: hit.length === 1 ? "Delete device" : "Delete devices",
       tone: "warning",
       from: { label: hit.length === 1 ? hit[0] : `${hit.length} devices`, icon: Network },
@@ -699,7 +736,7 @@ export default function WorkspacePage() {
       log: `%ASSIGN-4-STARTER_DELETE: ${list}`,
     });
     return ok ? { nodes: gone, edges: cut } : false;
-  }, [currentLab, confirm]);
+  }, [exam, currentLab, confirm]);
 
   const onNodesDelete = useCallback((deleted: Node[]) => {
     for (const n of deleted) closeConsole(n.id);
@@ -839,7 +876,7 @@ export default function WorkspacePage() {
       setTopology(topo);
       setSessionId(session.id);
       setSimState("running");
-      storeRunningSession(session.id);
+      storeRunningSession(runningKeyRef.current, session.id);
       const failed = Object.entries(session.config_errors ?? {});
       if (failed.length) {
         const name = (id: string) => String(nodes.find((n) => n.id === id)?.data.hostname ?? id);
@@ -857,7 +894,7 @@ export default function WorkspacePage() {
   // Stopping ends the session on the server too; otherwise every Start would
   // leave a simulation running in the API's memory.
   const endSession = useCallback(async () => {
-    storeRunningSession(null);
+    storeRunningSession(runningKeyRef.current, null);
     if (sessionId) { try { await deleteSimulation(sessionId); } catch { /* already gone */ } }
   }, [sessionId]);
 
@@ -869,6 +906,24 @@ export default function WorkspacePage() {
     await endSession();
     setSimState("stopped"); setSessionId(null); setTopology(null);
   }, [endSession, keepDeviceState]);
+
+  // Back to the exam, with everything saved (unless the server takes no more).
+  const [leaving, setLeaving] = useState(false);
+  const { save: saveExam } = examSaving;
+  const examClosed = examSaving.closed !== null;
+  const backToExam = useCallback(async (timeUp = false) => {
+    if (!exam) return;
+    setLeaving(true);
+    const saved = saveExam();
+    // With no time left, what the server has will do: don't wait for a slow connection.
+    const done = await (timeUp ? Promise.race([saved, new Promise((r) => setTimeout(r, 3000))]) : saved);
+    if (!done && !timeUp && !examClosed && exam.editable) {
+      setLeaving(false);      // the panel says it isn't saved, and goes on trying
+      return;
+    }
+    await endSession();
+    router.push(`${attemptHref(exam.course_id, exam.exam_id, exam.attempt_id)}?question=${exam.position}`);
+  }, [exam, saveExam, examClosed, endSession, router]);
 
   // Wipe: stop, reset every device to factory settings (no saved
   // configuration), and clear the lab log and packet trace.
@@ -925,7 +980,8 @@ export default function WorkspacePage() {
         simState={simState} sessionId={sessionId} nodeCount={nodes.length}
         onStart={handleStart} onStop={handleStop} onWipe={handleWipe} canWipe={hasKeptState}
         onClear={handleClearCanvas} error={simError ?? labError}
-        labName={currentLab?.name ?? null} dirty={dirty} saving={saving} notice={labNotice}
+        labName={exam ? `Question ${exam.position}` : currentLab?.name ?? null} dirty={dirty} saving={saving} notice={labNotice}
+        exam={examMode}
         labOwner={currentLab?.readOnly && !currentLab.isOwner ? currentLab.ownerName ?? "another user" : null}
         saveAsCopy={Boolean(currentLab?.readOnly)}
         assignment={currentLab?.assignment ? {
@@ -1022,24 +1078,31 @@ export default function WorkspacePage() {
           )}
         </div>
 
-        {currentLab?.assignment ? (
+        {currentLab?.assignment || exam ? (
           <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-white text-fg">
+            {exam?.editable && exam.seconds_left !== null && !examClosed && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-fg-muted">
+                Time left <Countdown seconds={exam.seconds_left} onEnd={() => void backToExam(true)} />
+              </div>
+            )}
             <div role="tablist" aria-label="Side panel" className="flex shrink-0 border-b border-line text-xs font-medium">
               {(["assignment", "inspector"] as const).map((t) => (
                 <button key={t} role="tab" aria-selected={sideTab === t} onClick={() => setSideTab(t)} data-ripple
                   className={"flex-1 border-b-2 px-3 py-2 " +
                     (sideTab === t ? "border-accent text-accent" : "border-transparent text-fg-muted hover:text-fg")}>
-                  {t === "assignment" ? "Assignment" : "Lab"}
+                  {t === "inspector" ? "Lab" : exam ? "Question" : "Assignment"}
                 </button>
               ))}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              {sideTab === "assignment" ? (
+              {sideTab === "inspector" ? inspector(true) : exam ? (
+                <ExamPanel exam={exam} saving={examSaving} leaving={leaving} onBack={() => void backToExam()} />
+              ) : currentLab?.assignment && (
                 <AssignmentPanel assignmentId={currentLab.assignment.id} labId={currentLab.id}
                   isOwner={Boolean(currentLab.isOwner)} dirty={dirty}
                   sessionId={running ? sessionId : null}
                   refreshKey={`${currentLab.assignment.status}:${currentLab.assignment.locked}`} />
-              ) : inspector(true)}
+              )}
             </div>
           </aside>
         ) : inspector(false)}

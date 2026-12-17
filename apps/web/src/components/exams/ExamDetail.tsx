@@ -461,7 +461,7 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
                       {formatWhen(a.submitted_at)} · took {tookText(a)}{a.timed_out && " · time ran out"}
                     </p>
                   </div>
-                  <span className={"text-sm font-semibold tabular-nums " + scoreTone(a.percent).text}>{a.percent}%</span>
+                  <span className={"text-sm font-semibold tabular-nums " + scoreTone(a.percent).text}>{a.grading ? "Being graded" : `${a.percent}%`}</span>
                   <ChevronRight size={14} className="text-fg-subtle" aria-hidden="true" />
                 </Link>
               </li>

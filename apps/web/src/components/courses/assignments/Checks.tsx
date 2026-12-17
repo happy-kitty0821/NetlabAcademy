@@ -6,6 +6,7 @@
  * ChecksEditor — the instructor's list on the assignment page: add, edit and
  *   remove checks (each saved straight away), add checks suggested from a
  *   solution lab, and choose whether students may run them before turning in.
+ * CheckList — that list by itself, which an exam's lab question uses too.
  * CheckResults — pass / fail for each check from the last run on a
  *   student's saved lab, with the points earned and, on a failed check, its
  *   hint.
@@ -15,6 +16,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Activity, CheckCircle2, CircleSlash, Clock, EthernetPort, KeyRound, FileCode2, Gauge, GitFork, Hash, Layers, Lightbulb, ListChecks, ListFilter, Network, ShieldBan, Shuffle,
   HardDrive, Pencil, Plus, Radar, Route, Router, Share2, Signpost, Split, Terminal, Trash2, Waypoints, Workflow, XCircle,
@@ -25,7 +27,7 @@ import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import {
   checkLabel, describeCheck, formatWhen, suggestChecks, updateAssignment,
-  type Assignment, type AssignmentCheck, type CheckKind, type CheckResult, type CheckSuggestion,
+  type Assignment, type AssignmentCheck, type CheckKind, type CheckResult, type CheckSuggestion, type CheckSuggestions,
   type FhrpProtocol, type RemoteProtocol, type StarterDevice, type Submission,
 } from "@/lib/assignments-api";
 import { listLabs, type LabSummary } from "@/lib/lab-api";
@@ -158,27 +160,95 @@ export function ChecksEditor({ assignment, onSaved }: {
   assignment: Assignment;
   onSaved: (a: Assignment) => void;
 }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function showToStudents(visible: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await updateAssignment(assignment.id, { checks: assignment.checks, checks_visible: visible }));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <CheckList checks={assignment.checks} devices={assignment.starter_devices} noun="assignment"
+      className="rounded-xl border border-line bg-panel p-5"
+      about={<>
+        Run on each student&apos;s saved lab when they turn it in, after a minute of lab time (for spanning
+        tree, DHCP and CDP). Routers and switches count what{" "}
+        <code className="rounded bg-overlay px-1">write memory</code> saved. The points suggest a grade; you
+        still return the work.
+      </>}
+      noDevices="Choose a starting lab with devices (Edit) to add checks: each check names a device in it."
+      scaledTo={assignment.points}
+      onSave={async (checks) =>
+        onSaved(await updateAssignment(assignment.id, { checks, checks_visible: assignment.checks_visible }))}
+      suggest={(labId) => suggestChecks(assignment.id, labId)}>
+      {assignment.checks.length > 0 && (
+        <label className="mt-3 flex items-start gap-2 text-xs text-fg">
+          <input type="checkbox" className="mt-0.5" checked={assignment.checks_visible} disabled={busy}
+            onChange={(e) => void showToStudents(e.target.checked)} />
+          <span>
+            Students can run the checks before turning in (&ldquo;Check my work&rdquo;)
+            <span className="block text-fg-muted">
+              They see each check&apos;s label, group and hint and whether it passes, not what it looks for. Give a
+              check a label to hide its details.
+            </span>
+          </span>
+        </label>
+      )}
+      {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
+    </CheckList>
+  );
+}
+
+/** The checks of an assignment or a lab question: add, edit, remove and suggest them. */
+export function CheckList({
+  checks, devices, noun, about, noDevices, scaledTo, className, nested, onSave, suggest, onDialog, children,
+}: {
+  checks: AssignmentCheck[];
+  /** The starting lab's devices. */
+  devices: StarterDevice[];
+  /** What has the checks. */
+  noun: "assignment" | "question";
+  /** When they run and what they count for. */
+  about: React.ReactNode;
+  /** Shown while there is no device to check. */
+  noDevices: React.ReactNode;
+  /** The points the checks' total is scaled to. */
+  scaledTo?: number;
+  className?: string;
+  /** The list is inside a form, which the dialogs' own forms mustn't be. */
+  nested?: boolean;
+  /** Throws (for the dialog to show) when refused. */
+  onSave: (checks: AssignmentCheck[]) => Promise<void>;
+  suggest: (solutionLabId: string) => Promise<CheckSuggestions>;
+  /** A dialog of the list opened or closed. */
+  onDialog?: (open: boolean) => void;
+  children?: React.ReactNode;
+}) {
   const confirm = useConfirm();
   const [editing, setEditing] = useState<AssignmentCheck | "new" | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const checks = assignment.checks;
-  const devices = assignment.starter_devices;
   const total = checks.reduce((sum, c) => sum + c.points, 0);
   const full = checks.length >= MAX_CHECKS;
   const groupNames = [...new Set(checks.map((c) => c.group).filter((g): g is string => !!g))];
 
-  /** Save the checks; throws (for the dialog to show) when refused. */
-  async function persist(next: AssignmentCheck[], visible = assignment.checks_visible) {
-    onSaved(await updateAssignment(assignment.id, { checks: next, checks_visible: visible }));
-  }
+  const dialogOpen = Boolean(editing) || suggesting;
+  useEffect(() => { onDialog?.(dialogOpen); }, [dialogOpen, onDialog]);
 
-  async function save(next: AssignmentCheck[], visible = assignment.checks_visible) {
+  async function save(next: AssignmentCheck[]) {
     setBusy(true);
     setError(null);
     try {
-      await persist(next, visible);
+      await onSave(next);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -191,44 +261,42 @@ export function ChecksEditor({ assignment, onSaved }: {
     const next = editing === "new" || editing === null
       ? [...checks, check]
       : checks.map((c) => (c.id === editing.id ? { ...check, id: c.id } : c));
-    return persist(next.map((c) =>
+    return onSave(next.map((c) =>
       check.group && c.group === check.group ? { ...c, group_all: !!check.group_all } : c));
   }
 
   async function remove(check: AssignmentCheck) {
+    onDialog?.(true);
     const ok = await confirm({
       title: "Remove this check?",
-      message: `Students' results for it disappear the next time the checks run.`,
+      message: noun === "assignment" ? "Students' results for it disappear the next time the checks run."
+        : "The question is worth the points of the checks that are left.",
       confirmLabel: "Remove check",
       tone: "danger",
       from: { label: checkLabel(check, devices), icon: kindIcon(check.kind) },
       to: { label: "Removed", icon: Trash2 },
       details: [{ label: "Points", value: check.points }],
     });
+    onDialog?.(false);
     if (ok) await save(checks.filter((c) => c.id !== check.id));
   }
 
   return (
-    <section className="rounded-xl border border-line bg-panel p-5" aria-labelledby="checks-title">
+    <section className={className} aria-labelledby="checks-title">
       <div className="flex flex-wrap items-center gap-3">
         {/* A real basis, so the buttons wrap below before the text is squeezed. */}
         <div className="min-w-0 flex-1 basis-80">
           <h2 id="checks-title" className="flex items-center gap-1.5 text-sm font-semibold text-fg">
             <Gauge size={14} className="text-accent" aria-hidden="true" /> Automatic checks
           </h2>
-          <p className="mt-0.5 text-xs text-fg-muted">
-            Run on each student&apos;s saved lab when they turn it in, after a minute of lab time (for spanning
-            tree, DHCP and CDP). Routers and switches count what{" "}
-            <code className="rounded bg-overlay px-1">write memory</code> saved. The points suggest a grade; you
-            still return the work.
-          </p>
+          <p className="mt-0.5 text-xs text-fg-muted">{about}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" disabled={busy || devices.length === 0 || full}
+          <Button type="button" size="sm" variant="secondary" disabled={busy || devices.length === 0 || full}
             onClick={() => setSuggesting(true)}>
             <ListChecks size={13} aria-hidden="true" /> Suggest from a solution
           </Button>
-          <Button size="sm" variant="secondary" disabled={busy || devices.length === 0 || full}
+          <Button type="button" size="sm" variant="secondary" disabled={busy || devices.length === 0 || full}
             onClick={() => setEditing("new")}>
             <Plus size={13} aria-hidden="true" /> Add check
           </Button>
@@ -237,7 +305,7 @@ export function ChecksEditor({ assignment, onSaved }: {
 
       {devices.length === 0 ? (
         <p className="mt-3 rounded-md bg-overlay px-3 py-2 text-xs text-fg-muted">
-          Choose a starting lab with devices (Edit) to add checks: each check names a device in it.
+          {noDevices}
         </p>
       ) : checks.length === 0 ? (
         <p className="mt-3 rounded-md bg-overlay px-3 py-2 text-xs text-fg-muted">
@@ -288,39 +356,37 @@ export function ChecksEditor({ assignment, onSaved }: {
           <div className="flex flex-wrap justify-end gap-x-3 border-t border-line px-3 py-1.5 text-xs text-fg-muted">
             <span className="tabular-nums">{checks.length}/{MAX_CHECKS} checks</span>
             <span>
-              Total <span className="font-semibold tabular-nums text-fg">{total} pts</span> → scaled to {assignment.points}
+              Total <span className="font-semibold tabular-nums text-fg">{total} pts</span>
+              {scaledTo !== undefined && <> → scaled to {scaledTo}</>}
             </span>
           </div>
         </div>
       )}
 
-      {checks.length > 0 && (
-        <label className="mt-3 flex items-start gap-2 text-xs text-fg">
-          <input type="checkbox" className="mt-0.5" checked={assignment.checks_visible} disabled={busy}
-            onChange={(e) => void save(checks, e.target.checked)} />
-          <span>
-            Students can run the checks before turning in (&ldquo;Check my work&rdquo;)
-            <span className="block text-fg-muted">
-              They see each check&apos;s label, group and hint and whether it passes, not what it looks for. Give a
-              check a label to hide its details.
-            </span>
-          </span>
-        </label>
-      )}
+      {children}
       {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
 
+      <Dialogs outside={nested}>
       {editing && (
         <CheckDialog check={editing === "new" ? null : editing} devices={devices} groups={groupNames}
           groupAll={(g) => checks.some((c) => c.group === g && c.group_all)}
           onClose={() => setEditing(null)} onSave={saveOne} />
       )}
       {suggesting && (
-        <SuggestDialog assignment={assignment} room={MAX_CHECKS - checks.length}
+        <SuggestDialog noun={noun} suggest={suggest} room={MAX_CHECKS - checks.length}
           onClose={() => setSuggesting(false)}
-          onAdd={(picked) => persist([...checks, ...(picked as AssignmentCheck[])])} />
+          onAdd={(picked) => onSave([...checks, ...(picked as AssignmentCheck[])])} />
       )}
+      </Dialogs>
     </section>
   );
+}
+
+/** The list's dialogs, moved out of the form the list is in (``outside``). */
+function Dialogs({ outside, children }: { outside?: boolean; children: React.ReactNode }) {
+  if (!outside) return <>{children}</>;
+  // React still passes their submits up to the form around the list: stop them here.
+  return createPortal(<div onSubmit={(e) => e.stopPropagation()}>{children}</div>, document.body);
 }
 
 // ── Instructor: one check ────────────────────────────────────────────────────
@@ -1187,9 +1253,10 @@ function CheckDialog({ check, devices, groups, groupAll, onClose, onSave }: {
 
 // ── Instructor: checks suggested from a solution lab ─────────────────────────
 
-function SuggestDialog({ assignment, room, onClose, onAdd }: {
-  assignment: Assignment;
-  /** How many more checks the assignment can have. */
+function SuggestDialog({ noun, suggest, room, onClose, onAdd }: {
+  noun: "assignment" | "question";
+  suggest: (solutionLabId: string) => Promise<CheckSuggestions>;
+  /** How many more checks it can have. */
   room: number;
   onClose: () => void;
   onAdd: (checks: CheckSuggestion["check"][]) => Promise<void>;
@@ -1217,7 +1284,7 @@ function SuggestDialog({ assignment, room, onClose, onAdd }: {
     setBusy(true);
     setError(null);
     try {
-      const res = await suggestChecks(assignment.id, labId);
+      const res = await suggest(labId);
       setResult(res);
       setPicked(new Set(res.suggestions.slice(0, room).map((_, i) => i)));
     } catch (err) {
@@ -1285,8 +1352,8 @@ function SuggestDialog({ assignment, room, onClose, onAdd }: {
         </>
       ) : indexed.length === 0 ? (
         <p className="rounded-md bg-overlay px-3 py-2 text-xs text-fg-muted">
-          Nothing to suggest: the solution has nothing the checks can see that the starting lab doesn&apos;t, or the
-          assignment already checks it.
+          Nothing to suggest: the solution has nothing the checks can see that the starting lab doesn&apos;t, or the{" "}
+          {noun} already checks it.
         </p>
       ) : (
         <>
@@ -1334,7 +1401,7 @@ function SuggestDialog({ assignment, room, onClose, onAdd }: {
               Not in the starting lab, so not checked: {result.unmatched.join(", ")}.
             </p>
           )}
-          {over && <p className="text-xs text-warn">Pick at most {room}: an assignment has up to {MAX_CHECKS} checks.</p>}
+          {over && <p className="text-xs text-warn">Pick at most {room}: {noun === "assignment" ? "an" : "a"} {noun} has up to {MAX_CHECKS} checks.</p>}
           <p className="text-[11px] text-fg-muted">You can edit each one afterwards (points, label, hint, group).</p>
         </>
       )}

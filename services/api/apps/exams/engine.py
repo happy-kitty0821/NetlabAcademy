@@ -24,7 +24,7 @@ from django.db.models import Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from . import kinds
+from . import kinds, labs
 from .blueprints import domain_name, domain_weights
 from .models import (
     AttemptItem,
@@ -265,6 +265,8 @@ def start_attempt(exam: Exam, student) -> tuple[ExamAttempt, bool]:
 
 def clean_answer(version: QuestionVersion, answer) -> list[str]:
     """The chosen option ids, checked and in the question's own order."""
+    if version.kind == QuestionKind.LAB:
+        raise ValidationError({"answer": ["This question is answered in its lab."]})
     if version.kind in kinds.PAIR_KINDS:
         return kinds.clean_answer(version, answer)
     ids = [o["id"] for o in version.options]
@@ -296,20 +298,35 @@ def credit_for(version: QuestionVersion, answer: list[str], partial: bool,
 # ── Finishing and scoring ─────────────────────────────────────────────────────
 
 def _score(attempt: ExamAttempt, items: list[AttemptItem]) -> None:
-    """Set the totals from the items' credit; excluded questions don't count."""
+    """
+    Set the totals from the items' credit; excluded questions don't count.
+    There is no score while a lab that counts waits for its checks.
+    """
     counted = [i for i in items if not i.exam_question.excluded]
     attempt.possible = sum(i.exam_question.points for i in counted)
+    if any(i.credit is None for i in counted):
+        attempt.earned = attempt.percent = None
+        return
     earned = sum((i.credit or 0) * i.exam_question.points for i in counted)
     attempt.earned = round(earned, 2)
     attempt.percent = round(100 * earned / attempt.possible, 1) if attempt.possible else None
 
 
+def score_attempt(attempt_id) -> None:
+    """Score a submitted attempt again, once its labs are graded."""
+    with transaction.atomic():
+        attempt = ExamAttempt.objects.select_for_update().get(pk=attempt_id)
+        _score(attempt, list(attempt.items.select_related("exam_question")))
+        attempt.save(update_fields=["earned", "possible", "percent"])
+
+
 def finish(attempt: ExamAttempt, when: datetime, timed_out: bool = False) -> None:
-    """Grade every question and close the attempt."""
-    items = list(attempt.items.select_related("exam_question__version"))
+    """Close the attempt and grade its questions, except labs: ``labs.grade_pending`` does those."""
+    items = list(attempt.items.select_related("exam_question__version", "lab").defer("lab__topology"))
     for item in items:
-        item.credit = credit_for(
-            item.exam_question.version, item.answer, attempt.exam.partial_credit, item.params)
+        version = item.exam_question.version
+        item.credit = (labs.settled_credit(item) if version.kind == QuestionKind.LAB else credit_for(
+            version, item.answer, attempt.exam.partial_credit, item.params))
     AttemptItem.objects.bulk_update(items, ["credit"])
     _score(attempt, items)
     attempt.status = AttemptStatus.SUBMITTED
@@ -338,6 +355,11 @@ def rescore(exam: Exam) -> int:
         _score(attempt, list(attempt.items.all()))
     ExamAttempt.objects.bulk_update(attempts, ["earned", "possible", "percent"])
     return len(attempts)
+
+
+def being_graded(attempt: ExamAttempt) -> bool:
+    """Handed in, but a lab in it still waits for its checks, so there is no score yet."""
+    return attempt.status == AttemptStatus.SUBMITTED and attempt.earned is None
 
 
 def counting_attempt(exam: Exam, attempts: list[ExamAttempt]) -> ExamAttempt | None:

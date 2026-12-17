@@ -39,6 +39,8 @@ interface WorkspaceToolbarProps {
   labOwner?: string | null;
   /** Save makes a copy (someone else's lab, or a turned-in assignment lab). */
   saveAsCopy?: boolean;
+  /** An exam question's lab: it's saved by itself, and can't be copied or swapped for another. */
+  exam?: boolean;
   /** The assignment this lab is a student's work for. */
   assignment?: { title: string; href: string; locked: boolean; returned: boolean; canTurnIn: boolean } | null;
   onTurnIn?: () => void;
@@ -56,7 +58,7 @@ interface WorkspaceToolbarProps {
 export function WorkspaceToolbar({
   simState, sessionId, nodeCount,
   onStart, onStop, onWipe, canWipe, onClear, error,
-  labName, labOwner, saveAsCopy, assignment, onTurnIn, dirty, saving, notice, onSave, onSaveAs, onOpen, onNew,
+  labName, labOwner, saveAsCopy, exam, assignment, onTurnIn, dirty, saving, notice, onSave, onSaveAs, onOpen, onNew,
 }: WorkspaceToolbarProps) {
   const copyMode = Boolean(labOwner || saveAsCopy);
   const badge     = BADGE[simState];
@@ -69,9 +71,9 @@ export function WorkspaceToolbar({
       {/* Lab name */}
       <div className="flex items-center gap-1.5">
         <Network size={14} className="text-accent" aria-hidden="true" />
-        <span title={labName ? `Saved lab: ${labName}` : "Not saved yet"}
+        <span title={exam ? "An exam question's lab" : labName ? `Saved lab: ${labName}` : "Not saved yet"}
           className="max-w-40 truncate font-mono text-[13px] font-bold text-fg">
-          {labName ?? "Untitled Lab"}
+          {labName ?? (exam ? "Exam lab" : "Untitled Lab")}
         </span>
         {dirty && <span title="Unsaved changes" aria-label="Unsaved changes" className="size-1.5 rounded-full bg-warn" />}
         {labOwner && (
@@ -99,7 +101,7 @@ export function WorkspaceToolbar({
       </div>
 
       {/* Lab file actions */}
-      <div className="flex gap-1">
+      {!exam && <div className="flex gap-1">
         <Btn onClick={onSave} disabled={saving || nodeCount === 0} tone="accent"
           title={copyMode ? "Save your own copy of this lab (Ctrl+S)"
             : labName ? "Save changes (Ctrl+S)" : "Save as a new lab (Ctrl+S)"}
@@ -114,7 +116,7 @@ export function WorkspaceToolbar({
           title="Save a copy as a new lab" icon={<CopyPlus size={12} />} label="Save as" />
         <Btn onClick={onOpen} tone="neutral" title="Open a saved lab" icon={<FolderOpen size={12} />} label="Open" />
         <Btn onClick={onNew} tone="neutral" title="Start a new, empty lab" icon={<FilePlus2 size={12} />} label="New" />
-      </div>
+      </div>}
 
       <span className="h-5 w-px shrink-0 bg-line" />
 
@@ -125,17 +127,17 @@ export function WorkspaceToolbar({
           icon={<Play size={12} />} label="Start" />
         <Btn onClick={onStop} disabled={!isRunning} tone="danger"
           title="Stop simulation" icon={<Square size={12} />} label="Stop" />
-        <Btn onClick={onWipe} disabled={!isRunning && !sessionId && !canWipe} tone="neutral"
+        {!exam && <Btn onClick={onWipe} disabled={!isRunning && !sessionId && !canWipe} tone="neutral"
           title="Reset every device to factory settings (erases saved configurations)"
-          icon={<RotateCcw size={12} />} label="Wipe" />
+          icon={<RotateCcw size={12} />} label="Wipe" />}
       </div>
 
-      <span className="h-5 w-px shrink-0 bg-line" />
+      {!exam && <span className="h-5 w-px shrink-0 bg-line" />}
 
-      <button onClick={onClear} title="Clear canvas"
+      {!exam && <button onClick={onClear} title="Clear canvas"
         className="flex shrink-0 items-center gap-1.5 rounded-md border border-transparent px-2 py-1 font-mono text-[11px] text-fg-muted transition-colors hover:border-danger/30 hover:bg-danger/10 hover:text-danger">
         <Trash2 size={11} aria-hidden="true" /> Clear
-      </button>
+      </button>}
 
       <div className="flex-1" />
 

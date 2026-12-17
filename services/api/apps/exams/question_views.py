@@ -9,6 +9,9 @@ The question bank, for instructors and administrators only.
     GET    questions/topics/           topics in use, with how many questions
     POST   questions/bulk/             publish, archive, share or delete several
     POST   questions/import/           add many from a CSV file
+    GET    questions/lab-devices/<lab>/  the devices of a lab a question could start from
+    POST   questions/clean-checks/     a lab question's checks, looked over before it is saved
+    POST   questions/suggest-checks/   checks a finished lab passes and the starting lab doesn't
     GET    questions/<id>/             one question
     PATCH  questions/<id>/             change it (its author and admins)
     DELETE questions/<id>/             delete it, if no exam uses it
@@ -30,7 +33,9 @@ from apps.accounts.importer import CSVImportError
 from apps.accounts.models import Role
 from apps.accounts.permissions import IsInstructorOrAdmin
 
-from . import importer
+from apps.courses import checks as lab_checks
+
+from . import importer, labs
 from .blueprints import BLUEPRINTS
 from .models import Difficulty, Question, QuestionKind, QuestionStatus
 from .question_serializers import CONTENT_FIELDS, QuestionSerializer, can_edit, save_version
@@ -132,6 +137,7 @@ class QuestionDetailView(generics.RetrieveUpdateDestroyAPIView):
             raise ValidationError({"detail": [
                 "An exam uses this question, so it can't be deleted. Archive it instead."]})
         question.delete()
+        labs.drop_unused()
 
 
 class QuestionDuplicateView(APIView):
@@ -146,6 +152,65 @@ class QuestionDuplicateView(APIView):
         save_version(copy, {f: getattr(source.current, f) for f in CONTENT_FIELDS}, request.user)
         return Response(QuestionSerializer(copy, context={"request": request}).data,
                         status=status.HTTP_201_CREATED)
+
+
+class QuestionLabDevicesView(APIView):
+    """What the checks of a question starting from this lab can name."""
+
+    permission_classes = [IsInstructorOrAdmin]
+
+    def get(self, request, lab_id):
+        lab = labs.own_or_shared_lab(request.user, lab_id)
+        return Response({"id": str(lab.pk), "name": lab.name,
+                         "devices": lab_checks.canvas_devices(lab.topology)})
+
+
+class ChecksInput(serializers.Serializer):
+    # The starting lab: one just chosen, or the one the question has.
+    lab_id = serializers.UUIDField(required=False, allow_null=True)
+    question_id = serializers.UUIDField(required=False, allow_null=True)
+    # The checks in the editor.
+    checks = serializers.JSONField(required=False, default=list)
+
+    def starting_topology(self) -> dict:
+        user, given = self.context["request"].user, self.validated_data
+        if given.get("lab_id"):
+            return labs.own_or_shared_lab(user, given["lab_id"]).topology
+        return get_object_or_404(
+            visible_questions(user).select_related("current__starting_lab"),
+            pk=given.get("question_id"), current__starting_lab__isnull=False).current.starting_lab.topology
+
+
+class QuestionCleanChecksView(APIView):
+    """So a mistake in a check shows while it is written.  Nothing is saved."""
+
+    permission_classes = [IsInstructorOrAdmin]
+
+    def post(self, request):
+        data = ChecksInput(data=request.data, context={"request": request})
+        data.is_valid(raise_exception=True)
+        return Response({"checks": labs.clean_checks(
+            data.validated_data["checks"], data.starting_topology())})
+
+
+class SuggestInput(ChecksInput):
+    solution_id = serializers.UUIDField()
+
+
+class QuestionSuggestChecksView(APIView):
+    """Nothing is saved: the author picks from what comes back."""
+
+    permission_classes = [IsInstructorOrAdmin]
+
+    def post(self, request):
+        data = SuggestInput(data=request.data, context={"request": request})
+        data.is_valid(raise_exception=True)
+        given, start = data.validated_data, data.starting_topology()
+        try:
+            solution = labs.own_or_shared_lab(request.user, given["solution_id"])
+        except ValidationError as exc:
+            raise ValidationError({"solution_id": exc.detail["lab_id"]}) from None
+        return Response(labs.suggest(start, solution, labs.clean_checks(given["checks"], start)))
 
 
 class BulkSerializer(serializers.Serializer):
@@ -177,6 +242,7 @@ class QuestionBulkView(APIView):
         if action == "delete":
             chosen = list(qs.filter(exam_uses__isnull=True).values_list("pk", flat=True))
             Question.objects.filter(pk__in=chosen).delete()
+            labs.drop_unused()
             done = len(chosen)
         else:
             done = qs.update(**BulkSerializer.ACTIONS[action])

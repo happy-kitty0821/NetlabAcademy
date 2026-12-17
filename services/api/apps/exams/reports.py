@@ -35,8 +35,10 @@ def gradebook_exams(course, students) -> tuple[list[Exam], dict]:
             counting = engine.counting_attempt(exam, mine)
             state = engine.student_state(exam, mine, allowance, now)
             cells[key] = {
-                # An exam grades itself, so a submitted one is already "returned".
-                "state": "returned" if state == "submitted" else state,
+                # An exam grades itself, so a submitted one is already "returned",
+                # unless its only result still waits for a lab's checks.
+                "state": ("returned" if state == "submitted" and not (
+                    counting is None and any(engine.being_graded(a) for a in mine)) else state),
                 "grade": engine.grade(exam, counting),
                 "late": False,
                 "submitted_at": counting.submitted_at if counting else None,

@@ -18,10 +18,10 @@ export const SUBNET_PROMPT = "A host has the address **{address}/{prefix}**. Wor
 
 /** What changes in the form when a question becomes another type; texts are kept where they fit. */
 export function asKind(form: QuestionInput, kind: QuestionInput["kind"]): Partial<QuestionInput> {
-  const texts = ["blank", "subnet", "true_false"].includes(form.kind) ? [] : form.options.filter((o) => o.text.trim());
+  const texts = ["blank", "subnet", "true_false", "lab"].includes(form.kind) ? [] : form.options.filter((o) => o.text.trim());
   const atLeast = (n: number) => [...texts.map((o) => option({ text: o.text, correct: o.correct })),
     ...Array.from({ length: Math.max(0, n - texts.length) }, () => option())];
-  const clear = { targets: [], subnet: null };
+  const clear = { targets: [], subnet: null, lab: null, lab_id: undefined, checks: [] };
   switch (kind) {
     case "match":
       return { ...clear, kind, options: atLeast(4).map((o) => ({ ...o, correct: false, target: null })), targets: [{ text: "" }, { text: "" }] };
@@ -34,6 +34,8 @@ export function asKind(form: QuestionInput, kind: QuestionInput["kind"]): Partia
         ...clear, kind, options: [], prompt: form.prompt.trim() ? form.prompt : SUBNET_PROMPT,
         subnet: { ask: ["network", "broadcast", "first", "last"], min: 24, max: 30 },
       };
+    case "lab":
+      return { ...clear, kind, options: [] };
     case "true_false":
       return { ...clear, kind, options: [option({ text: "True", correct: true }), option({ text: "False" })] };
     default: {

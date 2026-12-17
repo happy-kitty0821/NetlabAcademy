@@ -5,7 +5,7 @@
  * version: exams that already use the question keep the one they have.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Eye, FileQuestion, Pencil, Plus, Trash2 } from "lucide-react";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -15,7 +15,9 @@ import {
   type AnswerOption, type Blueprint, type Question, type QuestionInput, type QuestionKind,
 } from "@/lib/exams-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
+import { LabAnswer } from "./LabAnswer";
 import { AnswerRows, asKind, IconButton, withoutEmptyRows } from "./QuestionAnswers";
+import { LabCard } from "./LabCard";
 import { QuestionView } from "./QuestionView";
 
 const MAX_OPTIONS = 10;
@@ -23,12 +25,12 @@ const blank = (): AnswerOption => ({ text: "", correct: false });
 
 function initial(question?: Question): QuestionInput {
   if (question) {
-    const { kind, prompt, exhibit, options, targets, subnet, explanation, shuffle, track, domain, topic, difficulty, status, shared } = question;
-    return { kind, prompt, exhibit, options, targets, subnet, explanation, shuffle, track, domain, topic, difficulty, status, shared };
+    const { kind, prompt, exhibit, options, targets, subnet, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared } = question;
+    return { kind, prompt, exhibit, options, targets, subnet, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared };
   }
   return {
     kind: "single", prompt: "", exhibit: "", options: [blank(), blank(), blank(), blank()], targets: [],
-    subnet: null, explanation: "",
+    subnet: null, lab: null, checks: [], explanation: "",
     shuffle: true, track: "ccna-2.0", domain: "", topic: "", difficulty: "medium", status: "draft", shared: false,
   };
 }
@@ -50,7 +52,13 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
 
   useEffect(() => { if (Object.keys(errors).length) errorRef.current?.scrollIntoView({ block: "nearest" }); }, [errors]);
 
-  const patch = (changes: Partial<QuestionInput>) => setForm((f) => ({ ...f, ...changes }));
+  const patch = useCallback((changes: Partial<QuestionInput>) => setForm((f) => ({ ...f, ...changes })), []);
+  // While a dialog of the checks is open, Escape closes that one, not this.
+  const inner = useRef(false);
+  const onDialog = useCallback((open: boolean) => {
+    if (open) inner.current = true;
+    else setTimeout(() => { inner.current = false; });      // after every handler of this key press
+  }, []);
   const options = form.options;
   const domains = blueprints.find((b) => b.id === form.track)?.domains ?? [];
 
@@ -77,6 +85,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
   }
 
   async function close() {
+    if (inner.current) return;
     if (JSON.stringify(form) !== JSON.stringify(start.current)) {
       const ok = await confirm({
         title: "Discard your changes?",
@@ -143,7 +152,9 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
       <div>
         <MarkdownField label="Question" value={form.prompt} onChange={(prompt) => patch({ prompt })} rows={3}
           maxLength={5000} invalid={Boolean(errors.prompt)}
-          placeholder={form.kind === "true_false" ? "A statement that is true or false" : "e.g. Which command shows a router's OSPF neighbors?"} />
+          placeholder={form.kind === "true_false" ? "A statement that is true or false"
+            : form.kind === "lab" ? "The task, e.g. PC1 can't reach the server. Find the two faults and repair them."
+            : "e.g. Which command shows a router's OSPF neighbors?"} />
         {errors.prompt && <p role="alert" className="mt-1 text-[11px] text-danger">{errors.prompt}</p>}
       </div>
 
@@ -154,7 +165,10 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           className={FIELD + " resize-y whitespace-pre font-mono text-[12px]"} />
       </label>
 
-      {!choices && <AnswerRows form={form} errors={errors} patch={patch} />}
+      {form.kind === "lab" && (
+        <LabAnswer form={form} question={question} errors={errors} patch={patch} onDialog={onDialog} />
+      )}
+      {!choices && form.kind !== "lab" && <AnswerRows form={form} errors={errors} patch={patch} />}
       {choices && <fieldset className="space-y-1.5">
         <legend className={LABEL + " mb-1.5"}>
           {form.kind === "multiple" ? "Options: mark every correct one" : "Options: mark the correct one"}
@@ -243,10 +257,12 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
         </button>
         {preview && (
           <div className="border-t border-line p-4">
-            {form.prompt.trim() && shown.options.length ? (
+            {form.prompt.trim() && (shown.options.length || form.kind === "lab") ? (
               // The numbers of a subnetting problem are only made when a student starts.
               <QuestionView {...shown} exhibit={form.exhibit} answer={[]}
-                correct={form.kind === "subnet" ? null : shown.correct} explanation={form.explanation} />
+                correct={form.kind === "subnet" ? null : shown.correct} explanation={form.explanation}>
+                {form.kind === "lab" && <LabCard />}
+              </QuestionView>
             ) : <p className="text-xs italic text-fg-subtle">Write the question and its options first.</p>}
           </div>
         )}

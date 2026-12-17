@@ -12,26 +12,33 @@
  *
  * In a one-way exam the server only ever sends the question the student is
  * at; going on to the next one is final.
+ *
+ * A lab question is answered in the lab workspace, which saves it and comes
+ * back here (``?question=<n>``, the question it was opened from).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
-  Check, ChevronLeft, ChevronRight, Clock, CloudOff, FileQuestion, Flag, LoaderCircle, Send,
+  Check, ChevronLeft, ChevronRight, CloudOff, FileQuestion, Flag, LoaderCircle, Network, RotateCcw, Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { formatDue, formatWhen } from "@/lib/assignments-api";
 import {
-  checkItem, clockText, examHref, getAttempt, nextItem, plural, reportLeft, saveItem, scoreTone, submitAttempt, tookText,
+  checkItem, examHref, examLabHref, getAttempt, nextItem, openExamLab, plural, reportLeft, saveItem, scoreTone, submitAttempt, tookText,
   type Attempt, type AttemptItem,
 } from "@/lib/exams-api";
+import { deleteSimulation, examRunningKey, loadRunningSession, storeRunningSession } from "@/lib/simulation-api";
 import { errorText } from "@/lib/users-api";
+import { Countdown } from "./Countdown";
 import { Topics } from "./ExamResults";
+import { LabCard, LabChecks } from "./LabCard";
 import { QuestionView } from "./QuestionView";
 
 const RETRY_MS = 2500;
+const GRADING_MS = 3000;
 
 /** The server answered and said no, as opposed to not being reachable. */
 function refused(err: unknown): boolean {
@@ -44,17 +51,30 @@ export function ExamAttempt() {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const asked = useRef<string | null>(null);
+  // The question whose lab the student comes back from.
+  const [from, setFrom] = useState(0);
 
-  const load = useCallback(() => {
-    getAttempt(attemptId).then((a) => { setAttempt(a); setError(null); }).catch((err) => setError(errorText(err)));
+  const load = useCallback((fromLab = false) => {
+    getAttempt(attemptId, fromLab).then((a) => { setAttempt(a); setError(null); }).catch((err) => setError(errorText(err)));
   }, [attemptId]);
 
   useEffect(() => {
     // Once per attempt: opening it is counted.
     if (asked.current === attemptId) return;
     asked.current = attemptId;
-    load();
+    const question = Number(new URLSearchParams(window.location.search).get("question")) || 0;
+    setFrom(question);
+    if (question) window.history.replaceState(null, "", window.location.pathname);
+    load(question > 0);
   }, [attemptId, load]);
+
+  // The checks on a lab are still running: the score comes when they're done.
+  const grading = Boolean(attempt?.grading);
+  useEffect(() => {
+    if (!grading) return;
+    const timer = setInterval(load, GRADING_MS);
+    return () => clearInterval(timer);
+  }, [grading, load]);
 
   if (!attempt) {
     return error ? (
@@ -62,14 +82,14 @@ export function ExamAttempt() {
         <FileQuestion size={22} className="text-fg-subtle" aria-hidden="true" />
         <p role="alert" className="text-sm text-fg">{error}</p>
         <div className="flex gap-4 text-xs text-accent">
-          <button className="hover:underline" onClick={load}>Try again</button>
+          <button className="hover:underline" onClick={() => load()}>Try again</button>
           <Link href={examHref(courseId, examId)} className="hover:underline">Back to the exam</Link>
         </div>
       </div>
     ) : <div className="mx-auto h-80 max-w-5xl animate-pulse rounded-xl bg-overlay" aria-busy="true" />;
   }
   return attempt.status === "in_progress"
-    ? <Runner attempt={attempt} onAttempt={setAttempt} />
+    ? <Runner attempt={attempt} startAt={from} onAttempt={setAttempt} />
     : <Review attempt={attempt} />;
 }
 
@@ -77,10 +97,20 @@ export function ExamAttempt() {
 
 type Change = { answer?: string[]; flagged?: boolean };
 
-function Runner({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt: Attempt) => void }) {
+function Runner({ attempt, startAt, onAttempt }: {
+  attempt: Attempt;
+  /** The question to show first; 0 for the first one without an answer. */
+  startAt: number;
+  onAttempt: (attempt: Attempt) => void;
+}) {
   const confirm = useConfirm();
+  const router = useRouter();
   const [items, setItems] = useState(attempt.items);
-  const [current, setCurrent] = useState(() => Math.max(0, attempt.items.findIndex((i) => !i.answer.length)));
+  const [current, setCurrent] = useState(() => {
+    const back = attempt.items.findIndex((i) => i.position === startAt);
+    return Math.max(0, back >= 0 ? back : attempt.items.findIndex((i) => !i.answer.length));
+  });
+  const [opening, setOpening] = useState(false);
   const [saving, setSaving] = useState<"saved" | "saving" | "offline">("saved");
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -260,6 +290,49 @@ function Runner({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
     if (ok) await submit();
   }
 
+  async function openLab() {
+    setOpening(true);
+    setError(null);
+    try {
+      await flush();
+      // Once the answer is checked the lab can only be looked at.
+      if (!item.checked) await openExamLab(attempt.id, item.position);
+      router.push(examLabHref(attempt.id, item.position));
+    } catch (err) {
+      setError(errorText(err));
+      setOpening(false);
+      if (refused(err)) await refresh().catch(() => undefined);
+    }
+  }
+
+  async function startOver() {
+    const ok = await confirm({
+      title: "Start this lab over?",
+      message: "Everything you did in it is thrown away, and you get the original lab again. The clock isn't reset.",
+      confirmLabel: "Start over",
+      cancelLabel: "Keep my work",
+      tone: "danger",
+      from: { label: "Your lab", icon: Network },
+      to: { label: "Original lab", icon: RotateCcw },
+    });
+    if (!ok) return;
+    setOpening(true);
+    setError(null);
+    try {
+      // Left running (by the browser's Back button), the old lab would be found and saved again.
+      const key = examRunningKey(attempt.id, item.position);
+      const left = loadRunningSession(key);
+      storeRunningSession(key, null);
+      if (left) await deleteSimulation(left).catch(() => undefined);
+      const lab = await openExamLab(attempt.id, item.position, true);
+      setItems((all) => all.map((i) => (i.position === item.position ? { ...i, lab: { opened: true, saved_at: lab.saved_at } } : i)));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setOpening(false);
+    }
+  }
+
   async function check() {
     setChecking(true);
     setError(null);
@@ -330,20 +403,26 @@ function Runner({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
               choose={item.choose} targets={item.targets} many={item.many} fields={item.fields} answer={item.answer}
               correct={item.result?.correct} right={item.result?.right} explanation={item.result?.explanation}
               disabled={submitting || checking || moving || item.checked}
-              onChange={item.checked ? undefined : (answer) => change(item.position, { answer })} />
+              onChange={item.checked ? undefined : (answer) => change(item.position, { answer })}>
+              {item.lab && (
+                <LabCard opened={item.lab.opened} savedAt={item.lab.saved_at} done={item.checked} busy={opening}
+                  disabled={submitting || checking || moving} onOpen={() => void openLab()} onStartOver={() => void startOver()} />
+              )}
+              {item.result && <LabChecks checks={item.result.checks} error={item.result.lab_error} />}
+            </QuestionView>
             {item.result && <Verdict item={item} />}
           </div>
           <div className="flex items-center gap-2 border-t border-line px-5 py-3">
             {!oneWay && <Button size="sm" variant="secondary" data-ripple disabled={current === 0} onClick={() => go(current - 1)}>
               <ChevronLeft size={13} aria-hidden="true" /> Previous
             </Button>}
-            {item.answer.length > 0 && !item.checked && (
+            {item.answer.length > 0 && !item.checked && !item.lab && (
               <Button size="sm" variant="ghost" disabled={submitting} onClick={() => change(item.position, { answer: [] })}>Clear</Button>
             )}
             <span className="flex-1" />
             {attempt.exam.feedback === "each" && !item.checked && (
               <Button size="sm" variant="secondary" data-ripple loading={checking} disabled={item.answer.length < item.choose} onClick={() => void check()}>
-                Check answer
+                {item.lab ? "Check my lab" : "Check answer"}
               </Button>
             )}
             {oneWay ? (
@@ -367,39 +446,6 @@ function Verdict({ item }: { item: AttemptItem }) {
   const credit = item.result?.credit ?? 0;
   const [text, tone] = credit === 1 ? ["Right", "text-ok"] : credit > 0 ? ["Partly right", "text-warn"] : ["Not right", "text-danger"];
   return <p role="status" className={"mt-3 text-sm font-semibold " + tone}>{text}</p>;
-}
-
-function Countdown({ seconds, onEnd }: { seconds: number; onEnd: () => void }) {
-  const [end] = useState(() => Date.now() + seconds * 1000);
-  const [left, setLeft] = useState(seconds);
-  const fired = useRef(false);
-  const onEndRef = useRef(onEnd);
-  useEffect(() => { onEndRef.current = onEnd; }, [onEnd]);
-
-  useEffect(() => {
-    const tick = () => {
-      const now = Math.max(0, Math.ceil((end - Date.now()) / 1000));
-      setLeft(now);
-      if (now === 0 && !fired.current) {
-        fired.current = true;
-        onEndRef.current();
-      }
-    };
-    const timer = setInterval(tick, 500);
-    return () => clearInterval(timer);
-  }, [end]);
-
-  const low = left <= 60;
-  const soon = left <= 300;
-  return (
-    <div className={"inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-sm font-semibold tabular-nums " +
-      (low ? "border-danger/40 bg-danger/10 text-danger" : soon ? "border-warn/40 bg-warn/10 text-warn" : "border-line bg-surface text-fg")}>
-      <Clock size={14} aria-hidden="true" />
-      <span role="timer" aria-label="Time left">{clockText(left)}</span>
-      {/* Said aloud at five minutes and at one, not every second. */}
-      <span className="sr-only" aria-live="assertive">{low ? "One minute left" : soon ? "Five minutes left" : ""}</span>
-    </div>
-  );
 }
 
 function Navigator({ items, current, onGo }: { items: AttemptItem[]; current: number; onGo: (index: number) => void }) {
@@ -442,6 +488,7 @@ type Show = "all" | "wrong" | "flagged";
 
 function Review({ attempt }: { attempt: Attempt }) {
   const { exam, items } = attempt;
+  const router = useRouter();
   const [show, setShow] = useState<Show>("all");
   const tone = scoreTone(attempt.percent);
   const groups = useMemo(() => ({
@@ -466,16 +513,18 @@ function Review({ attempt }: { attempt: Attempt }) {
 
       <section className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-5 sm:flex-row sm:items-center">
         <div className={"flex size-24 shrink-0 flex-col items-center justify-center rounded-2xl " + tone.bg}>
-          <span className={"text-2xl font-semibold tabular-nums " + tone.text}>{attempt.percent}%</span>
+          {attempt.grading ? <LoaderCircle size={26} className="animate-spin text-fg-muted" aria-hidden="true" />
+            : <span className={"text-2xl font-semibold tabular-nums " + tone.text}>{attempt.percent}%</span>}
           {attempt.passed !== null && <span className={"text-xs font-medium " + tone.text}>{attempt.passed ? "Passed" : "Not passed"}</span>}
         </div>
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold text-fg">
             {attempt.is_mine ? exam.title : `${attempt.student.full_name || attempt.student.email}: ${exam.title}`}
           </h1>
-          <p className="text-sm text-fg-muted">
-            {attempt.earned} of {plural(attempt.possible ?? 0, "point")}
-            {exam.pass_percent ? `, ${exam.pass_percent}% needed to pass` : ""}
+          <p className="text-sm text-fg-muted" aria-live="polite">
+            {attempt.grading ? "Checking the labs. The score appears here in a moment."
+              : `${attempt.earned} of ${plural(attempt.possible ?? 0, "point")}`}
+            {!attempt.grading && exam.pass_percent ? `, ${exam.pass_percent}% needed to pass` : ""}
           </p>
           <p className="mt-1 text-xs text-fg-muted">
             Submitted {formatWhen(attempt.submitted_at)} · took {tookText(attempt)}{attempt.timed_out && " · the time ran out"}
@@ -526,7 +575,8 @@ function Review({ attempt }: { attempt: Attempt }) {
           <ol className="space-y-4">
             {groups[show].map((i) => {
               const credit = i.result?.credit ?? 0;
-              const [label, color] = i.result?.excluded ? ["Doesn't count", "border-line bg-overlay text-fg-muted"]
+              const [label, color] = i.result && i.result.credit === null ? ["Being checked", "border-line bg-overlay text-fg-muted"]
+                : i.result?.excluded ? ["Doesn't count", "border-line bg-overlay text-fg-muted"]
                 : credit === 1 ? ["Right", "border-ok/25 bg-ok/10 text-ok"]
                 : credit > 0 ? ["Partly right", "border-warn/25 bg-warn/10 text-warn"]
                 : i.answer.length ? ["Wrong", "border-danger/25 bg-danger/10 text-danger"]
@@ -536,13 +586,19 @@ function Review({ attempt }: { attempt: Attempt }) {
                   <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-fg-muted">
                     <span className="font-semibold uppercase tracking-wide">Question {i.position}</span>
                     <span className={"rounded-full border px-2 py-0.5 font-medium " + color}>{label}</span>
-                    {!i.result?.excluded && <span className="tabular-nums">{Math.round(credit * i.points * 100) / 100}/{i.points}</span>}
+                    {!i.result?.excluded && <span className="tabular-nums">{i.result?.credit === null ? "–" : Math.round(credit * i.points * 100) / 100}/{i.points}</span>}
                     <span className="rounded bg-accent-subtle px-1.5 py-px font-medium text-accent">{i.result?.topic}</span>
                     {i.flagged && <Flag size={11} className="fill-warn text-warn" aria-label="Flagged" />}
                   </div>
                   <QuestionView kind={i.kind} prompt={i.prompt} exhibit={i.exhibit} options={i.options} choose={i.choose}
                     targets={i.targets} many={i.many} fields={i.fields} right={i.result?.right}
-                    answer={i.answer} correct={i.result?.correct} explanation={i.result?.explanation} />
+                    answer={i.answer} correct={i.result?.correct} explanation={i.result?.explanation}>
+                    {i.lab && (
+                      <LabCard done opened={i.lab.opened} savedAt={i.lab.saved_at}
+                        onOpen={() => router.push(examLabHref(attempt.id, i.position))} />
+                    )}
+                    {i.result && i.result.credit !== null && <LabChecks checks={i.result.checks} error={i.result.lab_error} />}
+                  </QuestionView>
                 </li>
               );
             })}
