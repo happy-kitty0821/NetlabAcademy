@@ -9,13 +9,14 @@
 import { apiFetch } from "./api";
 import type { AssignmentCheck, CheckSuggestions, StarterDevice } from "./assignments-api";
 import type { CoursePerson } from "./courses-api";
+import type { Diagram } from "./diagram";
 import type { LabTopology } from "./lab-api";
 import type { PaginatedResponse } from "@/types/api";
 
 // ── Question bank ────────────────────────────────────────────────────────────
 
-export type QuestionKind = "single" | "multiple" | "true_false" | "match" | "order" | "blank" | "subnet" | "lab";
-export type QuestionStatus = "draft" | "published" | "archived";
+export type QuestionKind = "single" | "multiple" | "true_false" | "match" | "order" | "blank" | "subnet" | "lab" | "ai_answer";
+export type QuestionStatus = "draft" | "review" | "published" | "archived";
 export type Difficulty = "easy" | "medium" | "hard";
 
 export const KIND_LABEL: Record<QuestionKind, string> = {
@@ -27,6 +28,7 @@ export const KIND_LABEL: Record<QuestionKind, string> = {
   blank: "Fill in the blank",
   subnet: "Subnetting problem",
   lab: "Lab",
+  ai_answer: "Judge an AI answer",
 };
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = { easy: "Easy", medium: "Medium", hard: "Hard" };
 
@@ -48,7 +50,15 @@ export interface AnswerOption {
   type?: AnswerField["type"];
   tolerance?: number;
   unit?: string;
+  /** A part of an AI assistant's answer: what it is, and why. */
+  verdict?: Verdict | "";
+  note?: string;
 }
+
+export type Verdict = "correct" | "risky" | "wrong";
+export const VERDICTS: { id: Verdict; text: string }[] = [
+  { id: "correct", text: "Correct" }, { id: "risky", text: "Risky" }, { id: "wrong", text: "Wrong" },
+];
 
 /** A field a student types in. */
 export interface AnswerField { type: "text" | "number" | "ip"; unit: string }
@@ -72,11 +82,15 @@ export interface QuestionContent {
   prompt: string;
   /** Console output or a configuration shown with the question. */
   exhibit: string;
+  /** A network diagram shown with the question. */
+  diagram: Diagram | null;
   options: AnswerOption[];
   /** Drag and drop: where the items go. */
   targets: { id?: string; text: string }[];
   /** Subnetting problems: what to work out, for prefixes from min to max. */
   subnet: { ask: SubnetAsk[]; min: number; max: number } | null;
+  /** AI answers: what the assistant was asked.  The parts of its answer are the options. */
+  ai_request: string;
   /** Lab questions: the lab they start from (the question has its own copy) ... */
   lab: QuestionLab | null;
   /** ... and the automatic checks that grade the student's. */
@@ -96,6 +110,17 @@ export interface QuestionTags {
 /** A subnetting problem with example numbers. */
 export interface SubnetSample { prompt: string; correct: string[] }
 
+/** One step of a question's review. */
+export interface ReviewStep {
+  action: "requested" | "withdrawn" | "approved" | "returned";
+  version: number;
+  comment: string;
+  by: CoursePerson | null;
+  /** Who was asked. */
+  reviewer: CoursePerson | null;
+  created_at: string;
+}
+
 export interface Question extends QuestionContent, QuestionTags {
   sample: SubnetSample | null;
   id: string;
@@ -105,6 +130,14 @@ export interface Question extends QuestionContent, QuestionTags {
   /** Other instructors can see, use and copy it. */
   shared: boolean;
   can_edit: boolean;
+  /** The signed-in user was asked to review it (or is an administrator). */
+  can_review: boolean;
+  /** Who it is waiting for, while it is in review. */
+  reviewer: CoursePerson | null;
+  /** Who approved it as it is now. */
+  reviewed_by: CoursePerson | null;
+  /** Oldest first; only for the author and the reviewer. */
+  reviews: ReviewStep[];
   exam_count: number;
   created_at: string;
   updated_at: string;
@@ -159,6 +192,27 @@ export function createQuestion(data: QuestionInput): Promise<Question> {
 
 export function updateQuestion(id: string, data: Partial<QuestionInput>): Promise<Question> {
   return apiFetch(`/exams/questions/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+}
+
+export function getQuestion(id: string): Promise<Question> {
+  return apiFetch(`/exams/questions/${id}/`);
+}
+
+/** Instructors to ask for a review: earlier reviewers, and the ones you teach with. */
+export function listReviewers(): Promise<CoursePerson[]> {
+  return apiFetch("/exams/questions/reviewers/");
+}
+
+/** Ask for a review, take that back, approve the question or send it back with a comment. */
+export function reviewQuestion(id: string, data: {
+  action: "request" | "withdraw" | "approve" | "return";
+  /** An instructor's email address, when asking. */
+  reviewer?: string;
+  comment?: string;
+  /** The version the reviewer read. */
+  version?: number;
+}): Promise<Question> {
+  return apiFetch(`/exams/questions/${id}/review/`, { method: "POST", body: JSON.stringify(data) });
 }
 
 export function duplicateQuestion(id: string): Promise<Question> {
@@ -359,7 +413,12 @@ export interface TopicResult { topic: string; earned: number; possible: number; 
 export interface StudentResult {
   student: CoursePerson;
   state: "not_started" | "in_progress" | "submitted" | "missing";
-  attempts: (AttemptSummary & { times_opened: number; times_left: number })[];
+  attempts: (AttemptSummary & {
+    times_opened: number;
+    times_left: number;
+    /** An instructor changed points in it. */
+    changed: boolean;
+  })[];
   counting_id: string | null;
   percent: number | null;
   grade: number | null;
@@ -432,11 +491,31 @@ export interface LabCheckResult {
   group_failed: boolean;
 }
 
+/** Points an instructor changed by hand. */
+export interface GradeChange {
+  /** The question, as numbered in the attempt. */
+  position: number;
+  old_points: number;
+  new_points: number;
+  possible: number;
+  /** The attempt's score before and after. */
+  old_percent: number;
+  new_percent: number;
+  /** Back to the points of the automatic grading. */
+  automatic: boolean;
+  reason: string;
+  by: CoursePerson | null;
+  created_at: string;
+}
+
 export interface AttemptItem {
   position: number;
   kind: QuestionKind;
   prompt: string;
   exhibit: string;
+  diagram: Diagram | null;
+  /** AI answers: what the assistant was asked. */
+  ai_request: string;
   options: { id: string; text: string }[];
   /** How many options to choose, items to place or fields to fill in. */
   choose: number;
@@ -465,6 +544,11 @@ export interface AttemptItem {
     /** Lab questions: how each check went, and why the lab didn't start, if it didn't. */
     checks: LabCheckResult[];
     lab_error: string;
+    /** AI answers: why each part is correct, risky or wrong, by its id. */
+    notes: Record<string, string>;
+    /** The automatic credit, when an instructor changed the points; then also who, and why. */
+    auto_credit: number | null;
+    change: GradeChange | null;
   } | null;
 }
 
@@ -491,6 +575,9 @@ export interface Attempt extends AttemptSummary {
   items: AttemptItem[];
   topics: TopicResult[];
   domains: TopicResult[];
+  /** Instructors: they may change points, and every change so far. */
+  can_grade: boolean;
+  changes: GradeChange[];
 }
 
 export function startExam(id: string): Promise<{ id: string }> {
@@ -518,6 +605,7 @@ export interface ExamLab {
   seconds_left: number | null;
   prompt: string;
   exhibit: string;
+  diagram: Diagram | null;
   saved_at: string | null;
   topology: LabTopology;
   starter_devices: StarterDevice[];
@@ -564,6 +652,13 @@ export function submitAttempt(id: string): Promise<Attempt> {
   return apiFetch(`/exams/attempts/${id}/submit/`, { method: "POST" });
 }
 
+/** Instructors: give a question these points, or null for the automatic ones. */
+export function changePoints(attemptId: string, position: number, points: number | null, reason: string): Promise<Attempt> {
+  return apiFetch(`/exams/attempts/${attemptId}/items/${position}/points/`, {
+    method: "PUT", body: JSON.stringify({ points, reason }),
+  });
+}
+
 export function reportLeft(id: string): Promise<void> {
   return apiFetch(`/exams/attempts/${id}/left/`, { method: "POST", keepalive: true });
 }
@@ -577,12 +672,13 @@ export const examLabHref = (attemptId: string, position: number) =>
   `/labs/workspace?exam=${attemptId}&question=${position}`;
 
 /** What a student would get of a question, with the right answer, for previews. */
-export function asStudent(q: Pick<QuestionContent, "kind" | "prompt" | "options" | "targets" | "subnet"> & { sample?: SubnetSample | null }) {
+export function asStudent(q: Pick<QuestionContent, "kind" | "prompt" | "options" | "targets" | "subnet" | "ai_request"> & { sample?: SubnetSample | null }) {
   const options = q.kind === "subnet"
     ? (q.subnet?.ask ?? []).map((id) => ({ id: id as string, text: SUBNET_LABEL[id] }))
     : q.options.map((o, i) => ({ id: o.id || `o${i}`, text: o.text }));
   const targets = q.kind === "order"
     ? options.map((_, i) => ({ id: String(i + 1), text: String(i + 1) }))
+    : q.kind === "ai_answer" ? VERDICTS
     : q.targets.map((t, i) => ({ id: t.id || `t${i}`, text: t.text }));
   const correct = options.flatMap((o, i) => {
     const row = q.options[i];
@@ -590,6 +686,7 @@ export function asStudent(q: Pick<QuestionContent, "kind" | "prompt" | "options"
       case "subnet": return [];
       case "order": return [`${o.id}>${i + 1}`];
       case "match": return row.target == null || !targets[row.target] ? [] : [`${o.id}>${targets[row.target].id}`];
+      case "ai_answer": return row.verdict ? [`${o.id}>${row.verdict}`] : [];
       case "blank": return row.accept?.[0] ? [`${o.id}>${row.accept[0]}`] : [];
       default: return row.correct ? [o.id] : [];
     }
@@ -597,12 +694,14 @@ export function asStudent(q: Pick<QuestionContent, "kind" | "prompt" | "options"
   const fields: Record<string, AnswerField> = Object.fromEntries(options.map((o, i) => [o.id, q.kind === "subnet"
     ? { type: o.id === "hosts" ? "number" : "ip", unit: "" }
     : { type: q.options[i].type ?? "text", unit: q.options[i].unit ?? "" }]));
+  const notes = Object.fromEntries(options.flatMap((o, i) => (q.options[i]?.note ? [[o.id, q.options[i].note]] : [])));
   const places = q.options.map((o) => o.target).filter((t) => t != null);
   return {
     kind: q.kind, prompt: q.sample?.prompt ?? q.prompt, options, targets, fields,
     many: q.kind === "match" && new Set(places).size < places.length,
     correct: q.sample?.correct ?? correct,
-    choose: q.kind === "lab" ? 1 : q.kind === "subnet" || q.kind === "blank" ? options.length : correct.length,
+    aiRequest: q.ai_request, notes,
+    choose: q.kind === "lab" ? 1 : q.kind === "subnet" || q.kind === "blank" || q.kind === "ai_answer" ? options.length : correct.length,
   };
 }
 

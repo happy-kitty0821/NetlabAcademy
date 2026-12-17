@@ -15,6 +15,7 @@ import {
   type AnswerOption, type Blueprint, type Question, type QuestionInput, type QuestionKind,
 } from "@/lib/exams-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
+import { DiagramField } from "./Diagram";
 import { LabAnswer } from "./LabAnswer";
 import { AnswerRows, asKind, IconButton, withoutEmptyRows } from "./QuestionAnswers";
 import { LabCard } from "./LabCard";
@@ -25,11 +26,11 @@ const blank = (): AnswerOption => ({ text: "", correct: false });
 
 function initial(question?: Question): QuestionInput {
   if (question) {
-    const { kind, prompt, exhibit, options, targets, subnet, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared } = question;
-    return { kind, prompt, exhibit, options, targets, subnet, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared };
+    const { kind, prompt, exhibit, diagram, options, targets, subnet, ai_request, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared } = question;
+    return { kind, prompt, exhibit, diagram, options, targets, subnet, ai_request, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared };
   }
   return {
-    kind: "single", prompt: "", exhibit: "", options: [blank(), blank(), blank(), blank()], targets: [],
+    kind: "single", prompt: "", exhibit: "", diagram: null, ai_request: "", options: [blank(), blank(), blank(), blank()], targets: [],
     subnet: null, lab: null, checks: [], explanation: "",
     shuffle: true, track: "ccna-2.0", domain: "", topic: "", difficulty: "medium", status: "draft", shared: false,
   };
@@ -106,8 +107,10 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
     setErrors({});
     // Empty rows at the end are just unused space in the form.
     const data = { ...withoutEmptyRows(form), status };
+    // In review, the status isn't the form's to change: the reviewer may have decided by now.
+    const change = status === "review" ? { ...data, status: undefined } : data;
     try {
-      onSaved(question ? await updateQuestion(question.id, data) : await createQuestion(data));
+      onSaved(question ? await updateQuestion(question.id, change) : await createQuestion(data));
     } catch (err) {
       const fields = fieldErrors(err);
       if (fields.options?.includes("[object")) fields.options = "Every option marked as correct needs text.";
@@ -139,7 +142,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           )}
         </>
       }>
-      <div role="radiogroup" aria-label="Type of question" className="grid grid-cols-1 gap-1 rounded-lg bg-overlay p-1 min-[26rem]:grid-cols-2 sm:grid-cols-4">
+      <div role="radiogroup" aria-label="Type of question" className="grid grid-cols-1 gap-1 rounded-lg bg-overlay p-1 min-[26rem]:grid-cols-2 sm:grid-cols-3">
         {(Object.keys(KIND_LABEL) as QuestionKind[]).map((k) => (
           <button key={k} type="button" role="radio" aria-checked={form.kind === k} data-ripple onClick={() => setKind(k)}
             className={"rounded-md px-2 py-1.5 text-xs font-medium transition-colors " +
@@ -154,6 +157,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           maxLength={5000} invalid={Boolean(errors.prompt)}
           placeholder={form.kind === "true_false" ? "A statement that is true or false"
             : form.kind === "lab" ? "The task, e.g. PC1 can't reach the server. Find the two faults and repair them."
+            : form.kind === "ai_answer" ? "e.g. A colleague asked an AI assistant for help. Judge each part of its answer."
             : "e.g. Which command shows a router's OSPF neighbors?"} />
         {errors.prompt && <p role="alert" className="mt-1 text-[11px] text-danger">{errors.prompt}</p>}
       </div>
@@ -164,6 +168,8 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           maxLength={20000} spellCheck={false} placeholder="Paste console output or a configuration here"
           className={FIELD + " resize-y whitespace-pre font-mono text-[12px]"} />
       </label>
+
+      <DiagramField diagram={form.diagram} error={errors.diagram} onChange={(diagram) => patch({ diagram })} />
 
       {form.kind === "lab" && (
         <LabAnswer form={form} question={question} errors={errors} patch={patch} onDialog={onDialog} />
@@ -259,7 +265,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           <div className="border-t border-line p-4">
             {form.prompt.trim() && (shown.options.length || form.kind === "lab") ? (
               // The numbers of a subnetting problem are only made when a student starts.
-              <QuestionView {...shown} exhibit={form.exhibit} answer={[]}
+              <QuestionView {...shown} exhibit={form.exhibit} diagram={form.diagram} answer={[]}
                 correct={form.kind === "subnet" ? null : shown.correct} explanation={form.explanation}>
                 {form.kind === "lab" && <LabCard />}
               </QuestionView>
@@ -268,6 +274,12 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
         )}
       </div>
 
+      {question?.status === "review" && (
+        <p className="text-[11px] text-fg-muted">
+          Waiting for a review by {question.reviewer?.full_name || question.reviewer?.email || "a colleague"}. Saving keeps it
+          there with your changes; publishing it ends the review.
+        </p>
+      )}
       {question && question.exam_count > 0 && (
         <p className="text-[11px] text-fg-muted">
           Used in {question.exam_count} {question.exam_count === 1 ? "exam" : "exams"}. Those keep the version they have

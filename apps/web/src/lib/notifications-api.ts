@@ -18,6 +18,9 @@ export type NotificationKind =
   | "exam_published"
   | "exam_submitted"
   | "exam_allowance"
+  | "exam_points"
+  | "question_review"
+  | "question_reviewed"
   | "lab_reset";
 
 export interface AppNotification {

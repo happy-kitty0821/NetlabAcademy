@@ -12,6 +12,8 @@ The question bank, and the exams courses set from it.
     AttemptItem       one question of an attempt, as it was shown, and the answer
     QuestionLab       the lab a lab question starts from
     AttemptLab        one student's lab for such a question, and its check results
+    QuestionReview    one step of having a question reviewed by a colleague
+    GradeChange       points an instructor changed by hand, and why
 
 Editing a question saves a new ``QuestionVersion``.  Exams and attempts point
 at the version they were set with, so an edit never changes an exam that is
@@ -39,10 +41,14 @@ class QuestionKind(models.TextChoices):
     SUBNET = "subnet", "Subnetting problem"
     # A lab to configure or repair, graded by automatic checks (apps.exams.labs).
     LAB = "lab", "Lab"
+    # What an AI assistant answered, written by the author: the student says
+    # which parts are correct, risky or wrong.
+    AI_ANSWER = "ai_answer", "AI answer"
 
 
 class QuestionStatus(models.TextChoices):
     DRAFT = "draft", "Draft"              # being written; can't be used in an exam
+    REVIEW = "review", "In review"        # a colleague was asked to look at it
     PUBLISHED = "published", "Published"
     ARCHIVED = "archived", "Archived"     # kept for old exams; can't be added to new ones
 
@@ -76,6 +82,10 @@ class Question(models.Model):
     topic = models.CharField(max_length=80, blank=True, default="")
     difficulty = models.CharField(
         max_length=10, choices=Difficulty.choices, default=Difficulty.MEDIUM)
+    # Who was asked to review it, while its status says so.
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="questions_to_review")
     current = models.ForeignKey(
         "QuestionVersion", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -126,6 +136,8 @@ class QuestionVersion(models.Model):
     prompt = models.TextField()
     # Console output or a configuration shown with the question.
     exhibit = models.TextField(blank=True, default="")
+    # A network diagram shown with it (apps.exams.diagrams), or {}.
+    diagram = models.JSONField(default=dict, blank=True)
     options = models.JSONField()
     answer = models.JSONField()
     config = models.JSONField(default=dict, blank=True)
@@ -146,6 +158,31 @@ class QuestionVersion(models.Model):
 
     def __str__(self) -> str:
         return f"{self.prompt[:60]} (v{self.number})"
+
+
+class ReviewAction(models.TextChoices):
+    REQUESTED = "requested", "Asked for a review"
+    WITHDRAWN = "withdrawn", "Took the request back"
+    APPROVED = "approved", "Approved"
+    RETURNED = "returned", "Sent back"
+
+
+class QuestionReview(models.Model):
+    """One step of a question's review.  Rows are only ever added."""
+
+    question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name="reviews")
+    version = models.ForeignKey(QuestionVersion, on_delete=models.CASCADE, related_name="+")
+    action = models.CharField(max_length=10, choices=ReviewAction.choices)
+    by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    # Who was asked, when ``action`` is a request.
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    comment = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
 
 
 class ExamStatus(models.TextChoices):
@@ -320,6 +357,8 @@ class AttemptItem(models.Model):
     checked_at = models.DateTimeField(null=True, blank=True)
     # 0 to 1, set when the attempt is submitted (or the answer is checked).
     credit = models.FloatField(null=True, blank=True)
+    # What it was before an instructor changed the points by hand (GradeChange).
+    auto_credit = models.FloatField(null=True, blank=True)
 
     class Meta:
         ordering = ["position"]
@@ -345,3 +384,29 @@ class AttemptLab(models.Model):
     error = models.TextField(blank=True, default="")
     # Set while the checks run, so two requests don't both run them.
     grading_since = models.DateTimeField(null=True, blank=True)
+
+
+class GradeChange(models.Model):
+    """
+    An instructor changed the points of one question of an attempt.  Rows are
+    only ever added: together they are the attempt's grading history.
+    """
+
+    attempt = models.ForeignKey(ExamAttempt, on_delete=models.CASCADE, related_name="grade_changes")
+    item = models.ForeignKey(AttemptItem, on_delete=models.CASCADE, related_name="grade_changes")
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    reason = models.TextField()
+    old_points = models.FloatField()
+    new_points = models.FloatField()
+    # What the question was worth then.
+    possible = models.PositiveIntegerField()
+    # The attempt's score before and after.
+    old_percent = models.FloatField()
+    new_percent = models.FloatField()
+    # Back to the points the question was graded with automatically.
+    automatic = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]

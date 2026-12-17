@@ -2,12 +2,13 @@
 
 /**
  * The part of the question form that says what the right answer is, for
- * drag and drop, ordering, typed and subnetting questions.
+ * drag and drop, ordering, typed and subnetting questions, and AI answers.
  */
 
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { FIELD, LABEL } from "@/components/courses/CourseDialogs";
-import { SUBNET_LABEL, type AnswerOption, type QuestionInput, type SubnetAsk } from "@/lib/exams-api";
+import { MarkdownField } from "@/components/ui/Markdown";
+import { SUBNET_LABEL, VERDICTS, type AnswerOption, type QuestionInput, type SubnetAsk } from "@/lib/exams-api";
 
 const MAX_ITEMS = 10;
 const MAX_TARGETS = 8;
@@ -21,7 +22,7 @@ export function asKind(form: QuestionInput, kind: QuestionInput["kind"]): Partia
   const texts = ["blank", "subnet", "true_false", "lab"].includes(form.kind) ? [] : form.options.filter((o) => o.text.trim());
   const atLeast = (n: number) => [...texts.map((o) => option({ text: o.text, correct: o.correct })),
     ...Array.from({ length: Math.max(0, n - texts.length) }, () => option())];
-  const clear = { targets: [], subnet: null, lab: null, lab_id: undefined, checks: [] };
+  const clear = { targets: [], subnet: null, lab: null, lab_id: undefined, checks: [], ai_request: "" };
   switch (kind) {
     case "match":
       return { ...clear, kind, options: atLeast(4).map((o) => ({ ...o, correct: false, target: null })), targets: [{ text: "" }, { text: "" }] };
@@ -36,6 +37,8 @@ export function asKind(form: QuestionInput, kind: QuestionInput["kind"]): Partia
       };
     case "lab":
       return { ...clear, kind, options: [] };
+    case "ai_answer":
+      return { ...clear, kind, options: atLeast(3).map((o) => ({ ...o, correct: false, verdict: "" })) };
     case "true_false":
       return { ...clear, kind, options: [option({ text: "True", correct: true }), option({ text: "False" })] };
     default: {
@@ -83,6 +86,7 @@ export function AnswerRows({ form, errors, patch }: {
       {form.kind === "order" && <Order form={form} patch={patch} set={set} />}
       {form.kind === "blank" && <Blank form={form} patch={patch} set={set} />}
       {form.kind === "subnet" && <Subnet form={form} patch={patch} />}
+      {form.kind === "ai_answer" && <AiParts form={form} patch={patch} set={set} />}
       {problem && <p role="alert" className="text-[11px] text-danger">{problem}</p>}
     </fieldset>
   );
@@ -222,6 +226,50 @@ function Blank({ form, patch, set }: RowsProps) {
         );
       })}
       <Add disabled={options.length >= MAX_FIELDS} onClick={() => patch({ options: [...options, option({ accept: [], type: "text" })] })}>Add answer</Add>
+    </>
+  );
+}
+
+function AiParts({ form, patch, set }: RowsProps) {
+  const { options } = form;
+  return (
+    <>
+      <legend className={LABEL + " mb-1.5"}>The AI assistant&apos;s answer</legend>
+      <p className="text-xs text-fg-muted">
+        Write what someone asked an AI assistant and what it answered, split into parts. Students say which parts are
+        correct, risky or wrong. The text is yours: no AI is used in the exam.
+      </p>
+      <MarkdownField label={<>What it was asked <span className="font-normal normal-case">(optional)</span></>}
+        value={form.ai_request} onChange={(ai_request) => patch({ ai_request })} rows={2} maxLength={5000}
+        placeholder="e.g. Write a configuration that lets PC1 reach the Internet" />
+      {options.map((o, i) => (
+        <div key={i} className="space-y-2 rounded-lg border border-line p-3">
+          <div className="flex items-center gap-1">
+            <span className={LABEL + " flex-1"}>Part {i + 1}</span>
+            <IconButton label={`Move part ${i + 1} up`} disabled={i === 0} onClick={() => patch({ options: swap(options, i, i - 1) })}><ArrowUp size={13} /></IconButton>
+            <IconButton label={`Move part ${i + 1} down`} disabled={i === options.length - 1} onClick={() => patch({ options: swap(options, i, i + 1) })}><ArrowDown size={13} /></IconButton>
+            <IconButton label={`Remove part ${i + 1}`} disabled={options.length <= 2}
+              onClick={() => patch({ options: options.filter((_, n) => n !== i) })}><Trash2 size={13} /></IconButton>
+          </div>
+          <textarea value={o.text} rows={Math.min(8, Math.max(2, o.text.split("\n").length))} maxLength={1000} spellCheck={false}
+            aria-label={`Text of part ${i + 1}`} placeholder={"Text, or a configuration between ``` lines"}
+            className={FIELD + " resize-y"} onChange={(e) => set(i, { text: e.target.value })} />
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[9rem_1fr]">
+            <select value={o.verdict ?? ""} aria-label={`Part ${i + 1} is`} className={FIELD}
+              onChange={(e) => set(i, { verdict: e.target.value as AnswerOption["verdict"] })}>
+              <option value="">This part is…</option>
+              {VERDICTS.map((v) => <option key={v.id} value={v.id}>{v.text}</option>)}
+            </select>
+            <input value={o.note ?? ""} maxLength={1000} aria-label={`Why part ${i + 1} is`} placeholder="Why, shown with the answers (optional)"
+              className={FIELD} onChange={(e) => set(i, { note: e.target.value })} />
+          </div>
+        </div>
+      ))}
+      <Add disabled={options.length >= MAX_ITEMS} onClick={() => patch({ options: [...options, option({ verdict: "" })] })}>Add part</Add>
+      <p className="text-[11px] text-fg-muted">
+        Risky means it would work, but isn&apos;t safe or wise: secrets sent to the assistant, a step that cuts you off, or a
+        change nobody checks. The parts stay in this order.
+      </p>
     </>
   );
 }

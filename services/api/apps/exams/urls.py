@@ -8,7 +8,9 @@ from django.urls import path
 
 from . import attempt_views as attempts
 from . import exam_views as exams
+from . import grade_views as grades
 from . import question_views as questions
+from . import review_views as reviews
 
 urlpatterns = [
     # ── Question bank
@@ -23,6 +25,9 @@ urlpatterns = [
          name="question-clean-checks"),
     path("questions/suggest-checks/", questions.QuestionSuggestChecksView.as_view(),
          name="question-suggest-checks"),
+    path("questions/reviewers/", reviews.ReviewersView.as_view(), name="question-reviewers"),
+    path("questions/<uuid:question_id>/review/", reviews.QuestionReviewView.as_view(),
+         name="question-review"),
     path("questions/<uuid:question_id>/", questions.QuestionDetailView.as_view(),
          name="question-detail"),
     path("questions/<uuid:question_id>/duplicate/", questions.QuestionDuplicateView.as_view(),
@@ -35,6 +40,8 @@ urlpatterns = [
          attempts.AttemptCheckView.as_view(), name="attempt-check"),
     path("attempts/<uuid:attempt_id>/items/<int:position>/lab/",
          attempts.AttemptLabView.as_view(), name="attempt-lab"),
+    path("attempts/<uuid:attempt_id>/items/<int:position>/points/",
+         grades.AttemptPointsView.as_view(), name="attempt-points"),
     path("attempts/<uuid:attempt_id>/next/", attempts.AttemptNextView.as_view(), name="attempt-next"),
     path("attempts/<uuid:attempt_id>/submit/", attempts.AttemptSubmitView.as_view(),
          name="attempt-submit"),

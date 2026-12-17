@@ -9,7 +9,7 @@ class QuestionAdmin(admin.ModelAdmin):
     list_filter = ["status", "shared", "track", "difficulty"]
     list_select_related = ["current", "author"]
     search_fields = ["current__prompt", "topic", "author__email"]
-    raw_id_fields = ["author", "current"]
+    raw_id_fields = ["author", "reviewer", "current"]
 
 
 @admin.register(Exam)

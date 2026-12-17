@@ -8,6 +8,7 @@
 import { ArrowLeft, Check, CloudOff, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Markdown } from "@/components/ui/Markdown";
+import { DiagramView } from "@/components/exams/Diagram";
 import { Exhibit } from "@/components/exams/QuestionView";
 import { formatWhen } from "@/lib/assignments-api";
 import type { ExamLab } from "@/lib/exams-api";
@@ -59,6 +60,7 @@ export function ExamPanel({ exam, saving, leaving, onBack }: {
       )}
 
       <Markdown>{exam.prompt}</Markdown>
+      <DiagramView diagram={exam.diagram} />
       <Exhibit text={exam.exhibit} />
 
       <Button size="sm" data-ripple loading={leaving} onClick={onBack} className="w-full justify-center">

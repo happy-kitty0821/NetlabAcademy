@@ -14,7 +14,10 @@
 import { useId } from "react";
 import { Check, Lightbulb, X } from "lucide-react";
 import { Markdown } from "@/components/ui/Markdown";
+import type { Diagram } from "@/lib/diagram";
 import type { AnswerField, QuestionKind } from "@/lib/exams-api";
+import { AiAnswer } from "./AiAnswer";
+import { DiagramView } from "./Diagram";
 import { PlaceItems } from "./PlaceItems";
 import { TypedFields } from "./TypedFields";
 
@@ -36,19 +39,24 @@ export function Exhibit({ text }: { text: string }) {
 }
 
 export function QuestionView({
-  kind, prompt, exhibit, options, choose, targets, many, fields, answer, correct, right, explanation, disabled, onChange, children,
+  kind, prompt, exhibit, diagram, options, choose, targets, many, fields, aiRequest, answer, correct, right, notes,
+  explanation, disabled, onChange, children,
 }: {
   kind: QuestionKind;
   prompt: string;
   exhibit: string;
+  diagram?: Diagram | null;
   options: { id: string; text: string }[];
   /** How many options to choose, or items to place. */
   choose: number;
-  /** Drag and drop and ordering: the places. */
+  /** Drag and drop and ordering: the places.  AI answers: the verdicts. */
   targets?: { id: string; text: string }[];
   many?: boolean;
   /** Typed answers. */
   fields?: Record<string, AnswerField>;
+  /** AI answers: what the assistant was asked, and why each part is what it is. */
+  aiRequest?: string;
+  notes?: Record<string, string>;
   answer: string[];
   /** The correct answer, when it may be shown. */
   correct?: string[] | null;
@@ -64,6 +72,7 @@ export function QuestionView({
   const full = multiple && answer.length >= choose;
   const placing = kind === "match" || kind === "order";
   const typing = kind === "blank" || kind === "subnet";
+  const judging = kind === "ai_answer";
 
   function pick(id: string) {
     if (!onChange) return;
@@ -75,8 +84,13 @@ export function QuestionView({
   return (
     <div className="space-y-4">
       <Markdown className="text-[15px]">{prompt}</Markdown>
+      <DiagramView diagram={diagram} />
       <Exhibit text={exhibit} />
 
+      {judging && (
+        <AiAnswer request={aiRequest ?? ""} parts={options} verdicts={targets ?? []} answer={answer} correct={correct}
+          notes={notes} disabled={disabled} onChange={onChange} />
+      )}
       {placing && (
         <fieldset className="min-w-0" disabled={disabled}>
           <legend className="mb-2 text-xs font-medium text-fg-muted">
@@ -93,7 +107,7 @@ export function QuestionView({
           disabled={disabled} onChange={onChange} />
       )}
       {children}
-      {!placing && !typing && kind !== "lab" && <fieldset className="space-y-2" disabled={disabled || !onChange}>
+      {!placing && !typing && !judging && kind !== "lab" && <fieldset className="space-y-2" disabled={disabled || !onChange}>
         <legend className="mb-2 text-xs font-medium text-fg-muted">
           {multiple ? `Choose ${NUMBER_WORDS[choose] ?? choose}.` : kind === "true_false" ? "True or false?" : "Choose one."}
         </legend>

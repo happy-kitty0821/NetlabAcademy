@@ -16,15 +16,22 @@ from apps.courses.serializers import PersonSerializer
 
 from . import kinds, labs
 from .blueprints import TRACK_IDS, is_domain
-from .models import Question, QuestionKind, QuestionStatus, QuestionVersion
+from .diagrams import DiagramSerializer
+from .models import Question, QuestionKind, QuestionStatus, QuestionVersion, ReviewAction
 
 MIN_OPTIONS, MAX_OPTIONS = 2, 10
-CONTENT_FIELDS = ("kind", "prompt", "exhibit", "options", "answer", "config", "starting_lab",
+CONTENT_FIELDS = ("kind", "prompt", "exhibit", "diagram", "options", "answer", "config", "starting_lab",
                   "explanation", "shuffle")
 
 
 def can_edit(user, question: Question) -> bool:
     return user.role == Role.ADMIN or question.author_id == user.pk
+
+
+def can_review(user, question: Question) -> bool:
+    """The colleague who was asked, or an administrator; never the author."""
+    return (question.status == QuestionStatus.REVIEW and question.author_id != user.pk
+            and (question.reviewer_id == user.pk or user.role == Role.ADMIN))
 
 
 class OptionSerializer(serializers.Serializer):
@@ -40,6 +47,9 @@ class OptionSerializer(serializers.Serializer):
     type = serializers.ChoiceField(choices=kinds.FIELD_TYPES, required=False)
     tolerance = serializers.FloatField(required=False, min_value=0, max_value=1e12)
     unit = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    # A part of an AI assistant's answer: what to say of it, and why.
+    verdict = serializers.ChoiceField(choices=[v["id"] for v in kinds.VERDICTS], required=False, allow_blank=True)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=1000)
 
 
 class TargetSerializer(serializers.Serializer):
@@ -98,7 +108,8 @@ def clean_options(kind: str, options: list[dict], known: set[str]) -> tuple[list
 
 def version_data(version: QuestionVersion) -> dict:
     """A version with its answers marked (for instructors)."""
-    extra = {"targets": [], "subnet": None, "sample": None, "lab": None, "checks": []}
+    extra = {"targets": [], "subnet": None, "sample": None, "lab": None, "checks": [],
+             "ai_request": ""}
     if version.kind in kinds.PAIR_KINDS:
         extra.update(kinds.author_data(version))
     elif version.kind == QuestionKind.LAB:
@@ -108,6 +119,7 @@ def version_data(version: QuestionVersion) -> dict:
         "kind": version.kind,
         "prompt": version.prompt,
         "exhibit": version.exhibit,
+        "diagram": version.diagram or None,
         "options": [{**o, "correct": o["id"] in version.answer} for o in version.options],
         "explanation": version.explanation,
         "shuffle": version.shuffle,
@@ -123,9 +135,12 @@ class QuestionSerializer(serializers.ModelSerializer):
     # Console output lines up on its spaces, so they're kept.
     exhibit = serializers.CharField(
         max_length=20000, allow_blank=True, required=False, trim_whitespace=False, write_only=True)
+    diagram = DiagramSerializer(write_only=True, required=False, allow_null=True)
     options = OptionSerializer(many=True, write_only=True, required=False)
     targets = TargetSerializer(many=True, write_only=True, required=False)
     subnet = SubnetSerializer(write_only=True, required=False, allow_null=True)
+    # What the AI assistant was asked; the parts of its answer are the options.
+    ai_request = serializers.CharField(max_length=5000, allow_blank=True, required=False, write_only=True)
     # Lab questions: the lab to start from (the question keeps a copy; sending
     # it again takes the lab as it is now) and the checks (courses.checks).
     lab_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
@@ -136,19 +151,52 @@ class QuestionSerializer(serializers.ModelSerializer):
 
     author = PersonSerializer(read_only=True)
     can_edit = serializers.SerializerMethodField()
+    can_review = serializers.SerializerMethodField()
+    reviewer = PersonSerializer(read_only=True)
+    # Who approved it as it is now.
+    reviewed_by = serializers.SerializerMethodField()
+    # Every step of its reviews, for the author and the reviewer.
+    reviews = serializers.SerializerMethodField()
     exam_count = serializers.IntegerField(read_only=True, default=0)
 
     class Meta:
         model = Question
         fields = [
             "id", "author", "status", "shared", "track", "domain", "topic", "difficulty",
-            "kind", "prompt", "exhibit", "options", "targets", "subnet", "lab_id", "checks",
-            "explanation", "shuffle", "can_edit", "exam_count", "created_at", "updated_at",
+            "kind", "prompt", "exhibit", "diagram", "options", "targets", "subnet", "ai_request",
+            "lab_id", "checks", "explanation", "shuffle", "can_edit", "can_review", "reviewer",
+            "reviewed_by", "reviews", "exam_count", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def get_can_edit(self, question) -> bool:
         return can_edit(self.context["request"].user, question)
+
+    def get_can_review(self, question) -> bool:
+        return can_review(self.context["request"].user, question)
+
+    def get_reviewed_by(self, question):
+        if question.status != QuestionStatus.PUBLISHED:
+            return None
+        done = [r for r in question.reviews.all()
+                if r.action == ReviewAction.APPROVED and r.version_id == question.current_id]
+        return PersonSerializer(done[-1].by).data if done and done[-1].by else None
+
+    def get_reviews(self, question) -> list[dict]:
+        user = self.context["request"].user
+        if not can_edit(user, question) and not can_review(user, question):
+            return []
+        return [{
+            "action": r.action, "version": r.version.number, "comment": r.comment, "created_at": r.created_at,
+            "by": PersonSerializer(r.by).data if r.by else None,
+            "reviewer": PersonSerializer(r.reviewer).data if r.reviewer else None,
+        } for r in question.reviews.all()]
+
+    def validate_status(self, status):
+        # Saving a question that is in review leaves it there; asking for a review goes through review/.
+        if status == QuestionStatus.REVIEW and (self.instance is None or self.instance.status != status):
+            raise serializers.ValidationError("Ask a colleague to review the question instead.")
+        return status
 
     def to_representation(self, question):
         return {**super().to_representation(question), **version_data(question.current)}
@@ -177,13 +225,15 @@ class QuestionSerializer(serializers.ModelSerializer):
         current = self.instance.current if self.instance else None
         targets, subnet = data.pop("targets", None), data.pop("subnet", None)
         lab_id, checks = data.pop("lab_id", None), data.pop("checks", None)
-        if (current is None or any(v is not None for v in (targets, subnet, lab_id, checks))
+        ai_request = data.pop("ai_request", None)
+        if (current is None or any(v is not None for v in (targets, subnet, lab_id, checks, ai_request))
                 or any(f in data for f in CONTENT_FIELDS)):
             kind = data.get("kind") or current.kind
             options = data.pop("options", None)
             if options is None and current is None and kind not in (QuestionKind.SUBNET, QuestionKind.LAB):
                 raise serializers.ValidationError({"options": ["This field is required."]})
-            before = version_data(current) if current else {"options": [], "targets": [], "subnet": None}
+            before = version_data(current) if current else {
+                "options": [], "targets": [], "subnet": None, "ai_request": ""}
             options = before["options"] if options is None else options
             known = {o["id"] for o in before["options"]}
             prompt = data.pop("prompt", current.prompt if current else "")
@@ -196,7 +246,8 @@ class QuestionSerializer(serializers.ModelSerializer):
             elif kind in kinds.PAIR_KINDS:
                 made = kinds.content(
                     kind, prompt, options, before["targets"] if targets is None else targets,
-                    subnet or before["subnet"] or {}, known, {t["id"] for t in before["targets"]})
+                    subnet or before["subnet"] or {}, known, {t["id"] for t in before["targets"]},
+                    before["ai_request"] if ai_request is None else ai_request)
                 stored, answer, config = made["options"], made["answer"], made["config"]
             else:
                 stored, answer = clean_options(kind, options, known)
@@ -206,6 +257,8 @@ class QuestionSerializer(serializers.ModelSerializer):
                 "config": config,
                 "starting_lab": start,
                 "exhibit": data.pop("exhibit", current.exhibit if current else "").strip("\r\n").rstrip(),
+                "diagram": (data.pop("diagram") if "diagram" in data
+                            else current.diagram if current else None) or {},
                 "options": stored,
                 "answer": answer,
                 "explanation": data.pop("explanation", current.explanation if current else ""),
@@ -225,9 +278,13 @@ class QuestionSerializer(serializers.ModelSerializer):
     def update(self, question, data):
         content = data.pop("content", None)
         # Two saves at once must not both become the same version number.
-        Question.objects.select_for_update().get(pk=question.pk)
+        now = Question.objects.select_for_update().get(pk=question.pk)
+        if data.get("status", QuestionStatus.REVIEW) == QuestionStatus.REVIEW:
+            # As it is, also when the reviewer decided since this was read.
+            data["status"] = now.status
         for name, value in data.items():
             setattr(question, name, value)
+        question.reviewer = now.reviewer if question.status == QuestionStatus.REVIEW else None
         question.save()
         if content is not None:
             save_version(question, content, self.context["request"].user)

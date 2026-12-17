@@ -367,6 +367,9 @@ class ExamResultsView(APIView):
         attempts = attempts_by_student([exam], students)
         allowances = {a.student_id: a for a in exam.allowances.all()}
         now = timezone.now()
+        # Attempts with points an instructor gave by hand.
+        changed = set(AttemptItem.objects.filter(attempt__exam=exam, auto_credit__isnull=False)
+                      .values_list("attempt_id", flat=True))
 
         rows, counting_all = [], []
         for student in students:
@@ -380,7 +383,7 @@ class ExamResultsView(APIView):
                 "state": engine.student_state(exam, mine, allowance, now),
                 "attempts": [
                     {**attempt_summary(exam, a), "times_opened": a.times_opened,
-                     "times_left": a.times_left} for a in mine],
+                     "times_left": a.times_left, "changed": a.pk in changed} for a in mine],
                 "counting_id": str(counting.pk) if counting else None,
                 "percent": counting.percent if counting else None,
                 "grade": engine.grade(exam, counting),

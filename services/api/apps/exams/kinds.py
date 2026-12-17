@@ -9,6 +9,8 @@ The question types that aren't plain options to tick.
     blank    type the answer into one or more fields: text, a number or an
              IP address
     subnet   an IPv4 subnetting problem with other numbers for every attempt
+    ai_answer  judge each part of an AI assistant's answer: correct, risky or
+             wrong.  The text is the author's; no model is asked anything.
 
 What a version stores, next to its ``options`` ([{id, text}]: the items, or
 the fields) and ``answer``:
@@ -18,6 +20,8 @@ the fields) and ``answer``:
     blank    config {"fields": {id: {"type", "unit"}}}    answer [{id, accept, tolerance}]
     subnet   config {"ask", "min", "max"}                 answer []: worked out from
              the attempt's own numbers (``AttemptItem.params``)
+    ai_answer  the parts in order; config {"request", "notes": {id: why}}
+             answer ["part>verdict"]
 
 A student's answer is a list of strings for every kind: option ids for the
 plain ones, "item>target" or "field>what they typed" here.
@@ -36,13 +40,17 @@ from rest_framework import serializers
 
 from .models import QuestionKind
 
-PAIR_KINDS = {QuestionKind.MATCH, QuestionKind.ORDER, QuestionKind.BLANK, QuestionKind.SUBNET}
+PAIR_KINDS = {QuestionKind.MATCH, QuestionKind.ORDER, QuestionKind.BLANK, QuestionKind.SUBNET,
+              QuestionKind.AI_ANSWER}
 TYPED_KINDS = {QuestionKind.BLANK, QuestionKind.SUBNET}
 
 MIN_ITEMS, MAX_ITEMS = 2, 10
 MIN_TARGETS, MAX_TARGETS = 2, 8
 MAX_FIELDS, MAX_ACCEPT, MAX_TYPED = 6, 20, 200
 FIELD_TYPES = ("text", "number", "ip")
+
+VERDICTS = [{"id": "correct", "text": "Correct"}, {"id": "risky", "text": "Risky"},
+            {"id": "wrong", "text": "Wrong"}]
 
 SUBNET_ASK = {
     "network": "Network address",
@@ -149,7 +157,7 @@ def _entries(rows: list[dict], known: set[str], field: str, what: str) -> list[d
 
 
 def content(kind: str, prompt: str, options: list[dict], targets: list[dict], subnet: dict,
-            known: set[str], known_targets: set[str]) -> dict:
+            known: set[str], known_targets: set[str], ai_request: str = "") -> dict:
     """Check a question of one of these kinds; returns its options, answer and config."""
     if kind == QuestionKind.MATCH:
         return _match(options, targets, known, known_targets)
@@ -160,6 +168,8 @@ def content(kind: str, prompt: str, options: list[dict], targets: list[dict], su
                 "answer": [pair(o["id"], n) for n, o in enumerate(stored, start=1)]}
     if kind == QuestionKind.BLANK:
         return _blank(options, known)
+    if kind == QuestionKind.AI_ANSWER:
+        return _ai_answer(options, known, ai_request)
     return _subnet(prompt, subnet)
 
 
@@ -188,6 +198,17 @@ def _match(options, targets, known, known_targets) -> dict:
         _bad("targets", f"No item goes to “{empty[0][:60]}”.")
     return {"options": items, "answer": answer,
             "config": {"targets": places, "many": max(used.values()) > 1}}
+
+
+def _ai_answer(options, known, request: str) -> dict:
+    if not MIN_ITEMS <= len(options) <= MAX_ITEMS:
+        _bad("options", f"Give the answer in {MIN_ITEMS} to {MAX_ITEMS} parts.")
+    stored = _entries(options, known, "options", "part")
+    if any(not row.get("verdict") for row in options):
+        _bad("options", "Say for every part whether it is correct, risky or wrong.")
+    notes = {o["id"]: row["note"].strip() for o, row in zip(stored, options) if (row.get("note") or "").strip()}
+    return {"options": stored, "answer": [pair(o["id"], row["verdict"]) for o, row in zip(stored, options)],
+            "config": {"request": request.strip(), "notes": notes}}
 
 
 def _blank(options, known) -> dict:
@@ -283,6 +304,8 @@ def shape(version) -> dict:
     if version.kind == QuestionKind.SUBNET:
         return {"fields": {a: {"type": "number" if a == "hosts" else "ip", "unit": ""}
                            for a in version.config["ask"]}}
+    if version.kind == QuestionKind.AI_ANSWER:
+        return {"targets": VERDICTS, "many": True, "ai_request": version.config["request"]}
     return {}
 
 
@@ -371,6 +394,11 @@ def author_data(version) -> dict:
                 "options": [{**o, "target": index.get(goes.get(o["id"]))} for o in version.options]}
     if kind == QuestionKind.ORDER:
         return {"options": version.options}
+    if kind == QuestionKind.AI_ANSWER:
+        verdicts = dict(a.split(">", 1) for a in version.answer)
+        return {"ai_request": config["request"],
+                "options": [{**o, "verdict": verdicts[o["id"]], "note": config["notes"].get(o["id"], "")}
+                            for o in version.options]}
     if kind == QuestionKind.BLANK:
         answers = {a["id"]: a for a in version.answer}
         return {"options": [{**o, **config["fields"][o["id"]], "accept": answers[o["id"]]["accept"],

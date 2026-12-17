@@ -16,6 +16,8 @@ The question bank, for instructors and administrators only.
     PATCH  questions/<id>/             change it (its author and admins)
     DELETE questions/<id>/             delete it, if no exam uses it
     POST   questions/<id>/duplicate/   your own draft copy
+
+Having a question reviewed is in ``review_views``.
 """
 
 from __future__ import annotations
@@ -44,12 +46,14 @@ from .question_serializers import CONTENT_FIELDS, QuestionSerializer, can_edit, 
 def visible_questions(user):
     qs = Question.objects.filter(current__isnull=False)
     if user.role != Role.ADMIN:
-        qs = qs.filter(Q(author=user) | Q(shared=True, status=QuestionStatus.PUBLISHED))
+        qs = qs.filter(Q(author=user) | Q(shared=True, status=QuestionStatus.PUBLISHED)
+                       | Q(reviewer=user, status=QuestionStatus.REVIEW))
     return qs
 
 
-def _with_details(qs):
-    return qs.select_related("author", "current").annotate(
+def with_details(qs):
+    return qs.select_related("author", "reviewer", "current").prefetch_related(
+        "reviews__by", "reviews__reviewer", "reviews__version").annotate(
         exam_count=Count("exam_uses", distinct=True))
 
 
@@ -73,6 +77,8 @@ def filtered(qs, params, user):
         qs = qs.filter(author=user)
     elif params.get("owner") == "shared":
         qs = qs.filter(shared=True).exclude(author=user)
+    elif params.get("owner") == "review":
+        qs = qs.filter(status=QuestionStatus.REVIEW, reviewer=user)
     if params.get("usable") == "1":
         qs = qs.filter(status=QuestionStatus.PUBLISHED)
     return qs
@@ -99,7 +105,7 @@ class QuestionListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         user = self.request.user
         qs = filtered(visible_questions(user), self.request.query_params, user)
-        return _with_details(qs).order_by("-created_at", "-id")
+        return with_details(qs).order_by("-created_at", "-id")
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
@@ -121,7 +127,7 @@ class QuestionDetailView(generics.RetrieveUpdateDestroyAPIView):
     lookup_url_kwarg = "question_id"
 
     def get_queryset(self):
-        return _with_details(visible_questions(self.request.user))
+        return with_details(visible_questions(self.request.user))
 
     def _editable(self, question):
         if not can_edit(self.request.user, question):
@@ -215,9 +221,10 @@ class QuestionSuggestChecksView(APIView):
 
 class BulkSerializer(serializers.Serializer):
     ACTIONS = {
-        "publish": {"status": QuestionStatus.PUBLISHED},
-        "draft": {"status": QuestionStatus.DRAFT},
-        "archive": {"status": QuestionStatus.ARCHIVED},
+        # A question in review leaves it: nobody has to look at it any more.
+        "publish": {"status": QuestionStatus.PUBLISHED, "reviewer": None},
+        "draft": {"status": QuestionStatus.DRAFT, "reviewer": None},
+        "archive": {"status": QuestionStatus.ARCHIVED, "reviewer": None},
         "share": {"shared": True},
         "unshare": {"shared": False},
         "delete": None,
