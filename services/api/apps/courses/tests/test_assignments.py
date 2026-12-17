@@ -13,8 +13,9 @@ from datetime import timedelta
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import AccountStatus, Role, User
 from apps.courses.models import (
     Assignment, AssignmentStatus, Course, CourseStatus, Enrollment, Submission, SubmissionStatus,
 )
@@ -138,6 +139,24 @@ class VisibilityTests(AssignmentTestCase):
         a = self.make()
         self.assertEqual(self.client_for(self.outsider).get(url(a)).status_code, 404)
         self.assertEqual(self.client_for(self.outsider).get(list_url(self.course)).status_code, 404)
+
+    def test_a_student_taken_off_the_course_loses_the_assignment(self):
+        a = self.make()
+        self.start(a)
+        self.course.enrollments.filter(student=self.student).delete()
+        client = self.client_for(self.student)
+        self.assertEqual(client.get(url(a)).status_code, 404)
+        for action in ("start", "submit", "unsubmit", "check", "reset"):
+            self.assertEqual(client.post(url(a, action)).status_code, 404, action)
+
+    def test_a_suspended_account_is_out_at_once(self):
+        a = self.make()
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {AccessToken.for_user(self.student)}")
+        self.assertEqual(client.get(url(a)).status_code, 200)
+        self.student.status = AccountStatus.SUSPENDED
+        self.student.save()
+        self.assertEqual(client.get(url(a)).status_code, 401)
 
     def test_managers_see_counts(self):
         a = self.make()

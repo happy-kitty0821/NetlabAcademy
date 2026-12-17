@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { CantOpen, CopyLinkButton } from "@/components/courses/ShareLink";
 import { Markdown } from "@/components/ui/Markdown";
 import { formatDue, formatWhen } from "@/lib/assignments-api";
 import {
@@ -31,17 +32,20 @@ export function ExamDetail() {
   const { courseId, examId } = useParams<{ courseId: string; examId: string }>();
   const [exam, setExam] = useState<Exam | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setExam(await getExam(examId));
       setError(null);
     } catch (err) {
-      setError(errorText(err));
+      if ((err as { error?: { code?: string } })?.error?.code === "not_found") setMissing(true);
+      else setError(errorText(err));
     }
   }, [examId]);
   useEffect(() => { void load(); }, [load]);
 
+  if (missing) return <CantOpen what="exam" />;
   if (!exam) {
     return error ? (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
@@ -195,6 +199,7 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
                 <EyeOff size={13} aria-hidden="true" /> Back to draft
               </Button>
             )}
+            {!draft && <CopyLinkButton path={examHref(exam.course_id, exam.id)} />}
             <Button size="sm" variant="secondary" data-ripple disabled={busy} onClick={() => setEditing(true)}>
               <Pencil size={13} aria-hidden="true" /> Settings
             </Button>

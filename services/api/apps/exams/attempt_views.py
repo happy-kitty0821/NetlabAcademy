@@ -181,11 +181,18 @@ def attempts_with_details():
     return ExamAttempt.objects.select_related("exam__course__instructor", "student")
 
 
+def _require_enrolled(user, attempt: ExamAttempt) -> None:
+    """Checked on every request: a student can be taken off the course mid-exam."""
+    if not attempt.exam.course.enrollments.filter(student=user).exists():
+        raise NotFound("Attempt not found.")
+
+
 def readable_attempt(user, attempt_id) -> ExamAttempt:
     attempt = get_object_or_404(attempts_with_details(), pk=attempt_id)
     if can_manage(user, attempt.exam.course):
         return attempt
     if attempt.student_id == user.pk and attempt.exam.status == ExamStatus.PUBLISHED:
+        _require_enrolled(user, attempt)
         return attempt
     raise NotFound("Attempt not found.")
 
@@ -194,6 +201,7 @@ def open_attempt(user, attempt_id) -> ExamAttempt:
     """The student's own running attempt, locked; call inside a transaction."""
     attempt = get_object_or_404(
         attempts_with_details().select_for_update(of=("self",)), pk=attempt_id, student=user)
+    _require_enrolled(user, attempt)
     late = attempt.deadline is not None and timezone.now() > attempt.deadline + engine.GRACE
     if attempt.status != AttemptStatus.IN_PROGRESS or late:
         raise ValidationError({"detail": ["This attempt is finished, so answers can't change."]})
@@ -439,7 +447,8 @@ class AttemptSubmitView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, attempt_id):
-        own = get_object_or_404(ExamAttempt, pk=attempt_id, student=request.user)
+        own = get_object_or_404(attempts_with_details(), pk=attempt_id, student=request.user)
+        _require_enrolled(request.user, own)
         engine.close_overdue(ExamAttempt.objects.filter(pk=own.pk))
         submitted = False
         with transaction.atomic():

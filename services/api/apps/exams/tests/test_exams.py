@@ -16,7 +16,9 @@ from types import SimpleNamespace
 from django.utils import timezone
 from rest_framework.renderers import JSONRenderer
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
 
+from apps.accounts.models import AccountStatus
 from apps.courses.models import CourseStatus
 from apps.exams import engine
 from apps.exams.models import Exam, ExamAllowance, ExamAttempt, ExamQuestion, Question
@@ -49,6 +51,34 @@ class SettingTests(ExamTestCase):
         self.call(self.outsider, "post", f"{open_exam.pk}/start/", expect=404)
         for path in ("questions/", "results/"):
             self.call(self.sam, "get", f"{open_exam.pk}/{path}", expect=403)
+
+    def test_a_student_taken_off_the_course_loses_the_exam(self):
+        exam = self.exam(feedback="each")
+        taken = self.take(exam, student=self.kit)
+        attempt = self.start(exam)
+        item, path = attempt["items"][0], f"attempts/{attempt['id']}/"
+        enrollment = self.course.enrollments.get(student=self.sam)
+        self.course.enrollments.all().delete()
+        self.call(self.kit, "get", f"attempts/{taken['id']}/", expect=404)      # handed in before
+        self.call(self.sam, "get", f"{exam.pk}/", expect=404)
+        self.call(self.sam, "get", path, expect=404)
+        self.choose(attempt, item, item["options"][0]["text"], expect=404)
+        self.call(self.sam, "post", f"{path}items/{item['position']}/check/", {}, 404)
+        self.call(self.sam, "post", f"{path}submit/", {}, 404)
+        self.assertEqual(ExamAttempt.objects.get(pk=attempt["id"]).status, "in_progress")
+        self.call(self.teacher, "get", f"attempts/{taken['id']}/")              # kept for the instructor
+        enrollment.save(force_insert=True)                                      # back on the course
+        self.call(self.sam, "post", f"{path}submit/", {})
+
+    def test_a_suspended_account_is_out_at_once(self):
+        exam = self.exam()
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {AccessToken.for_user(self.sam)}")
+        urls = [f"/api/v1/exams/{exam.pk}/", f"/api/v1/exams/attempts/{self.start(exam)['id']}/"]
+        self.assertEqual([client.get(u).status_code for u in urls], [200, 200])
+        self.sam.status = AccountStatus.SUSPENDED
+        self.sam.save()
+        self.assertEqual([client.get(u).status_code for u in urls], [401, 401])
 
     def test_settings_are_checked(self):
         now = timezone.now()

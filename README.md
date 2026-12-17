@@ -287,7 +287,7 @@ locally.
 | Users, roles and admin user management | Working |
 | Full role-based access control | In progress |
 | Courses, assignments, automatic checks and grading | Working |
-| Question bank and exams (multiple choice, multiple select, true/false, drag and drop, ordering, fill-in, subnetting, AI answers, labs, network diagrams), question review, manual point changes with history | Working |
+| Question bank and exams (multiple choice, multiple select, true/false, drag and drop, ordering, fill-in, subnetting, AI answers, labs, network diagrams), question review, manual point changes with history. Assignments and exams share by link, which opens only for active accounts enrolled in the course | Working |
 | Packet capture questions | Planned |
 | CCNA 200-301 v2.0 coverage (IPv4 ACLs, NAT/PAT, an Internet cloud, IPv6 with OSPFv3 and RA guard, HSRP/VRRP/GLBP, SSH/Telnet, NTP, AAA, TFTP/FTP/SCP and SNMP done; wireless to come) | In progress |
 | CCNP Enterprise (ENCOR) coverage (EIGRP, BGP, VRF, QoS, NETCONF) | Planned |
