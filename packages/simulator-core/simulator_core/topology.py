@@ -91,6 +91,8 @@ class Interface:
     ipv6_slaac: list = field(default_factory=list)
     # A PC's IPv6 default gateway (static, or the router an RA came from).
     ipv6_gateway: Optional[str] = None
+    #: A PC's IPv6 DNS server (asked when there is no IPv4 one, or it is silent).
+    ipv6_dns_server: Optional[str] = None
     # "ipv6 nd ra suppress [all]": "" (send RAs), "ra" (no periodic ones)
     # or "all" (none, not even in answer to a solicitation).
     ipv6_ra_suppress: str = ""

@@ -363,7 +363,7 @@ def test_pool_network_may_be_any_address_in_the_subnet(lab):
 @pytest.mark.parametrize("records, message", [
     ([{"name": "bad_name", "address": "1.2.3.4"}], "not a valid host name"),
     ([{"name": "a.lab", "address": "1.2.3"}], "not an IPv4 address"),
-    ([{"name": "a.lab", "address": "1.2.3.4"}, {"name": "A.lab", "address": "1.2.3.5"}], "used twice"),
+    ([{"name": "a.lab", "address": "1.2.3.4"}, {"name": "A.lab", "address": "1.2.3.4"}], "listed twice"),
 ])
 def test_bad_dns_record_is_rejected(lab, records, message):
     sim, s = lab

@@ -229,12 +229,45 @@ LIMITED_BROADCAST = IPv4Address("255.255.255.255")
 
 
 @dataclass(frozen=True)
+class DNSRecord:
+    """
+    One DNS resource record.  ``value`` is the address, name or text;
+    MX and SRV records also have a ``priority``, SRV a ``weight`` and ``port``.
+    """
+
+    name: str
+    type: str                   # A, AAAA, CNAME, MX, NS, PTR, SRV, TXT, SOA
+    value: str
+    ttl: int = 3600
+    priority: int = 0
+    weight: int = 0
+    port: int = 0
+
+    @property
+    def data_value(self) -> str:
+        """The value as IOS and the panel print it (IPv6 addresses in upper case)."""
+        return self.value.upper() if self.type == "AAAA" else self.value
+
+    @property
+    def data(self) -> str:
+        """The record's data on one line, as a zone file has it."""
+        if self.type == "MX":
+            return f"{self.priority} {self.value}"
+        if self.type == "SRV":
+            return f"{self.priority} {self.weight} {self.port} {self.value}"
+        return f'"{self.value}"' if self.type == "TXT" else self.data_value
+
+
+@dataclass(frozen=True)
 class DNSMessage:
     """
-    A DNS query or response for one A record (UDP 53).
+    A DNS query or response (UDP 53) for the ``qtype`` records of a name.
 
-    ``answer`` is set in a response that found the name; ``rcode`` is
-    "NOERROR" or "NXDOMAIN" (the name does not exist).
+    ``records`` are the answers (a CNAME before the records it leads to) and
+    ``additional`` the addresses of the servers they name; ``answer`` is the
+    first IPv4 address among them.  ``rcode`` is "NOERROR" (with no records:
+    the name exists without that type), "NXDOMAIN" (no such name) or
+    "SERVFAIL".  ``hops``: how many servers have passed the query on.
     """
 
     ident: int
@@ -242,13 +275,30 @@ class DNSMessage:
     is_response: bool = False
     answer: Optional[IPv4Address] = None
     rcode: str = "NOERROR"
+    qtype: str = "A"
+    records: tuple[DNSRecord, ...] = ()
+    additional: tuple[DNSRecord, ...] = ()
+    authoritative: bool = True
+    hops: int = 0
+
+    def all_records(self) -> tuple[DNSRecord, ...]:
+        """The answers; an older message only has ``answer``."""
+        if self.records or self.answer is None:
+            return self.records
+        return (DNSRecord(name=self.name, type="A", value=str(self.answer)),)
 
     @property
     def summary(self) -> str:
         if not self.is_response:
-            return f"DNS query A {self.name}"
+            return f"DNS query {self.qtype} {self.name}"
+        if self.records:
+            shown = ", ".join(f"{r.type} {r.data}" for r in self.records[:4])
+            more = f" (+{len(self.records) - 4})" if len(self.records) > 4 else ""
+            return f"DNS response {self.name} {shown}{more}"
         if self.answer is not None:
             return f"DNS response {self.name} A {self.answer}"
+        if self.rcode == "NOERROR":
+            return f"DNS response {self.name} no {self.qtype} record"
         return f"DNS response {self.name} {self.rcode}"
 
 
@@ -977,13 +1027,14 @@ class OSPFv3Hello:
 
 @dataclass(frozen=True)
 class IPv6Packet:
-    """An IPv6 packet header and payload: ICMPv6, a traceroute UDP probe or an OSPFv3 hello."""
+    """An IPv6 packet header and payload: ICMPv6, a traceroute UDP probe, DNS or an OSPFv3 hello."""
 
     src: IPv6Address
     dst: IPv6Address
     next_header: int        # 58 = ICMPv6, 17 = UDP, 89 = OSPF
     hop_limit: int
-    payload: Optional[Union[ICMPv6Message, UDPProbe, OSPFv3Hello, HSRPMessage, VRRPMessage]] = None
+    payload: Optional[Union[ICMPv6Message, UDPProbe, OSPFv3Hello, HSRPMessage, VRRPMessage,
+                            DNSMessage]] = None
 
     NEXT_HEADER_ICMPV6: ClassVar[int] = 58
     NEXT_HEADER_UDP: ClassVar[int] = 17
@@ -1002,6 +1053,10 @@ class IPv6Packet:
     @property
     def udp_probe(self) -> Optional[UDPProbe]:
         return self.payload if isinstance(self.payload, UDPProbe) else None
+
+    @property
+    def dns(self) -> Optional[DNSMessage]:
+        return self.payload if isinstance(self.payload, DNSMessage) else None
 
     @property
     def ospfv3(self) -> Optional[OSPFv3Hello]:

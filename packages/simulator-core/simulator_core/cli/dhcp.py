@@ -513,6 +513,8 @@ class DhcpCommands:
             dns = iface.dns_server
         else:
             dns = ", ".join(str(d) for d in lease.dns_servers) if lease else ""
+        if iface.ipv6_dns_server:
+            dns = ", ".join(x for x in (dns, iface.ipv6_dns_server.upper()) if x)
         lines.append(f"   DNS Servers.....................: {dns or '0.0.0.0'}")
         lines.append("")
         return "\n".join(lines)

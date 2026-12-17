@@ -214,11 +214,16 @@ class RoutingCommands:
         return ""
 
     def _ipconfig_dns(self, tokens: list[str], iface) -> str:
-        """ipconfig /dns <ip> sets the PC's DNS server; ipconfig /dns none clears it."""
+        """ipconfig /dns <address> sets the PC's IPv4 or IPv6 DNS server; "none" clears both."""
         if len(tokens) < 3:
             return "% Incomplete command.\nUsage: ipconfig /dns <dns-server> | none"
         if tokens[2].lower() == "none":
-            iface.dns_server = None
+            iface.dns_server = iface.ipv6_dns_server = None
+            return ""
+        from simulator_core.l3.ipv6 import parse_address
+        address6 = parse_address(tokens[2])
+        if address6 is not None and not (address6.is_multicast or address6.is_unspecified):
+            iface.ipv6_dns_server = str(address6)
             return ""
         try:
             iface.dns_server = str(IPv4Address(tokens[2]))
@@ -226,35 +231,61 @@ class RoutingCommands:
             return _invalid_at(" ".join(tokens[:3]), tokens[2])
         return ""
 
-    def _resolve(self, name: str):
+    def _address_types(self) -> tuple[str, ...]:
         """
-        Look *name* up with the PC's DNS server.  Returns (lookup, address);
-        address is None when the name did not resolve.
+        The addresses this PC can use, best first: as on Windows, IPv6 goes
+        before IPv4 when the PC has a global IPv6 address.
+        """
+        from simulator_core.l3.ipv6 import global_addresses
+        iface = self.simulation.get_host(self.device_id)._primary_interface()
+        ipv6 = ("AAAA",) if global_addresses(iface) else ()
+        return ipv6 + (("A",) if iface.ip_config is not None or not ipv6 else ())
+
+    def _resolve(self, name: str, types: tuple[str, ...] = ("A",)):
+        """
+        Look *name* up with the PC's DNS servers, the next one if a server
+        does not answer.  Returns (lookup, address): the first address of
+        *types*, or None when the name did not resolve.
         """
         host = self.simulation.get_host(self.device_id)
-        lookup = host.dns_lookup(name)
-        if lookup.state == "pending":
-            self.simulation.run()
-        return lookup, (lookup.answer if lookup.state == "answered" else None)
+        for server in host.dns_servers() or [None]:
+            for qtype in types:
+                lookup = host.dns_lookup(name, qtype, server)
+                if lookup.state == "pending":
+                    self.simulation.run()
+                if lookup.state != "answered":
+                    break
+                if lookup.address is not None or lookup.rcode != "NOERROR":
+                    return lookup, lookup.address
+            else:
+                break                   # answered: no address of these types
+        return lookup, None
+
+    def _lookup_name(self, name: str, types: Optional[tuple[str, ...]] = None):
+        """(the line printed while asking the DNS server, address or None), on any device."""
+        if not self._is_host():
+            return self._ios_resolve(name, types or ("A", "AAAA"))
+        lookup, address = self._resolve(name, types or self._address_types())
+        if address is None:
+            return "", None
+        from simulator_core.l3.dns_server import fmt
+        return f'Translating "{name}"...domain server ({fmt(lookup.server)}) [OK]\n', address
 
     def _cmd_nslookup(self, tokens: list[str]) -> str:
-        """nslookup <name>: ask the DNS server for a name's address."""
-        if len(tokens) < 2:
-            return "% Incomplete command.\nUsage: nslookup <host-name>"
-        name = tokens[1]
-        lookup, address = self._resolve(name)
-        if lookup.state == "no-server":
-            return ("*** Default servers are not available\n"
-                    "Set a DNS server with \"ipconfig /dns <address>\", or get one by DHCP.")
-        server = f"Server:  [{lookup.server}]\nAddress:  {lookup.server}\n"
-        if lookup.state != "answered":
-            return (f"{server}\nDNS request timed out.\n    timeout was 2 seconds.\n"
-                    f"*** Request to [{lookup.server}] timed-out")
-        if address is None:
-            return f"{server}\n*** [{lookup.server}] can't find {name}: Non-existent domain"
-        return f"{server}\nName:    {name}\nAddress:  {address}"
+        from simulator_core.cli.nslookup import nslookup
+        return nslookup(self, tokens)
 
     def _cmd_ping(self, tokens: list[str]) -> str:
+        if len(tokens) < 2:
+            return "% Incomplete command.\nUsage: ping <ip-address> [repeat <count>]"
+        types = None
+        if self._is_host():
+            # Windows: "-4" and "-6" choose the address of a name.
+            for option, wanted in (("-4", ("A",)), ("-6", ("AAAA",))):
+                if option in tokens[1:]:
+                    tokens, types = [t for t in tokens if t != option], wanted
+        elif tokens[1].lower() == "ip" and len(tokens) > 2:
+            tokens, types = [tokens[0]] + tokens[2:], ("A",)
         if len(tokens) < 2:
             return "% Incomplete command.\nUsage: ping <ip-address> [repeat <count>]"
         ipv6 = self._cmd_ping_ipv6(tokens)          # cli/ipv6.py
@@ -274,16 +305,12 @@ class RoutingCommands:
         if address is not None:
             target = str(address)
         else:
-            if self._is_host():
-                # A PC resolves a name with its DNS server first.
-                lookup, address = self._resolve(target)
-                translated = f'Translating "{target}"...domain server ({lookup.server}) [OK]\n'
-                if address is None:
-                    translated = ""
-            else:
-                translated, address = self._ios_resolve(target)
+            # A name: the host table (IOS) or the DNS server first.
+            translated, address = self._lookup_name(target, types)
             if address is None:
                 return f"{translated}% Unrecognized host or address, or protocol not running."
+            if address.version == 6:
+                return f"{translated}\n{self._ping_ipv6(address, repeat)}"
             target = str(address)
 
         from simulator_core.exceptions import ConfigurationError

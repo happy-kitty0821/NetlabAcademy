@@ -39,7 +39,7 @@ from simulator_core.events import (
     TraceLimitReached,
 )
 from simulator_core.frames import (
-    ARPMessage, DHCPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
+    ARPMessage, DHCPMessage, DNSMessage, DNSRecord, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
     OSPFHello, SipMessage, UDPProbe, VoiceMessage, HSRPMessage, VRRPMessage, GLBPMessage,
     TCPSegment, NTPMessage, AAAMessage, TFTPMessage, FTPMessage, SNMPMessage,
 )
@@ -167,14 +167,27 @@ def _dhcp_from_dict(d: dict[str, Any]) -> DHCPMessage:
     )
 
 
+_DNS_RECORD_FIELDS = ("name", "type", "value", "ttl", "priority", "weight", "port")
+
+
 def _dns_to_dict(m: DNSMessage) -> dict[str, Any]:
+    def rows(records):
+        return [{f: getattr(r, f) for f in _DNS_RECORD_FIELDS} for r in records]
     return {"ident": m.ident, "name": m.name, "is_response": m.is_response,
-            "answer": _opt_ip(m.answer), "rcode": m.rcode, "summary": m.summary}
+            "answer": _opt_ip(m.answer), "rcode": m.rcode, "qtype": m.qtype,
+            "records": rows(m.records), "additional": rows(m.additional),
+            "authoritative": m.authoritative, "hops": m.hops, "summary": m.summary}
 
 
 def _dns_from_dict(d: dict[str, Any]) -> DNSMessage:
+    def records(key: str) -> tuple[DNSRecord, ...]:
+        return tuple(DNSRecord(**{f: r[f] for f in _DNS_RECORD_FIELDS if f in r})
+                     for r in d.get(key) or [])
     return DNSMessage(ident=d["ident"], name=d["name"], is_response=d["is_response"],
-                      answer=_opt_ip_from(d.get("answer")), rcode=d.get("rcode", "NOERROR"))
+                      answer=_opt_ip_from(d.get("answer")), rcode=d.get("rcode", "NOERROR"),
+                      qtype=d.get("qtype", "A"), records=records("records"),
+                      additional=records("additional"),
+                      authoritative=d.get("authoritative", True), hops=d.get("hops", 0))
 
 
 def _syslog_to_dict(m: SyslogMessage) -> dict[str, Any]:

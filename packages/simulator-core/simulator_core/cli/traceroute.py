@@ -45,11 +45,11 @@ class TracerouteCommands:
             return "% Incomplete command."
         from simulator_core.l3.ipv6 import parse_address
         dst6 = parse_address(args[0])
-        if ipv6 and dst6 is None:
-            return "% Unrecognized host or address, or protocol not running."
-        dst, translated = (dst6, "") if dst6 is not None else (_parse_ipv4(args[0]), "")
+        dst, translated = (dst6, "") if dst6 is not None or ipv6 else (_parse_ipv4(args[0]), "")
         if dst is None:
-            translated, dst = self._ios_resolve(args[0])
+            translated, dst = self._lookup_name(args[0], ("AAAA",) if ipv6 else None)
+            if dst is not None and dst.version == 6:
+                dst6 = dst
         if dst is None:
             return f"{translated}% Unrecognized host or address, or protocol not running."
         probes, ttl_min, ttl_max = traceroute.DEFAULT_PROBES, 1, traceroute.DEFAULT_MAX_TTL
@@ -83,7 +83,7 @@ class TracerouteCommands:
             # does not wait, so it is accepted with no effect.
             i += 1 + len(values)
         if dst6 is not None:
-            return self._traceroute_ipv6(dst6, probes, ttl_min, ttl_max)
+            return translated + self._traceroute_ipv6(dst6, probes, ttl_min, ttl_max)
         tracer = self._tracer()
         if tracer is None or not hasattr(tracer, "trace_send"):
             return "% traceroute is not supported on this device type."
@@ -96,14 +96,19 @@ class TracerouteCommands:
                  "Options:\n"
                  "    -d                 Do not resolve addresses to hostnames.\n"
                  "    -h maximum_hops    Maximum number of hops to search for target.\n"
-                 "    -w timeout         Wait timeout milliseconds for each reply.")
+                 "    -w timeout         Wait timeout milliseconds for each reply.\n"
+                 "    -4                 Force using IPv4.\n"
+                 "    -6                 Force using IPv6.")
         max_hops = traceroute.DEFAULT_MAX_TTL
-        target = None
+        target = types = None
         args = tokens[1:]
         i = 0
         while i < len(args):
             arg = args[i].lower()
             if arg in ("-d", "/d"):
+                i += 1
+            elif arg in ("-4", "/4", "-6", "/6"):
+                types = ("A",) if arg[1] == "4" else ("AAAA",)
                 i += 1
             elif arg in ("-h", "/h", "-w", "/w"):
                 if i + 1 >= len(args) or not args[i + 1].isdigit():
@@ -128,9 +133,11 @@ class TracerouteCommands:
             return self._tracert_ipv6(dst6, max_hops)
         dst = _parse_ipv4(target)
         if dst is None:
-            _lookup, dst = self._resolve(target)
+            _asked, dst = self._lookup_name(target, types)
             if dst is None:
                 return f"Unable to resolve target system name {target}."
+            if dst.version == 6:
+                return self._tracert_ipv6(dst, max_hops)
         host = self.simulation.get_host(self.device_id)
         return traceroute.windows_tracert(self.simulation, host.trace, host.trace_send,
                                           dst, target, max_hops=max_hops)

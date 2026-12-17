@@ -112,7 +112,7 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
         state["services"] = {
             "dhcp": {"enabled": full["dhcp"]["enabled"], "pools": [
                 {k: v for k, v in p.items() if k != "leased"} for p in full["dhcp"]["pools"]]},
-            "dns": {"enabled": full["dns"]["enabled"], "records": full["dns"]["records"]},
+            "dns": host.services.dns.saved(),
             "syslog": {"enabled": full["syslog"]["enabled"]},
         }
         aaa = host.services.aaa.saved()

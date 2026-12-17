@@ -71,7 +71,7 @@ class ServerServicesViewTests(TestCase):
         self.assertEqual(pool["start"], "192.168.1.50")
         self.assertEqual(pool["max_users"], 20)
         self.assertEqual(res.json()["dns"]["records"],
-                         [{"name": "www.lab.local", "address": "192.168.1.100"}])
+                         [{"name": "www.lab.local", "type": "A", "value": "192.168.1.100", "ttl": 3600}])
         self.assertEqual(self.client.get(self.url()).json()["dhcp"]["pools"][0]["name"], "LAN")
 
     def test_bad_configuration_is_rejected_with_the_reason(self):
@@ -98,6 +98,78 @@ class ServerServicesViewTests(TestCase):
                                format="json")
         self.assertEqual(res.status_code, 200, res.content)
         self.assertIn("Address:  192.168.1.100", res.json()["output"])
+
+
+DNS = {
+    "enabled": True, "zones": ["lab.local"], "forwarder": "192.168.1.53",
+    "records": [
+        {"name": "www.lab.local", "type": "AAAA", "value": "2001:db8:1::100", "ttl": 60},
+        {"name": "lab.local", "type": "MX", "value": "mail.lab.local", "priority": 5},
+        {"name": "192.168.1.100", "type": "PTR", "value": "www.lab.local"},
+    ],
+}
+
+
+class ServerDNSViewTests(TestCase):
+    """Record types, zones, the forwarder, the query log, and DNS over IPv6."""
+
+    setUp = ServerServicesViewTests.setUp
+    url = ServerServicesViewTests.url
+
+    def cli(self, device: str, command: str) -> str:
+        res = self.client.post(f"{self.base}/cli/", {"device_id": device, "command": command}, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()["output"]
+
+    def test_records_zones_and_forwarder_round_trip(self):
+        res = self.client.put(self.url(), {"dns": DNS}, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        dns = self.client.get(self.url()).json()["dns"]
+        self.assertEqual((dns["zones"], dns["forwarder"]), (["lab.local"], "192.168.1.53"))
+        self.assertEqual(dns["records"][0]["value"], "2001:DB8:1::100")
+        self.assertEqual(dns["records"][1]["priority"], 5)
+        self.assertEqual(dns["records"][2]["name"], "100.1.168.192.in-addr.arpa")
+
+    def test_bad_record_names_the_reason(self):
+        for dns, reason in (
+            ({"records": [{"name": "a.lab", "type": "MX", "value": "10.0.0.1"}]}, "points to a name"),
+            ({"records": [{"name": "a.lab", "type": "LOC", "value": "x"}]}, "record type"),
+            ({"records": "x"}, "expected a list"), ({"zones": ["a b"]}, "DNS zone"),
+            ({"forwarder": "x"}, "DNS forwarder"), ("x", "dns must be an object"),
+        ):
+            res = self.client.put(self.url(), {"dns": dns}, format="json")
+            self.assertEqual(res.status_code, 400, res.content)
+            self.assertIn(reason, res.json()["error"]["message"])
+
+    def test_query_log_shows_lookups_and_clears(self):
+        self.client.put(self.url(), {"dns": DNS}, format="json")
+        self.assertIn("MX preference = 5", self.cli("pc1", "nslookup -type=mx lab.local"))
+        dns = self.client.get(self.url()).json()["dns"]
+        self.assertEqual([(e["client"], e["type"], e["result"]) for e in dns["log"]],
+                         [("192.168.1.10", "MX", "MX 5 mail.lab.local")])
+        for action in ("clear_dns_log", "clear_dns_cache"):
+            res = self.client.post(self.url(), {"action": action}, format="json")
+            self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["dns"]["log"], [])
+
+    def test_ipv6_on_the_server_and_dns_over_it(self):
+        self.client.put(self.url(), {"dns": DNS}, format="json")
+        for device, ipv6 in (("srv1", {"address": "2001:db8:1::100/64"}),
+                             ("pc1", {"address": "2001:db8:1::10/64", "dns": "2001:db8:1::100"})):
+            res = self.client.patch(f"{self.base}/devices/{device}/", {"ipv6": ipv6}, format="json")
+            self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.json()["ipv6"]["dns"], "2001:DB8:1::100")
+        self.assertEqual(res.json()["dns"], "192.168.1.100")        # the IPv4 one is kept
+        self.assertIn("Server:  [2001:DB8:1::100]", self.cli("pc1", "nslookup www.lab.local 2001:db8:1::100"))
+        self.assertIn("Success rate is 100 percent", self.cli("pc1", "ping www.lab.local"))
+        res = self.client.get(f"{self.base}/trace/")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIn("DNS query AAAA www.lab.local 2001:DB8:1::10 → 2001:DB8:1::100",
+                      self.client.get(f"{self.base}/trace/", {"since": 0}).content.decode())
+        bad = self.client.patch(f"{self.base}/devices/pc1/",
+                                {"ipv6": {"address": "2001:db8:1::10/64", "dns": "8.8.8.8"}}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("IPv6 DNS server", bad.json()["error"]["message"])
 
 
 AAA = {"tacacs": True, "radius": True, "clients": [{"address": "192.168.1.1", "key": "Tac4Key"}],

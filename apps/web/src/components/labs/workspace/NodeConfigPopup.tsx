@@ -85,13 +85,15 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
   const isCloud = node.data.catalogId === "internet-cloud";
   const isHub = node.data.catalogId === "generic-hub";
   const isHost = node.data.model === "host" && !isPhone && !isCloud && !isHub;
-  // IPv6 on PCs (the Server appliance and CUCM stay IPv4-only for now).
-  const takesIpv6 = isHost && node.data.catalogId !== "cisco-server" && node.data.catalogId !== "cisco-cucm";
+  // IPv6 on PCs and the Server appliance (CUCM is IPv4-only).
+  const takesIpv6 = isHost && node.data.catalogId !== "cisco-cucm";
   const v6Saved: HostIpv6Settings | undefined = live ? (live.ipv6 ?? undefined) : node.data.config?.ipv6;
   const [v6Mode, setV6Mode] = useState<"off" | "static" | "auto">(
     !v6Saved ? "off" : v6Saved.auto ? "auto" : "static");
   const [v6Address, setV6Address] = useState(v6Saved?.address ?? "");
   const [v6Gateway, setV6Gateway] = useState(v6Saved?.gateway ?? "");
+  const [v6Dns, setV6Dns] = useState(v6Saved?.dns ?? "");
+  const v6DnsErr = v6Mode !== "off" ? validateIpv6Gateway(v6Dns) : "";
   const v6AddrErr = v6Mode === "static" ? validateIpv6Address(v6Address) : "";
   const v6GwErr = v6Mode === "static" ? validateIpv6Gateway(v6Gateway) : "";
   const v6Current = live?.ipv6?.current ?? null;
@@ -107,7 +109,7 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
   }, [onClose]);
 
   const invalid = Boolean(isHost && !dhcp && ((ip && ipErr) || dnsErr || gwErr))
-    || Boolean(takesIpv6 && (v6AddrErr || v6GwErr));
+    || Boolean(takesIpv6 && (v6AddrErr || v6GwErr || v6DnsErr));
   function save() {
     if (invalid) return;
     const name = hostname.trim() || String(node.data.hostname);
@@ -130,9 +132,10 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
   }
 
   function ipv6Settings(): HostIpv6Settings | undefined {
-    if (v6Mode === "auto") return { address: null, gateway: null, auto: true };
-    if (v6Mode === "static" && (v6Address.trim() || v6Gateway.trim())) {
-      return { address: v6Address.trim() || null, gateway: v6Gateway.trim() || null, auto: false };
+    const dnsServer = v6Dns.trim() ? { dns: v6Dns.trim() } : {};
+    if (v6Mode === "auto") return { address: null, gateway: null, auto: true, ...dnsServer };
+    if (v6Mode === "static" && (v6Address.trim() || v6Gateway.trim() || v6Dns.trim())) {
+      return { address: v6Address.trim() || null, gateway: v6Gateway.trim() || null, auto: false, ...dnsServer };
     }
     return undefined;
   }
@@ -244,6 +247,12 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
                       disabled={v6Mode === "auto"} aria-invalid={Boolean(v6GwErr)}
                       onChange={(e) => setV6Gateway(e.target.value)} placeholder="FE80::1"
                       className={INPUT + (v6GwErr ? " border-danger" : " border-line")} />
+                  </Field>
+                  <Field id={`${ids}-v6dns`} label="IPv6 DNS server" error={v6DnsErr}
+                    hint="Optional — asked when there is no IPv4 DNS server or it doesn't answer">
+                    <input id={`${ids}-v6dns`} type="text" value={v6Dns} aria-invalid={Boolean(v6DnsErr)}
+                      onChange={(e) => setV6Dns(e.target.value)} placeholder="2001:DB8:1::100"
+                      className={INPUT + (v6DnsErr ? " border-danger" : " border-line")} />
                   </Field>
                 </>
               )}

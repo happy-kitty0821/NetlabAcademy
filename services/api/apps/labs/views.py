@@ -302,7 +302,8 @@ class SimulationServerServicesView(APIView):
            "files" left out: kept; the files themselves are kept); 400 names
            a bad field
       POST same URL, body { "action": "clear_syslog" | "clear_aaa_log" |
-           "clear_file_log" } or { "action": "delete_file" | "read_file",
+           "clear_file_log" | "clear_dns_log" | "clear_dns_cache" } or
+           { "action": "delete_file" | "read_file",
            "name": "<file>" } (read_file answers { "name", "text" }), or
            { "action": "clear_snmp_log" }, or an SNMP poll
            { "action": "snmp_get" | "snmp_walk" | "snmp_set", "target",
@@ -360,6 +361,8 @@ class SimulationServerServicesView(APIView):
         clear = {"clear_syslog": adapter.clear_server_syslog,
                  "clear_aaa_log": adapter.clear_server_aaa_log,
                  "clear_file_log": adapter.clear_server_file_log,
+                 "clear_dns_log": adapter.clear_server_dns_log,
+                 "clear_dns_cache": adapter.clear_server_dns_cache,
                  "clear_snmp_log": adapter.clear_server_snmp_log}.get(action)
         if clear is None:
             return Response(

@@ -2,7 +2,7 @@
 
 /**
  * ServerServicesPanel — the Server appliance's services: a DHCP server
- * (pools and leases), a DNS server (A records), a syslog server (the
+ * (pools and leases), a DNS server (ServerDnsTab.tsx), a syslog server (the
  * messages routers and switches send with "logging host"), an AAA
  * server (TACACS+ and RADIUS for routers and switches with aaa new-model)
  * a file server (TFTP and FTP for "copy ... tftp: / ftp:") and an SNMP
@@ -16,8 +16,10 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Eye, Play, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { DnsTab } from "@/components/labs/ServerDnsTab";
 import {
   clearServerAaaLog,
+  clearServerDns,
   clearServerFileLog,
   clearServerSnmpLog,
   clearServerSyslog,
@@ -33,7 +35,6 @@ import {
   type SnmpServiceData,
   type FileServiceData,
   type DHCPPoolData,
-  type DNSRecordData,
   type ServerServices,
 } from "@/lib/simulation-api";
 
@@ -70,7 +71,10 @@ function draftOf(state: ServerServices): ServerServices {
         start: p.start, max_users: p.max_users,
       })),
     },
-    dns: { enabled: state.dns.enabled, records: state.dns.records.map((r) => ({ ...r })) },
+    dns: {
+      enabled: state.dns.enabled, records: state.dns.records.map((r) => ({ ...r })),
+      zones: [...state.dns.zones], forwarder: state.dns.forwarder,
+    },
     syslog: { enabled: state.syslog.enabled },
     aaa: {
       tacacs: state.aaa?.tacacs ?? false,
@@ -210,7 +214,12 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
       )}
       <div className="min-h-0 flex-1 overflow-auto p-3">
         {tab === "dhcp" && <DhcpTab draft={draft} live={live} edit={edit} />}
-        {tab === "dns" && <DnsTab draft={draft} live={live} edit={edit} />}
+        {tab === "dns" && (
+          <DnsTab dns={draft.dns} live={live.dns} clock={labClock} duration={duration}
+            onChange={(patch) => edit((d) => ({ ...d, dns: { ...d.dns, ...patch } }))}
+            onClear={async (what) => setLive(await clearServerDns(sessionId, deviceId, what))}
+            onRefresh={() => void load()} />
+        )}
         {tab === "syslog" && (
           <SyslogTab draft={draft} live={live} edit={edit}
             onClear={async () => setLive(await clearServerSyslog(sessionId, deviceId))}
@@ -337,50 +346,6 @@ function DhcpTab({ draft, live, edit }: TabProps) {
           </tbody>
         </table>
       )}
-    </>
-  );
-}
-
-function DnsTab({ draft, live, edit }: TabProps) {
-  const records = draft.dns.records;
-  const setRecord = (i: number, patch: Partial<DNSRecordData>) =>
-    edit((d) => ({ ...d, dns: { ...d.dns, records: d.dns.records.map((r, k) => (k === i ? { ...r, ...patch } : r)) } }));
-  return (
-    <>
-      <ServiceToggle label="DNS service on" checked={draft.dns.enabled}
-        onChange={(on) => edit((d) => ({ ...d, dns: { ...d.dns, enabled: on } }))} />
-      <p className="mb-2 text-fg-subtle">
-        A records: a PC that uses this server (from DHCP, its Edit dialog or{" "}
-        <code className="font-mono">ipconfig /dns</code>) can run{" "}
-        <code className="font-mono">nslookup</code> and <code className="font-mono">ping</code> by name.
-        {typeof live.dns.queries === "number" && ` ${live.dns.queries} queries answered.`}
-      </p>
-      <table className="w-full max-w-xl border-separate border-spacing-x-1 border-spacing-y-1">
-        <thead><tr>
-          <th className="text-left text-[11px] font-semibold text-fg-muted">Name</th>
-          <th className="text-left text-[11px] font-semibold text-fg-muted">Address</th><th />
-        </tr></thead>
-        <tbody>
-          {records.map((r, i) => (
-            <tr key={i}>
-              <td><input aria-label="Host name" className={INPUT} value={r.name} placeholder="www.lab.local"
-                onChange={(e) => setRecord(i, { name: e.target.value })} /></td>
-              <td><input aria-label="Address" className={INPUT} value={r.address} placeholder="192.168.1.10"
-                onChange={(e) => setRecord(i, { address: e.target.value })} /></td>
-              <td className="w-8">
-                <button aria-label={`Remove record ${r.name || i + 1}`} className="rounded p-1 text-fg-muted hover:text-danger"
-                  onClick={() => edit((d) => ({ ...d, dns: { ...d.dns, records: d.dns.records.filter((_, k) => k !== i) } }))}>
-                  <Trash2 size={13} aria-hidden="true" />
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <button className="mt-1 flex items-center gap-1 rounded px-1.5 py-1 text-accent hover:bg-overlay"
-        onClick={() => edit((d) => ({ ...d, dns: { ...d.dns, records: [...d.dns.records, { name: "", address: "" }] } }))}>
-        <Plus size={12} aria-hidden="true" /> Add record
-      </button>
     </>
   );
 }
