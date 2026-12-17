@@ -4,7 +4,7 @@
  * An exam's settings.  A new exam starts as a draft: its questions are
  * chosen on its own page, and it is published from there.
  *
- * "Exam", "Practice test" and "Study quiz" only fill in sensible settings,
+ * "Exam", "Cisco-style exam" and the others only fill in sensible settings,
  * which can then be changed like any others.
  */
 
@@ -13,7 +13,9 @@ import { FileQuestion, Pencil } from "lucide-react";
 import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import { MarkdownField } from "@/components/ui/Markdown";
 import { fromLocalInput, toLocalInput } from "@/lib/assignments-api";
-import { createExam, FEEDBACK_LABEL, updateExam, type Exam, type ExamSettings, type Feedback } from "@/lib/exams-api";
+import {
+  createExam, FEEDBACK_LABEL, getBlueprints, updateExam, type Blueprint, type Exam, type ExamSettings, type Feedback,
+} from "@/lib/exams-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
 
 type Form = Omit<ExamSettings, "time_limit" | "max_attempts" | "draw_count" | "points" | "pass_percent"> &
@@ -21,11 +23,16 @@ type Form = Omit<ExamSettings, "time_limit" | "max_attempts" | "draw_count" | "p
 
 const PRESETS: { label: string; text: string; values: Partial<Form> }[] = [
   { label: "Exam", text: "Timed, one attempt, graded",
-    values: { time_limit: "60", max_attempts: "1", feedback: "submit", graded: true } },
+    values: { time_limit: "60", max_attempts: "1", feedback: "submit", graded: true, one_way: false, blueprint: "" } },
+  { label: "Cisco-style exam", text: "No going back, domains by weight",
+    values: {
+      time_limit: "120", max_attempts: "1", feedback: "score", graded: true, one_way: true, blueprint: "ccna-2.0",
+      draw_count: "100", shuffle_questions: true, shuffle_options: true,
+    } },
   { label: "Practice test", text: "Timed, any number of attempts",
-    values: { time_limit: "60", max_attempts: "", feedback: "submit", graded: false } },
+    values: { time_limit: "60", max_attempts: "", feedback: "submit", graded: false, one_way: false, blueprint: "" } },
   { label: "Study quiz", text: "No clock, answers as they go",
-    values: { time_limit: "", max_attempts: "", feedback: "each", graded: false } },
+    values: { time_limit: "", max_attempts: "", feedback: "each", graded: false, one_way: false, blueprint: "" } },
 ];
 
 /** Errors shown under their own field; any other goes at the bottom. */
@@ -48,6 +55,8 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
     max_attempts: exam ? text(exam.max_attempts) : "1",
     score_policy: exam?.score_policy ?? "best",
     draw_count: text(exam?.draw_count),
+    blueprint: exam?.blueprint ?? "",
+    one_way: exam?.one_way ?? false,
     shuffle_questions: exam?.shuffle_questions ?? true,
     shuffle_options: exam?.shuffle_options ?? true,
     partial_credit: exam?.partial_credit ?? false,
@@ -60,6 +69,11 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
   const [busy, setBusy] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
   useEffect(() => { titleRef.current?.focus(); }, []);
+  const [blueprints, setBlueprints] = useState<Blueprint[]>([]);
+  useEffect(() => { getBlueprints().then(setBlueprints).catch(() => undefined); }, []);
+  // Only certifications whose weights are known can set the draw.
+  const weighted = blueprints.filter((b) => b.domains.every((d) => d.weight));
+  const chosen = weighted.find((b) => b.id === form.blueprint);
 
   const patch = (changes: Partial<Form>) => setForm((f) => ({ ...f, ...changes }));
   const started = Boolean(exam?.counts && exam.counts.submitted + exam.counts.in_progress > 0);
@@ -80,7 +94,7 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
       points: number(form.points) ?? 100,
     };
     // Fixed once someone has started; sending them back unchanged is pointless.
-    if (started) { delete data.draw_count; delete data.partial_credit; }
+    if (started) { delete data.draw_count; delete data.partial_credit; delete data.blueprint; delete data.one_way; }
     try {
       onSaved(exam ? await updateExam(exam.id, data) : await createExam(courseId, data));
     } catch (err) {
@@ -100,7 +114,7 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
       {errors[name] && <span role="alert" className="text-[11px] text-danger">{errors[name]}</span>}
     </label>
   );
-  const check = (name: "shuffle_questions" | "shuffle_options" | "partial_credit" | "graded", label: string, disabled = false) => (
+  const check = (name: "shuffle_questions" | "shuffle_options" | "partial_credit" | "graded" | "one_way", label: string, disabled = false) => (
     <label className={"flex items-start gap-2 text-xs " + (disabled ? "text-fg-subtle" : "text-fg")}>
       <input type="checkbox" className="mt-0.5" checked={form[name]} disabled={disabled}
         onChange={(e) => patch({ [name]: e.target.checked })} />
@@ -118,11 +132,13 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
         </button>
       }>
       {!exam && (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {PRESETS.map((p) => {
             const on = Object.entries(p.values).every(([k, v]) => form[k as keyof Form] === v);
             return (
-              <button key={p.label} type="button" aria-pressed={on} data-ripple onClick={() => patch(p.values)}
+              <button key={p.label} type="button" aria-pressed={on} data-ripple
+                // 100 questions belong to the Cisco preset, not to the one chosen after it.
+                onClick={() => patch(form.one_way && !p.values.one_way ? { draw_count: "", ...p.values } : p.values)}
                 className={"rounded-lg border px-3 py-2 text-left transition-colors " +
                   (on ? "border-accent bg-accent-subtle/50" : "border-line hover:bg-overlay")}>
                 <span className="block text-xs font-semibold text-fg">{p.label}</span>
@@ -170,23 +186,35 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
         </label>
         {numberField("draw_count", "Questions per student", "All of them", 300, started)}
         {numberField("pass_percent", "Pass mark (%)", "None", 100)}
+        <label className="flex flex-col gap-1 sm:col-span-2">
+          <span className={LABEL}>Mix of questions</span>
+          <select value={form.blueprint} disabled={started} onChange={(e) => patch({ blueprint: e.target.value })}
+            className={FIELD + " disabled:bg-overlay disabled:text-fg-muted"} aria-invalid={errors.blueprint ? true : undefined}>
+            <option value="">As in the exam&apos;s own questions</option>
+            {weighted.map((b) => <option key={b.id} value={b.id}>By the domain weights of {b.name}</option>)}
+            {form.blueprint && !chosen && <option value={form.blueprint}>{form.blueprint}</option>}
+          </select>
+        </label>
       </div>
       <p className="-mt-1 text-[11px] text-fg-muted">
-        With fewer questions per student than the exam has, each student gets a random draw with the same mix of topics.
+        {chosen
+          ? `Each student gets ${chosen.domains.map((d) => `${d.weight}% ${d.name}`).join(", ")}, and their score for each domain. The exam needs enough questions tagged with every domain.`
+          : "With fewer questions per student than the exam has, each student gets a random draw with the same mix of topics."}
         {form.feedback === "submit" && " Students who finish early could pass the answers on; “When the exam closes” avoids that."}
       </p>
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {check("shuffle_questions", "Shuffle the questions")}
         {check("shuffle_options", "Shuffle the options")}
-        {check("partial_credit", "Partial credit on multiple select: a wrong choice cancels a right one", started)}
+        {check("one_way", "One question at a time, without going back", started)}
+        {check("partial_credit", "Partial credit for partly right answers: a wrong choice cancels a right one", started)}
         {check("graded", "Count it in the gradebook")}
       </div>
       {form.graded && <div className="sm:w-1/2 sm:pr-1.5">{numberField("points", "Points in the gradebook", "100", 1000)}</div>}
 
       {started && (
         <p className="text-[11px] text-fg-muted">
-          Students have started, so the number of questions and partial credit are fixed. More time also reaches those
+          Students have started, so the number and mix of questions, going back and partial credit are fixed. More time also reaches those
           taking it now; less time doesn&apos;t.
         </p>
       )}

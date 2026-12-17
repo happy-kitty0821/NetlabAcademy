@@ -58,5 +58,13 @@ def domain_name(track: str, domain: str) -> str:
     return _DOMAINS.get((track, domain), "")
 
 
+def domain_weights(track: str) -> dict[str, int]:
+    """{domain id: weight}, or {} for a blueprint whose weights aren't recorded."""
+    for b in BLUEPRINTS:
+        if b["id"] == track and all(d["weight"] for d in b["domains"]):
+            return {d["id"]: d["weight"] for d in b["domains"]}
+    return {}
+
+
 def is_domain(track: str, domain: str) -> bool:
     return (track, domain) in _DOMAINS

@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useAuth } from "@/lib/auth-context";
 import {
-  bulkQuestions, DIFFICULTY_LABEL, duplicateQuestion, getBlueprints, KIND_LABEL, listQuestions, listTopics, plainText, plural,
+  asStudent, bulkQuestions, DIFFICULTY_LABEL, duplicateQuestion, getBlueprints, KIND_LABEL, listQuestions, listTopics, plainText, plural,
   type Blueprint, type BulkAction, type Question, type QuestionFilters as Filters,
 } from "@/lib/exams-api";
 import { errorText } from "@/lib/users-api";
@@ -271,12 +271,8 @@ export function QuestionBank() {
 }
 
 /** A question with its answers, as instructors see it. */
-export function BankQuestion({ question: q }: { question: Pick<Question, "kind" | "prompt" | "exhibit" | "options" | "explanation"> }) {
-  const correct = q.options.filter((o) => o.correct).map((o) => o.id ?? "");
-  return (
-    <QuestionView kind={q.kind} prompt={q.prompt} exhibit={q.exhibit} explanation={q.explanation}
-      options={q.options.map((o) => ({ id: o.id ?? "", text: o.text }))} choose={correct.length} answer={[]} correct={correct} />
-  );
+export function BankQuestion({ question: q }: { question: Pick<Question, "kind" | "prompt" | "exhibit" | "options" | "targets" | "subnet" | "sample" | "explanation"> }) {
+  return <QuestionView {...asStudent(q)} exhibit={q.exhibit} explanation={q.explanation} answer={[]} />;
 }
 
 function RowButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {

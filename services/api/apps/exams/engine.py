@@ -24,6 +24,8 @@ from django.db.models import Max, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from . import kinds
+from .blueprints import domain_name, domain_weights
 from .models import (
     AttemptItem,
     AttemptStatus,
@@ -132,20 +134,72 @@ def draw(questions: list, count: int | None, rng: random.Random) -> list:
     return [q for q in questions if q.pk in picked]
 
 
+def domain_shares(blueprint: str, count: int) -> dict[str, int]:
+    """How many of ``count`` questions each domain of the blueprint gets, by its weight."""
+    weights = domain_weights(blueprint)
+    total = sum(weights.values())
+    shares = {d: count * w / total for d, w in weights.items()}
+    take = {d: int(share) for d, share in shares.items()}
+    for d in sorted(weights, key=lambda d: take[d] - shares[d])[:count - sum(take.values())]:
+        take[d] += 1
+    return take
+
+
+def draw_by_weight(questions: list, blueprint: str, count: int, rng: random.Random) -> list:
+    """
+    ``count`` questions, each domain of the blueprint getting its weight.
+    Publishing makes sure there are enough; if a question has been excluded
+    since, others fill its place.
+    """
+    picked = set()
+    for domain, n in domain_shares(blueprint, count).items():
+        group = [q for q in questions if (q.question.track, q.question.domain) == (blueprint, domain)]
+        picked.update(q.pk for q in rng.sample(group, min(n, len(group))))
+    rest = [q for q in questions if q.pk not in picked]
+    rest = [q for q in rest if q.question.track == blueprint] or rest
+    short = min(count - len(picked), len(rest))
+    picked.update(q.pk for q in rng.sample(rest, max(0, short)))
+    return [q for q in questions if q.pk in picked]
+
+
+def draw_problem(blueprint: str, count: int | None, tags: list[tuple[str, str]]) -> str:
+    """Why questions with these (track, domain) tags can't fill a weighted draw, or ""."""
+    if not count:
+        return "Say how many questions each student gets, to spread them over the domains."
+    missing = []
+    for domain, n in domain_shares(blueprint, count).items():
+        have = tags.count((blueprint, domain))
+        if have < n:
+            missing.append(f"{n} from “{domain_name(blueprint, domain)}” (the exam has {have})")
+    if not missing:
+        return ""
+    return (f"{count} questions by the certification's weights need " + ", ".join(missing)
+            + ". Add questions with that domain, or ask fewer.")
+
+
 def _build_items(exam: Exam, attempt: ExamAttempt) -> list[AttemptItem]:
     rng = random.Random(attempt.seed)
-    questions = draw(
-        list(exam.exam_questions.filter(excluded=False).select_related("version", "question")),
-        exam.draw_count, rng)
+    pool = list(exam.exam_questions.filter(excluded=False).select_related("version", "question"))
+    if exam.blueprint and exam.draw_count:
+        questions = draw_by_weight(pool, exam.blueprint, exam.draw_count, rng)
+    else:
+        questions = draw(pool, exam.draw_count, rng)
     if exam.shuffle_questions:
         rng.shuffle(questions)
     items = []
     for position, eq in enumerate(questions, start=1):
         order = [o["id"] for o in eq.version.options]
-        if exam.shuffle_options and eq.version.shuffle and eq.version.kind != QuestionKind.TRUE_FALSE:
+        kind = eq.version.kind
+        if kind in (QuestionKind.ORDER, QuestionKind.MATCH):
+            # Their own order is the answer, or close to it, whatever the settings say.
+            while order == [o["id"] for o in eq.version.options]:
+                rng.shuffle(order)
+        elif (exam.shuffle_options and eq.version.shuffle
+                and kind != QuestionKind.TRUE_FALSE and kind not in kinds.TYPED_KINDS):
             rng.shuffle(order)
         items.append(AttemptItem(
-            attempt=attempt, position=position, exam_question=eq, option_order=order))
+            attempt=attempt, position=position, exam_question=eq, option_order=order,
+            params=kinds.make_params(eq.version, rng)))
     return items
 
 
@@ -211,6 +265,8 @@ def start_attempt(exam: Exam, student) -> tuple[ExamAttempt, bool]:
 
 def clean_answer(version: QuestionVersion, answer) -> list[str]:
     """The chosen option ids, checked and in the question's own order."""
+    if version.kind in kinds.PAIR_KINDS:
+        return kinds.clean_answer(version, answer)
     ids = [o["id"] for o in version.options]
     if not isinstance(answer, list) or any(a not in ids for a in answer):
         raise ValidationError({"answer": ["Choose from the question's options."]})
@@ -221,11 +277,14 @@ def clean_answer(version: QuestionVersion, answer) -> list[str]:
     return chosen
 
 
-def credit_for(version: QuestionVersion, answer: list[str], partial: bool) -> float:
+def credit_for(version: QuestionVersion, answer: list[str], partial: bool,
+               params: dict | None = None) -> float:
     """
     0 to 1.  With ``partial``, a multiple-select question gives its share for
     each right option and takes one away for each wrong one, never below 0.
     """
+    if version.kind in kinds.PAIR_KINDS:
+        return kinds.credit(version, answer, partial, params or {})
     right, chosen = set(version.answer), set(answer)
     if chosen == right:
         return 1.0
@@ -250,7 +309,7 @@ def finish(attempt: ExamAttempt, when: datetime, timed_out: bool = False) -> Non
     items = list(attempt.items.select_related("exam_question__version"))
     for item in items:
         item.credit = credit_for(
-            item.exam_question.version, item.answer, attempt.exam.partial_credit)
+            item.exam_question.version, item.answer, attempt.exam.partial_credit, item.params)
     AttemptItem.objects.bulk_update(items, ["credit"])
     _score(attempt, items)
     attempt.status = AttemptStatus.SUBMITTED
@@ -302,9 +361,24 @@ def grade(exam: Exam, attempt: ExamAttempt | None) -> float | int | None:
 
 # ── Broken down by topic ──────────────────────────────────────────────────────
 
-def topic_label(question) -> str:
-    from .blueprints import domain_name
+def by_domain(blueprint: str, items) -> list[dict]:
+    """The score for each domain of the blueprint, in its order, like a certification's score report."""
+    if not blueprint:
+        return []
+    rows = []
+    for domain in domain_weights(blueprint):
+        mine = [i for i in items if i.credit is not None and not i.exam_question.excluded
+                and (i.exam_question.question.track, i.exam_question.question.domain) == (blueprint, domain)]
+        possible = sum(i.exam_question.points for i in mine)
+        if possible:
+            earned = sum(i.credit * i.exam_question.points for i in mine)
+            rows.append({"topic": domain_name(blueprint, domain), "earned": round(earned, 2),
+                         "possible": possible, "questions": len(mine),
+                         "percent": round(100 * earned / possible, 1)})
+    return rows
 
+
+def topic_label(question) -> str:
     return question.topic or domain_name(question.track, question.domain) or "Other"
 
 

@@ -164,6 +164,23 @@ class ImportTests(ExamTestCase):
         text = 'question,a,b,correct\nWhich  one?,x,y,A\nwhich one?,p,q,B\n'
         self.assertEqual(self.upload(text)["counts"], {"add": 1, "skip": 1, "error": 0})
 
+    def test_drag_and_drop_ordering_and_typed_answers(self):
+        text = ("question,type,a,b,c,correct\n"
+                "Ports?,match,SSH => 22,DNS => 53,Telnet,\n"
+                "Transport?,drag and drop,SSH => TCP,BGP => TCP,TFTP => UDP,\n"
+                "DHCP?,order,Discover,Offer,Request,\n"
+                "Command?,fill,,,,show run | include ip || sh run | i ip\n"
+                "Hosts?,fill,,,,62\n"
+                "Alone?,match,SSH,DNS,,\n")
+        result = self.upload(text, 201, commit="true")
+        self.assertEqual([r["action"] for r in result["rows"]], ["add"] * 5 + ["error"])
+        stored = {q.current.prompt: q.current for q in Question.objects.select_related("current")}
+        self.assertEqual([t["text"] for t in stored["Ports?"].config["targets"]], ["22", "53"])
+        self.assertEqual((len(stored["Ports?"].answer), stored["Transport?"].config["many"]), (2, True))
+        self.assertEqual([o["text"] for o in stored["DHCP?"].options], ["Discover", "Offer", "Request"])
+        self.assertEqual(stored["Command?"].answer[0]["accept"], ["show run | include ip", "sh run | i ip"])
+        self.assertEqual([f["type"] for f in stored["Hosts?"].config["fields"].values()], ["number"])
+
     def test_semicolons_and_run_together_letters(self):
         text = "Question;Option A;Option B;Option C;Correct\nPick two, please;x;y;z;AC\n"
         row = self.upload(text)["rows"][0]

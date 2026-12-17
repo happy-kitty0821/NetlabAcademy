@@ -118,6 +118,11 @@ export function ExamResults({ exam, onChanged }: { exam: Exam; onChanged: () => 
           <Panel title="Topics, weakest first">
             <Topics topics={data.topics} />
           </Panel>
+          {data.domains.length > 0 && (
+            <Panel title="Score by domain">
+              <Topics topics={data.domains} />
+            </Panel>
+          )}
         </div>
       )}
 
@@ -279,7 +284,7 @@ function QuestionRow({ question: q, onExclude }: { question: QuestionResult; onE
       {open && (
         <div className="space-y-3 border-t border-line bg-surface px-4 py-4 sm:px-12">
           <Exhibit text={q.exhibit} />
-          <ul className="space-y-2">
+          {q.parts.length > 0 ? <Parts question={q} /> : <ul className="space-y-2">
             {q.options.map((o) => {
               const n = q.picks[o.id ?? ""] ?? 0;
               const share = q.asked ? Math.round((100 * n) / q.asked) : 0;
@@ -297,7 +302,7 @@ function QuestionRow({ question: q, onExclude }: { question: QuestionResult; onE
                 </li>
               );
             })}
-          </ul>
+          </ul>}
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="secondary" data-ripple onClick={onExclude}>
               {q.excluded ? "Count this question again" : "Stop counting this question"}
@@ -307,6 +312,36 @@ function QuestionRow({ question: q, onExclude }: { question: QuestionResult; onE
         </div>
       )}
     </li>
+  );
+}
+
+/** Drag and drop and typed answers: how many had each part right, and what the others gave. */
+function Parts({ question: q }: { question: QuestionResult }) {
+  return (
+    <ul className="space-y-2.5">
+      {q.parts.map((p, i) => {
+        const share = q.asked ? Math.round((100 * p.right) / q.asked) : 0;
+        return (
+          <li key={i}>
+            <div className="flex items-baseline gap-2 text-xs">
+              <span className="min-w-0 flex-1 break-words text-fg">
+                {p.text || "Answer"}
+                {p.correct !== "" && <span className="text-fg-muted"> → {p.correct ?? "not used"}</span>}
+              </span>
+              <span className="shrink-0 tabular-nums text-fg-muted">{p.right} right ({share}%)</span>
+            </div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-overlay">
+              <div className="h-full rounded-full bg-ok" style={{ width: `${share}%` }} />
+            </div>
+            {p.mistakes.length > 0 && (
+              <p className="mt-1 break-words text-[11px] text-fg-muted">
+                Others gave: {p.mistakes.map((m) => `${m.text} (${m.count})`).join(", ")}
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

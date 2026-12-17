@@ -38,7 +38,7 @@ from apps.courses.models import CourseStatus
 from apps.courses.serializers import PersonSerializer, can_manage
 from apps.courses.views import managed_course, visible_course
 
-from . import engine, notices
+from . import engine, kinds, notices
 from .exam_serializers import (
     AllowanceSerializer,
     ExamQuestionsInput,
@@ -56,6 +56,7 @@ from .models import (
     ExamQuestion,
     ExamStatus,
     Feedback,
+    Question,
 )
 from .question_serializers import usable_questions
 
@@ -205,6 +206,12 @@ class ExamQuestionsView(APIView):
                 raise ValidationError({"questions": [
                     f"This published exam draws {needed} questions, so it needs at least that many."
                     if needed > 1 else "A published exam needs at least one question."]})
+            if exam.status == ExamStatus.PUBLISHED and exam.blueprint:
+                tags = list(Question.objects.filter(pk__in=[r["question_id"] for r in rows])
+                            .values_list("track", "domain"))
+                problem = engine.draw_problem(exam.blueprint, exam.draw_count, tags)
+                if problem:
+                    raise ValidationError({"questions": [problem]})
             current = {eq.question_id: eq for eq in exam.exam_questions.select_related("question")}
             wanted = [r["question_id"] for r in rows]
             usable = {q.pk: q for q in usable_questions(request.user).filter(pk__in=wanted)}
@@ -266,7 +273,7 @@ class ExamDuplicateView(APIView):
             raise ValidationError({"detail": ["Restore the course before setting exams."]})
         rows = list(exam.exam_questions.filter(excluded=False))
         same = ("instructions", "time_limit", "max_attempts", "score_policy", "shuffle_questions",
-                "shuffle_options", "partial_credit", "graded", "points", "pass_percent")
+                "shuffle_options", "partial_credit", "blueprint", "one_way", "graded", "points", "pass_percent")
         with transaction.atomic():
             copy = Exam.objects.create(
                 course=course, created_by=request.user,
@@ -308,10 +315,11 @@ class ExamAllowanceView(APIView):
 
 # ── Results ───────────────────────────────────────────────────────────────────
 
-def _question_stats(exam: Exam, counting_ids: list) -> tuple[list[dict], list[dict]]:
+def _question_stats(exam: Exam, counting_ids: list) -> tuple[list[dict], list[dict], list[dict]]:
     """
-    How each question went, and each topic.  One attempt per student (the one
-    that counts), so someone who tried ten times doesn't weigh ten times.
+    How each question went, each topic, and each domain of the exam's
+    blueprint.  One attempt per student (the one that counts), so someone who
+    tried ten times doesn't weigh ten times.
     """
     items = list(AttemptItem.objects.filter(attempt__in=counting_ids)
                  .select_related("exam_question__question"))
@@ -321,10 +329,14 @@ def _question_stats(exam: Exam, counting_ids: list) -> tuple[list[dict], list[di
     rows = []
     for eq in exam.exam_questions.select_related("question", "version"):
         asked = by_question[eq.pk]
-        picks = {o["id"]: 0 for o in eq.version.options}
-        for item in asked:
-            for oid in item.answer:
-                picks[oid] += 1
+        picks, parts = {}, []
+        if eq.version.kind in kinds.PAIR_KINDS:
+            parts = kinds.stats(eq.version, asked)
+        else:
+            picks = {o["id"]: 0 for o in eq.version.options}
+            for item in asked:
+                for oid in item.answer:
+                    picks[oid] += 1
         rows.append({
             **exam_question_data(eq),
             "asked": len(asked),
@@ -332,8 +344,9 @@ def _question_stats(exam: Exam, counting_ids: list) -> tuple[list[dict], list[di
             "right": sum(i.credit == 1 for i in asked),
             "percent": round(100 * mean(i.credit or 0 for i in asked), 1) if asked else None,
             "picks": picks,
+            "parts": parts,
         })
-    return rows, engine.by_topic(items)
+    return rows, engine.by_topic(items), engine.by_domain(exam.blueprint, items)
 
 
 class ExamResultsView(APIView):
@@ -371,7 +384,7 @@ class ExamResultsView(APIView):
         buckets = [0] * 10
         for p in percents:
             buckets[min(9, int(p // 10))] += 1
-        questions, topics = _question_stats(exam, [a.pk for a in counting_all])
+        questions, topics, domains = _question_stats(exam, [a.pk for a in counting_all])
         return Response({
             "summary": {
                 "students": len(students),
@@ -387,4 +400,5 @@ class ExamResultsView(APIView):
             "students": rows,
             "questions": questions,
             "topics": topics,
+            "domains": domains,
         })

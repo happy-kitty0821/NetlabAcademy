@@ -27,6 +27,7 @@ urlpatterns = [
          name="attempt-item"),
     path("attempts/<uuid:attempt_id>/items/<int:position>/check/",
          attempts.AttemptCheckView.as_view(), name="attempt-check"),
+    path("attempts/<uuid:attempt_id>/next/", attempts.AttemptNextView.as_view(), name="attempt-next"),
     path("attempts/<uuid:attempt_id>/submit/", attempts.AttemptSubmitView.as_view(),
          name="attempt-submit"),
     path("attempts/<uuid:attempt_id>/left/", attempts.AttemptLeftView.as_view(), name="attempt-left"),
