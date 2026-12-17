@@ -634,6 +634,7 @@ class TCPSegment:
     seq: int = 0                    # the client's initial sequence number on a SYN
     aaa: Optional["AAAMessage"] = None  # TACACS+: the message a data segment carries
     ftp: Optional["FTPMessage"] = None  # FTP: a command, a reply or a block of data
+    http: Optional["HTTPMessage"] = None    # HTTP / HTTPS: a request, a response, TLS handshake
 
     @property
     def summary(self) -> str:
@@ -641,6 +642,8 @@ class TCPSegment:
             return f"{self.aaa.summary}, port {self.src_port} → {self.dst_port}"
         if self.ftp is not None:
             return f"{self.ftp.summary}, port {self.src_port} → {self.dst_port}"
+        if self.http is not None:
+            return f"{self.http.summary}, port {self.src_port} → {self.dst_port}"
         if self.data:
             label = {"ssh": "SSH", "telnet": "Telnet"}.get(self.app, "TCP")
             return f"{label} {self.data}, port {self.src_port} → {self.dst_port}"
@@ -731,6 +734,65 @@ class FTPMessage:
             return (f"FTP Response 227 Entering Passive Mode "
                     f"({a},{self.pasv_port // 256},{self.pasv_port % 256})")
         return f"FTP Response {self.code} {self.text}".rstrip()
+
+
+@dataclass(frozen=True)
+class HTTPMessage:
+    """
+    What a web connection's segment carries (``TCPSegment.http``,
+    l3/web_server.py and l3/web_client.py): the request, the response's
+    headers, a piece of the page, or for HTTPS the TLS handshake first.
+
+    ``tls`` marks a message of an HTTPS connection: after the handshake the
+    trace shows only "Application Data" and its size, as a capture does
+    (no real cryptography is involved).  ``chunk`` (the page's text) is kept
+    out of every trace.
+    """
+
+    kind: str                       # "client_hello", "server_hello", "request", "response", "data"
+    method: str = ""                # request: "GET", "HEAD"
+    host: str = ""                  # request: the Host header; client_hello: the server name (SNI)
+    path: str = ""
+    status: int = 0
+    reason: str = ""
+    content_type: str = ""
+    size: int = 0                   # response: the page's size; data: bytes in this piece
+    tls: bool = False
+    certificate: str = ""           # server_hello: who the certificate is issued to
+    chunk: str = field(default="", compare=False, repr=False)
+
+    @property
+    def encrypted(self) -> bool:
+        """True when a capture cannot read it."""
+        return self.tls and self.kind not in ("client_hello", "server_hello")
+
+    @property
+    def wire_size(self) -> int:
+        """Bytes in this message as a capture counts them (a response: its headers)."""
+        if self.kind == "request":
+            return len(f"{self.method} {self.path} HTTP/1.1\r\nHost: {self.host}\r\n\r\n")
+        if self.kind == "response":
+            return len(f"HTTP/1.1 {self.status} {self.reason}\r\nContent-Type: {self.content_type}"
+                       f"\r\nContent-Length: {self.size}\r\nConnection: close\r\n\r\n")
+        return self.size
+
+    @property
+    def protocol(self) -> str:
+        return "TLS" if self.tls else "HTTP"
+
+    @property
+    def summary(self) -> str:
+        if self.kind == "client_hello":
+            return f"TLS Client Hello{f' (SNI={self.host})' if self.host else ''}"
+        if self.kind == "server_hello":
+            return f"TLS Server Hello, Certificate ({self.certificate})"
+        if self.tls:
+            return f"TLS Application Data, {self.wire_size} bytes"
+        if self.kind == "request":
+            return f"HTTP {self.method} {self.path} (Host: {self.host})"
+        if self.kind == "response":
+            return f"HTTP {self.status} {self.reason} ({self.content_type}, {self.size} bytes)"
+        return f"HTTP page data, {self.size} bytes"
 
 
 @dataclass(frozen=True)
@@ -1027,16 +1089,17 @@ class OSPFv3Hello:
 
 @dataclass(frozen=True)
 class IPv6Packet:
-    """An IPv6 packet header and payload: ICMPv6, a traceroute UDP probe, DNS or an OSPFv3 hello."""
+    """An IPv6 packet header and payload: ICMPv6, a traceroute UDP probe, DNS, TCP (web) or an OSPFv3 hello."""
 
     src: IPv6Address
     dst: IPv6Address
     next_header: int        # 58 = ICMPv6, 17 = UDP, 89 = OSPF
     hop_limit: int
     payload: Optional[Union[ICMPv6Message, UDPProbe, OSPFv3Hello, HSRPMessage, VRRPMessage,
-                            DNSMessage]] = None
+                            DNSMessage, TCPSegment]] = None
 
     NEXT_HEADER_ICMPV6: ClassVar[int] = 58
+    NEXT_HEADER_TCP: ClassVar[int] = 6
     NEXT_HEADER_UDP: ClassVar[int] = 17
     NEXT_HEADER_OSPF: ClassVar[int] = 89
     NEXT_HEADER_VRRP: ClassVar[int] = 112
@@ -1057,6 +1120,10 @@ class IPv6Packet:
     @property
     def dns(self) -> Optional[DNSMessage]:
         return self.payload if isinstance(self.payload, DNSMessage) else None
+
+    @property
+    def tcp(self) -> Optional[TCPSegment]:
+        return self.payload if isinstance(self.payload, TCPSegment) else None
 
     @property
     def ospfv3(self) -> Optional[OSPFv3Hello]:

@@ -5,8 +5,9 @@
  * (pools and leases), a DNS server (ServerDnsTab.tsx), a syslog server (the
  * messages routers and switches send with "logging host"), an AAA
  * server (TACACS+ and RADIUS for routers and switches with aaa new-model)
- * a file server (TFTP and FTP for "copy ... tftp: / ftp:") and an SNMP
- * manager (polls agents, receives traps and informs).
+ * a file server (TFTP and FTP for "copy ... tftp: / ftp:"), an SNMP
+ * manager (polls agents, receives traps and informs) and a web server with
+ * its pages (ServerWebTab.tsx).
  *
  * The form is a draft: nothing changes on the server until Save, which
  * sends the whole configuration (the API rejects an invalid field with the
@@ -17,12 +18,14 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Eye, Play, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
 import { DnsTab } from "@/components/labs/ServerDnsTab";
+import { WebTab } from "@/components/labs/ServerWebTab";
 import {
   clearServerAaaLog,
   clearServerDns,
   clearServerFileLog,
   clearServerSnmpLog,
   clearServerSyslog,
+  clearServerWebLog,
   deleteServerFile,
   getServerServices,
   readServerFile,
@@ -38,7 +41,7 @@ import {
   type ServerServices,
 } from "@/lib/simulation-api";
 
-type Tab = "dhcp" | "dns" | "syslog" | "aaa" | "files" | "snmp";
+type Tab = "dhcp" | "dns" | "web" | "syslog" | "aaa" | "files" | "snmp";
 
 const REFRESH_MS = 2500;
 const INPUT = "w-full min-w-0 rounded border border-line bg-panel px-1.5 py-1 font-mono text-[12px] text-fg " +
@@ -76,6 +79,8 @@ function draftOf(state: ServerServices): ServerServices {
       zones: [...state.dns.zones], forwarder: state.dns.forwarder,
     },
     syslog: { enabled: state.syslog.enabled },
+    // The settings only: leaving the pages out keeps them.
+    web: { http: state.web?.http ?? false, https: state.web?.https ?? false },
     aaa: {
       tacacs: state.aaa?.tacacs ?? false,
       radius: state.aaa?.radius ?? false,
@@ -176,6 +181,7 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
   const tabs: { id: Tab; label: string; on: boolean }[] = [
     { id: "dhcp", label: "DHCP", on: draft.dhcp.enabled },
     { id: "dns", label: "DNS", on: draft.dns.enabled },
+    { id: "web", label: "Web", on: !!(draft.web?.http || draft.web?.https) },
     { id: "syslog", label: "Syslog", on: draft.syslog.enabled },
     { id: "aaa", label: "AAA", on: !!(draft.aaa?.tacacs || draft.aaa?.radius) },
     { id: "files", label: "Files", on: !!(draft.files?.tftp || draft.files?.ftp) },
@@ -184,7 +190,7 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface text-xs">
-      <div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1" role="tablist"
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-1" role="tablist"
         aria-label="Server services">
         {tabs.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
@@ -218,6 +224,14 @@ export function ServerServicesPanel({ sessionId, deviceId }: { sessionId: string
           <DnsTab dns={draft.dns} live={live.dns} clock={labClock} duration={duration}
             onChange={(patch) => edit((d) => ({ ...d, dns: { ...d.dns, ...patch } }))}
             onClear={async (what) => setLive(await clearServerDns(sessionId, deviceId, what))}
+            onRefresh={() => void load()} />
+        )}
+        {tab === "web" && (
+          <WebTab web={draft.web ?? { http: false, https: false }} live={live.web ?? { http: false, https: false }}
+            sessionId={sessionId} deviceId={deviceId} clock={labClock}
+            onChange={(patch) => edit((d) => ({ ...d, web: { http: false, https: false, ...d.web, ...patch } }))}
+            onState={setLive}
+            onClear={async () => setLive(await clearServerWebLog(sessionId, deviceId))}
             onRefresh={() => void load()} />
         )}
         {tab === "syslog" && (

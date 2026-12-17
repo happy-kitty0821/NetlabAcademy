@@ -3,9 +3,10 @@ simulator_core.l3.server
 ~~~~~~~~~~~~~~~~~~~~~~~~
 The services of the Server appliance: a DHCP server, a DNS server
 (l3/dns_server.py), a syslog server, TACACS+ / RADIUS (l3/aaa_server.py),
-TFTP / FTP (l3/file_server.py) and an SNMP manager (l3/snmp_manager.py).  They are configured from the web app's Services panel
-(not from a CLI, as on a real Windows or Linux server) and run on the
-server's single interface.
+TFTP / FTP (l3/file_server.py), an SNMP manager (l3/snmp_manager.py) and a
+web server (l3/web_server.py).  They are configured from the web app's
+Services panel (not from a CLI, as on a real Windows or Linux server) and
+run on the server's single interface.
 
 - DHCP answers clients on the server's own subnet (broadcast) and
   requests relayed by a router's ``ip helper-address`` (unicast, with
@@ -78,6 +79,9 @@ class ServerServices:
         # SNMP polls and the trap receiver (l3/snmp_manager.py)
         from simulator_core.l3.snmp_manager import SnmpManager
         self.snmp = SnmpManager()
+        # HTTP and HTTPS, and the server's pages (l3/web_server.py)
+        from simulator_core.l3.web_server import WebService
+        self.web = WebService()
 
     # ------------------------------------------------------------------
     # DNS / syslog
@@ -129,12 +133,16 @@ class ServerServices:
             copy.deepcopy(self.files).configure(data.get("files") or {})
         if "snmp" in data:
             copy.deepcopy(self.snmp).configure(data.get("snmp") or {})
+        if "web" in data:
+            copy.deepcopy(self.web).configure(data.get("web") or {})
         if "aaa" in data:
             self.aaa.configure(data.get("aaa") or {})     # validates first; raises before changes
         if "files" in data:
             self.files.configure(data.get("files") or {})
         if "snmp" in data:
             self.snmp.configure(data.get("snmp") or {})
+        if "web" in data:
+            self.web.configure(data.get("web") or {})
 
         self.dhcp.enabled = bool(dhcp.get("enabled"))
         for name in [n for n in self.dhcp.pools if n not in pools]:
@@ -182,6 +190,7 @@ class ServerServices:
             "aaa": self.aaa.to_dict(),
             "files": self.files.to_dict(),
             "snmp": self.snmp.to_dict(),
+            "web": self.web.to_dict(),
             "syslog": {
                 "enabled": self.syslog_enabled,
                 "entries": [

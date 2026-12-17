@@ -2,8 +2,9 @@
 apps.labs.tests.test_server_services_view
 -----------------------------------------
 The Server appliance's Services endpoint: read and replace the DHCP, DNS,
-syslog, AAA, file and SNMP configuration, clear the logs, poll an SNMP
-agent, and the PC's DNS server from the lab document.
+syslog, AAA, file, SNMP and web configuration, clear the logs, poll an SNMP
+agent, edit web pages and open them on a PC, and the PC's DNS server from the
+lab document.
 """
 
 from __future__ import annotations
@@ -328,3 +329,79 @@ class ServerSnmpViewTests(ServerServicesViewTests):
         self.assertTrue(any(e["trap"] == "ciscoConfigManEvent" for e in body["snmp"]["log"]), body["snmp"])
         res = self.client.post(self.url(), {"action": "clear_snmp_log"}, format="json")
         self.assertEqual(res.json()["snmp"]["log"], [])
+
+
+class ServerWebViewTests(TestCase):
+    """Web pages: edited on the server, opened on PC1 (DNS on SRV1)."""
+
+    url = ServerServicesViewTests.url
+
+    def setUp(self):
+        ServerServicesViewTests.setUp(self)
+        self.put({"http": True, "https": True})
+
+    def put(self, web: dict):
+        res = self.client.put(self.url(), {**CONFIG, "web": web}, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        return res.json()
+
+    def act(self, action: str, status: int = 200, **body) -> dict:
+        res = self.client.post(self.url(), {"action": action, **body}, format="json")
+        self.assertEqual(res.status_code, status, res.content)
+        return res.json()
+
+    def browse(self, url, device: str = "pc1", status: int = 200) -> dict:
+        res = self.client.post(f"{self.base}/devices/{device}/browse/", {"url": url}, format="json")
+        self.assertEqual(res.status_code, status, res.content)
+        return res.json()
+
+    def test_default_pages_and_a_server_that_is_off(self):
+        web = self.put({"http": False, "https": False})["web"]
+        self.assertEqual([p["name"] for p in web["pages"]], ["404.html", "index.html", "style.css"])
+        self.assertEqual(self.browse("www.lab.local")["error"], "refused")
+
+    def test_edit_a_page_and_open_it_on_a_pc(self):
+        self.assertIn("<h1>", self.act("read_page", name="index.html")["text"])
+        state = self.act("save_page", name="index.html", text='<link rel="stylesheet" href="style.css"><h1>Mine</h1>')
+        self.assertNotIn("Mine", repr(state))
+        page = self.browse("www.lab.local")
+        self.assertEqual((page["url"], page["status"], page["error"], page["address"]),
+                         ("http://www.lab.local/", 200, "", "192.168.1.100"))
+        self.assertIn("<h1>Mine</h1>", page["text"])
+        self.assertIn("font-family", page["styles"]["style.css"])
+        self.assertEqual(self.browse("https://www.lab.local/")["certificate"], "SRV1")
+        self.assertEqual(self.browse("http://www.lab.local/nope.html")["status"], 404)
+        self.assertEqual(self.browse("http://localhost/", device="srv1")["status"], 200)
+        # The requests are in the log and, for http, in the packet trace.
+        log = self.client.get(self.url()).json()["web"]["log"]
+        self.assertEqual([(r["path"], r["status"]) for r in log][:2], [("/", 200), ("/style.css", 200)])
+        trace = self.client.get(f"{self.base}/trace/?since=0").content.decode()
+        for text in ("HTTP GET / (Host: www.lab.local)", "TLS Client Hello (SNI=www.lab.local)", '"protocol":"TLS"'):
+            self.assertIn(text, trace)
+        self.assertNotIn("Mine", trace)
+        self.assertEqual(self.act("clear_web_log")["web"]["log"], [])
+        self.act("restore_page", name="index.html")
+        self.assertIn("It works!", self.browse("www.lab.local")["text"])
+
+    def test_pages_are_kept_by_save_stop_and_start(self):
+        self.act("save_page", name="about.html", text="About us")
+        self.put({"http": True, "https": False})            # the form sends no pages
+        kept = self.client.get(f"{self.base}/configs/").json()["devices"]["srv1"]
+        doc = {**TOPOLOGY, "nodes": [{**n, "config": kept} if n["id"] == "srv1" else n for n in TOPOLOGY["nodes"]]}
+        res = self.client.post("/api/v1/labs/simulations/", doc, format="json")
+        self.assertEqual((res.status_code, res.json()["config_errors"]), (201, {}))
+        self.base = f"/api/v1/labs/simulations/{res.json()['id']}"
+        self.assertEqual(self.browse("www.lab.local/about.html")["text"], "About us")
+
+    def test_bad_pages_and_addresses(self):
+        self.act("save_page", 400, name="../x.html", text="")
+        self.act("save_page", 400, name="x.html")
+        self.act("save_page", 400, name="x.html", text="x" * (64 * 1024 + 1))
+        self.act("read_page", 404, name="x.html")
+        self.act("delete_page", 404, name="x.html")
+        self.act("restore_page", 400, name="x.html")
+        self.assertEqual(self.act("delete_page", name="404.html")["web"]["missing_defaults"], ["404.html"])
+        for url in (None, "", "ftp://www.lab.local/", "javascript:alert(1)", 5):
+            self.browse(url, status=400)
+        self.browse("www.lab.local", device="sw1", status=404)
+        self.assertEqual(self.browse("nope.lab.local")["error"], "name")

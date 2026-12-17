@@ -12,13 +12,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ChevronDown, ChevronUp, Phone, ScrollText, Server, Settings2, Terminal, X } from "lucide-react";
+import { Activity, ChevronDown, ChevronUp, Globe, Phone, ScrollText, Server, Settings2, Terminal, X } from "lucide-react";
 import { DeviceTerminal } from "@/components/labs/DeviceTerminal";
 import { CloudPanel } from "@/components/labs/CloudPanel";
 import { GenericPanel } from "@/components/labs/generic/GenericPanel";
 import { CucmPanel } from "@/components/labs/CucmPanel";
 import { PhonePanel } from "@/components/labs/PhonePanel";
 import { ServerServicesPanel } from "@/components/labs/ServerServicesPanel";
+import { WebBrowser } from "@/components/labs/WebBrowser";
 import { isGenericDevice, type DeviceNode } from "@/lib/deviceTypes";
 import type { LiveState, SyslogEntry, TopologyNode, TraceEvent } from "@/lib/simulation-api";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
@@ -242,12 +243,17 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
   };
   // A server opens on its Services, a CUCM on CUCM Administration, an IP
   // phone on its keypad and screen; the console stays mounted (scrollback).
+  // A PC opens on its console; a PC and a server also have a web browser,
+  // which stays mounted once opened (its page and history).
   const isServer = node.data.catalogId === "cisco-server";
   // The Internet cloud has no console: it shows its addresses and hosts instead.
   const isCloud = node.data.catalogId === "internet-cloud";
   const isCucm = node.data.catalogId === "cisco-cucm";
   const isPhone = node.data.catalogId === "ip-phone";
-  const [view, setView] = useState<"services" | "admin" | "phone" | "console">(
+  const hasBrowser = node.data.model === "host" && !isCloud && !isCucm && !isPhone
+    && !isGenericDevice(node.data.catalogId);
+  const [browserOpened, setBrowserOpened] = useState(false);
+  const [view, setView] = useState<"services" | "admin" | "phone" | "browser" | "console">(
     isServer ? "services" : isCucm ? "admin" : isPhone ? "phone" : "console");
   const showConsole = view === "console";
   if (isCloud) {
@@ -259,17 +265,23 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
   }
   return (
     <>
-      {(isServer || isCucm || isPhone) && (
+      {(isServer || isCucm || isPhone || hasBrowser) && (
         <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2 py-1 text-xs">
           {isServer
-            ? <ViewButton active={!showConsole} onClick={() => setView("services")} icon={Server} label="Services" />
+            ? <ViewButton active={view === "services"} onClick={() => setView("services")} icon={Server} label="Services" />
             : isCucm
             ? <ViewButton active={!showConsole} onClick={() => setView("admin")} icon={Settings2} label="Administration" />
-            : <ViewButton active={!showConsole} onClick={() => setView("phone")} icon={Phone} label="Phone" />}
+            : isPhone
+            ? <ViewButton active={!showConsole} onClick={() => setView("phone")} icon={Phone} label="Phone" />
+            : null}
           <ViewButton active={showConsole} onClick={() => setView("console")} icon={Terminal} label="Console" />
+          {hasBrowser && (
+            <ViewButton active={view === "browser"} icon={Globe} label="Browser"
+              onClick={() => { setBrowserOpened(true); setView("browser"); }} />
+          )}
         </div>
       )}
-      {isServer && !showConsole && (
+      {isServer && view === "services" && (
         <div className="min-h-0 flex-1">
           <ServerServicesPanel sessionId={sessionId} deviceId={node.id} />
         </div>
@@ -283,6 +295,11 @@ function ConsolePane({ node, sessionId, onTraceUpdate, live }: {
         <div className="min-h-0 flex-1">
           <PhonePanel sessionId={sessionId} deviceId={node.id} live={live?.devices[node.id]?.phone}
             hostname={String(node.data.hostname ?? node.id)} />
+        </div>
+      )}
+      {browserOpened && (
+        <div className={"min-h-0 flex-1" + (view === "browser" ? "" : " hidden")}>
+          <WebBrowser key={sessionId} sessionId={sessionId} deviceId={node.id} onLoaded={onTraceUpdate} />
         </div>
       )}
       <div className={"min-h-0 flex-1" + (showConsole ? "" : " hidden")}>
@@ -352,7 +369,7 @@ function LabLogPane({ entries, running }: { entries: SyslogEntry[]; running: boo
   );
 }
 
-const PROTOCOLS = ["ARP", "ICMP", "ICMPv6", "UDP", "DHCP", "DNS", "Syslog", "TFTP", "SCCP", "SIP", "RTP", "CDP", "STP", "OSPF", "OSPFv3", "HSRP", "VRRP", "GLBP", "TCP", "SSH", "Telnet", "NTP", "TACACS+", "RADIUS", "FTP", "SNMP"] as const;
+const PROTOCOLS = ["ARP", "ICMP", "ICMPv6", "UDP", "DHCP", "DNS", "HTTP", "TLS", "Syslog", "TFTP", "SCCP", "SIP", "RTP", "CDP", "STP", "OSPF", "OSPFv3", "HSRP", "VRRP", "GLBP", "TCP", "SSH", "Telnet", "NTP", "TACACS+", "RADIUS", "FTP", "SNMP"] as const;
 const FRAME_EVENTS = new Set(["FrameTransmit", "FrameDropped"]);
 
 /** What an event did, in a word or two. */

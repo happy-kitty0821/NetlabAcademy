@@ -677,6 +677,9 @@ class IPv6Stack:
         elif pkt.dns is not None and pkt.dst not in MULTICAST_NET:
             from simulator_core.l3 import dns_client
             dns_client.receive_ipv6(self.owner, pkt, name)
+        elif pkt.tcp is not None and pkt.dst not in MULTICAST_NET:
+            from simulator_core.l3 import tcp
+            tcp.receive(self._sim, self.owner, pkt)         # web pages (l3/web_server.py)
 
     def _forward(self, pkt: IPv6Packet, ingress: str) -> None:
         if is_link_local(pkt.dst) or is_link_local(pkt.src):
@@ -813,8 +816,13 @@ class IPv6Stack:
             self._error_in(pkt, msg, time)
 
     def _error_in(self, pkt: IPv6Packet, msg: ICMPv6Message, time: int) -> None:
-        """An ICMPv6 error for this device: a traceroute answer, or about a ping."""
+        """An ICMPv6 error for this device: a traceroute answer, or about a ping or a connection."""
         if traceroute6.answer(self.trace, pkt, time):
+            return
+        if msg.original is not None and msg.original.tcp is not None:
+            if msg.type == ICMPv6Message.DEST_UNREACHABLE:
+                from simulator_core.l3 import tcp
+                tcp.on_icmpv6_error(self.owner, msg.original)
             return
         quoted = msg.original.icmp if msg.original is not None else None
         if quoted is None or quoted.type != ICMPv6Message.ECHO_REQUEST:
@@ -994,6 +1002,8 @@ def describe(pkt: IPv6Packet) -> tuple[str, str]:
         return "OSPFv3", f"{pkt.ospfv3.summary} {route}"
     if pkt.dns is not None:
         return "DNS", f"{pkt.dns.summary} {route}"
+    if pkt.tcp is not None:
+        return pkt.tcp.http.protocol if pkt.tcp.http is not None else "TCP", f"{pkt.tcp.summary} {route}"
     m = pkt.icmp
     if m is None:
         return "IPv6", route
@@ -1063,6 +1073,9 @@ def packet_to_dict(pkt: IPv6Packet) -> dict:
     if pkt.dns is not None:
         from simulator_core.serialisation import _dns_to_dict
         d["dns"] = _dns_to_dict(pkt.dns)
+    if pkt.tcp is not None:
+        from simulator_core.serialisation import _tcp_to_dict
+        d["tcp"] = _tcp_to_dict(pkt.tcp)
     return d
 
 
@@ -1096,6 +1109,9 @@ def packet_from_dict(d: dict) -> IPv6Packet:
     if d.get("dns"):
         from simulator_core.serialisation import _dns_from_dict
         payload = _dns_from_dict(d["dns"])
+    if d.get("tcp"):
+        from simulator_core.serialisation import _tcp_from_dict
+        payload = _tcp_from_dict(d["tcp"])
     return IPv6Packet(src=IPv6Address(d["src"]), dst=IPv6Address(d["dst"]),
                       next_header=d["next_header"], hop_limit=d["hop_limit"], payload=payload)
 

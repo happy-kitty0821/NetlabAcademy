@@ -292,7 +292,7 @@ class SimulationDeviceStateView(APIView):
 class SimulationServerServicesView(APIView):
     """
     The Server appliance's DHCP, DNS, syslog, AAA (TACACS+ / RADIUS), file
-    (TFTP / FTP) and SNMP manager services.
+    (TFTP / FTP), SNMP manager and web (HTTP / HTTPS) services.
 
       GET  /api/v1/labs/simulations/<id>/devices/<device_id>/services/
            configuration and state (pools and leases, DNS records, syslog,
@@ -310,7 +310,10 @@ class SimulationServerServicesView(APIView):
              "version", "community" | "user", "level", "auth",
              "auth_password", "priv", "priv_password", "oids" | "subtree" |
              "oid" + "value" } answering { "ok", "error", "varbinds" }
-           (the passwords are never kept or returned)
+           (the passwords are never kept or returned), or a web page
+           { "action": "read_page" | "save_page" | "delete_page" |
+             "restore_page", "name", "text" } (read_page answers
+           { "name", "text" }) or { "action": "clear_web_log" }
     """
 
     permission_classes = [IsAuthenticated]
@@ -349,6 +352,9 @@ class SimulationServerServicesView(APIView):
         action = request.data.get("action") if isinstance(request.data, dict) else None
         if action in adapter.SNMP_ACTIONS:
             return self._run(session_id, device_id, lambda s: adapter.snmp_poll(s, device_id, request.data))
+        if action in adapter.WEB_PAGE_ACTIONS:
+            return self._run(session_id, device_id,
+                             lambda s: adapter.web_page_action(s, device_id, request.data))
         if action in ("delete_file", "read_file"):
             name = request.data.get("name")
             if not isinstance(name, str) or not name:
@@ -363,6 +369,7 @@ class SimulationServerServicesView(APIView):
                  "clear_file_log": adapter.clear_server_file_log,
                  "clear_dns_log": adapter.clear_server_dns_log,
                  "clear_dns_cache": adapter.clear_server_dns_cache,
+                 "clear_web_log": adapter.clear_server_web_log,
                  "clear_snmp_log": adapter.clear_server_snmp_log}.get(action)
         if clear is None:
             return Response(
@@ -370,6 +377,23 @@ class SimulationServerServicesView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return self._run(session_id, device_id, lambda s: clear(s, device_id))
+
+
+class SimulationBrowseView(SimulationServerServicesView):
+    """
+    POST /api/v1/labs/simulations/<id>/devices/<device_id>/browse/
+         body { "url": "http://www.lab.local/" }
+         — open a page in the browser of a PC or server, through the lab's
+         network.  Answers { "url", "error", "status", "reason",
+         "content_type", "text", "styles", "certificate", ... }; a page that
+         can't be reached is a normal answer with "error" set.
+    """
+
+    http_method_names = ["post", "options"]
+
+    def post(self, request, session_id: str, device_id: str):
+        url = request.data.get("url") if isinstance(request.data, dict) else None
+        return self._run(session_id, device_id, lambda s: adapter.browse(s, device_id, url))
 
 
 class SimulationCucmView(SimulationServerServicesView):

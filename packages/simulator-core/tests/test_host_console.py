@@ -51,7 +51,7 @@ def test_unknown_word_is_still_invalid_input(lab):
 def test_help_lists_only_pc_commands(lab):
     _, s = lab
     words = [line.split()[0] for line in s["pc1"].execute("?").splitlines() if line.strip()]
-    assert words == ["arp", "exit", "help", "ipconfig", "ipv6config", "nslookup", "ping",
+    assert words == ["arp", "curl", "exit", "help", "ipconfig", "ipv6config", "nslookup", "ping",
                      "ssh", "telnet", "tracert"]
     assert s["pc1"].execute("help") == s["pc1"].execute("?")
     # A switch keeps its IOS commands.

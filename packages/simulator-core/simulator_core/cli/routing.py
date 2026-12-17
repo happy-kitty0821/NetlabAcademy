@@ -275,6 +275,10 @@ class RoutingCommands:
         from simulator_core.cli.nslookup import nslookup
         return nslookup(self, tokens)
 
+    def _cmd_curl(self, tokens: list[str]) -> str:
+        from simulator_core.cli.web import curl
+        return curl(self, tokens)
+
     def _cmd_ping(self, tokens: list[str]) -> str:
         if len(tokens) < 2:
             return "% Incomplete command.\nUsage: ping <ip-address> [repeat <count>]"

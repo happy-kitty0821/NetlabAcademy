@@ -41,7 +41,7 @@ from simulator_core.events import (
 from simulator_core.frames import (
     ARPMessage, DHCPMessage, DNSMessage, DNSRecord, EthernetFrame, ICMPMessage, IPv4Packet, SyslogMessage,
     OSPFHello, SipMessage, UDPProbe, VoiceMessage, HSRPMessage, VRRPMessage, GLBPMessage,
-    TCPSegment, NTPMessage, AAAMessage, TFTPMessage, FTPMessage, SNMPMessage,
+    TCPSegment, NTPMessage, AAAMessage, TFTPMessage, FTPMessage, HTTPMessage, SNMPMessage,
 )
 from simulator_core.l3 import fhrp as _fhrp
 
@@ -255,16 +255,20 @@ def _tcp_to_dict(m: TCPSegment) -> dict[str, Any]:
         out["aaa"] = _aaa_to_dict(m.aaa)
     if m.ftp is not None:
         out["ftp"] = _ftp_to_dict(m.ftp)
+    if m.http is not None:
+        out["http"] = _http_to_dict(m.http)
     return out
 
 
 def _tcp_from_dict(d: dict[str, Any]) -> TCPSegment:
     aaa = d.get("aaa")
     ftp = d.get("ftp")
+    http = d.get("http")
     return TCPSegment(src_port=d["src_port"], dst_port=d["dst_port"], flags=d["flags"],
                       app=d.get("app", ""), data=d.get("data", ""), seq=d.get("seq", 0),
                       aaa=_aaa_from_dict(aaa) if aaa else None,
-                      ftp=_ftp_from_dict(ftp) if ftp else None)
+                      ftp=_ftp_from_dict(ftp) if ftp else None,
+                      http=_http_from_dict(http) if http else None)
 
 
 # A file's text (``chunk``) and a password's digest never go into the trace.
@@ -281,6 +285,22 @@ def _ftp_from_dict(d: dict[str, Any]) -> FTPMessage:
     address = d.get("pasv_address")
     return FTPMessage(**{f: d[f] for f in _FTP_FIELDS if f in d},
                       pasv_address=IPv4Address(address) if address else None)
+
+
+# A page's text (``chunk``) never goes into the trace, and of an encrypted
+# message (https) only its size does.
+_HTTP_FIELDS = ("kind", "method", "host", "path", "status", "reason", "content_type", "size",
+                "tls", "certificate")
+
+
+def _http_to_dict(m: HTTPMessage) -> dict[str, Any]:
+    if m.encrypted:
+        return {"kind": "data", "size": m.wire_size, "tls": True, "summary": m.summary}
+    return {**{f: getattr(m, f) for f in _HTTP_FIELDS}, "summary": m.summary}
+
+
+def _http_from_dict(d: dict[str, Any]) -> HTTPMessage:
+    return HTTPMessage(**{f: d[f] for f in _HTTP_FIELDS if f in d})
 
 
 _TFTP_FIELDS = ("op", "src_port", "dst_port", "filename", "block", "last_block", "size",
