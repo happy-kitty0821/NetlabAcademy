@@ -67,6 +67,7 @@ export function QuestionFilters({ filters, onChange, blueprints, topics, withSta
           <select aria-label="Status" className={SELECT} value={filters.status ?? ""} onChange={(e) => set({ status: e.target.value })}>
             <option value="">Any status</option>
             <option value="draft">Drafts</option>
+            <option value="review">In review</option>
             <option value="published">Published</option>
             <option value="archived">Archived</option>
           </select>
@@ -76,6 +77,7 @@ export function QuestionFilters({ filters, onChange, blueprints, topics, withSta
           <option value="">Everyone&apos;s</option>
           <option value="mine">Written by me</option>
           <option value="shared">Shared by others</option>
+          {withStatus && <option value="review">Waiting for my review</option>}
         </select>
       </div>
     </div>

@@ -15,7 +15,7 @@ import {
   type Blueprint, type Exam, type ExamQuestion, type Question, type QuestionFilters as Filters,
 } from "@/lib/exams-api";
 import { errorText } from "@/lib/users-api";
-import { BankQuestion } from "./QuestionBank";
+import { BankQuestion } from "./BankQuestion";
 import { QuestionFilters } from "./QuestionFilters";
 
 type Row = { question_id: string; points: number; latest?: boolean };

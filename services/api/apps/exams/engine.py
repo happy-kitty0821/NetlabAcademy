@@ -195,7 +195,8 @@ def _build_items(exam: Exam, attempt: ExamAttempt) -> list[AttemptItem]:
             while order == [o["id"] for o in eq.version.options]:
                 rng.shuffle(order)
         elif (exam.shuffle_options and eq.version.shuffle
-                and kind != QuestionKind.TRUE_FALSE and kind not in kinds.TYPED_KINDS):
+                and kind not in (QuestionKind.TRUE_FALSE, QuestionKind.AI_ANSWER)
+                and kind not in kinds.TYPED_KINDS):
             rng.shuffle(order)
         items.append(AttemptItem(
             attempt=attempt, position=position, exam_question=eq, option_order=order,
@@ -312,11 +313,16 @@ def _score(attempt: ExamAttempt, items: list[AttemptItem]) -> None:
     attempt.percent = round(100 * earned / attempt.possible, 1) if attempt.possible else None
 
 
+def score(attempt: ExamAttempt) -> None:
+    """Total the attempt from its questions as they are in the database; saves nothing."""
+    _score(attempt, list(attempt.items.select_related("exam_question")))
+
+
 def score_attempt(attempt_id) -> None:
     """Score a submitted attempt again, once its labs are graded."""
     with transaction.atomic():
         attempt = ExamAttempt.objects.select_for_update().get(pk=attempt_id)
-        _score(attempt, list(attempt.items.select_related("exam_question")))
+        score(attempt)
         attempt.save(update_fields=["earned", "possible", "percent"])
 
 

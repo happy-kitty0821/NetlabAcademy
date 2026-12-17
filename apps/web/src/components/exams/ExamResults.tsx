@@ -21,6 +21,7 @@ import {
 } from "@/lib/exams-api";
 import { saveCsv } from "@/lib/gradebook-api";
 import { errorText } from "@/lib/users-api";
+import { DiagramView } from "./Diagram";
 import { Exhibit } from "./QuestionView";
 
 const STATE = {
@@ -249,6 +250,7 @@ function StudentRow({ exam, row: r, onAllow }: { exam: Exam; row: StudentResult;
               ) : <span className="font-medium text-fg">Attempt {t.number}: started {formatWhen(t.started_at)}</span>}
               {t.id === r.counting_id && r.attempts.length > 1 && <span className="text-ok">counts</span>}
               {t.submitted_at && <span>{formatWhen(t.submitted_at)}, took {tookText(t)}</span>}
+              {t.changed && <span className="text-warn">points changed by hand</span>}
               {t.timed_out && <span>time ran out</span>}
               {t.times_left > 0 && <span title="How often the student switched to another tab or window">left the page {t.times_left}×</span>}
               {t.times_opened > 1 && <span title="Includes reloading the page">opened {t.times_opened}×</span>}
@@ -283,6 +285,7 @@ function QuestionRow({ question: q, onExclude }: { question: QuestionResult; onE
       </button>
       {open && (
         <div className="space-y-3 border-t border-line bg-surface px-4 py-4 sm:px-12">
+          <DiagramView diagram={q.diagram} />
           <Exhibit text={q.exhibit} />
           {q.parts.length > 0 ? <Parts question={q} /> : <ul className="space-y-2">
             {q.options.map((o) => {

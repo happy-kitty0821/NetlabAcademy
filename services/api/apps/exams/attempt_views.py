@@ -41,7 +41,7 @@ from rest_framework.views import APIView
 from apps.courses.models import CourseStatus
 from apps.courses.serializers import PersonSerializer, can_manage
 
-from . import engine, kinds, labs, notices
+from . import diagrams, engine, kinds, labs, notices
 from .blueprints import domain_name
 from .exam_serializers import attempt_summary
 from .exam_views import visible_exam
@@ -51,8 +51,24 @@ from .models import AttemptItem, AttemptStatus, ExamAttempt, ExamStatus, Feedbac
 GRADING_SECONDS = 20
 
 
-def _item_data(item, *, reveal: bool) -> dict:
-    """One question as the student sees it; ``reveal`` adds what was right."""
+def _change_data(change) -> dict:
+    """Points an instructor changed, and why."""
+    return {
+        "position": change.item.position,
+        "old_points": change.old_points, "new_points": change.new_points, "possible": change.possible,
+        "old_percent": change.old_percent, "new_percent": change.new_percent,
+        "automatic": change.automatic,
+        "reason": change.reason,
+        "by": PersonSerializer(change.changed_by).data if change.changed_by else None,
+        "created_at": change.created_at,
+    }
+
+
+def _item_data(item, *, reveal: bool, change=None) -> dict:
+    """
+    One question as the student sees it; ``reveal`` adds what was right, and
+    ``change`` is the last time an instructor changed its points.
+    """
     eq, version = item.exam_question, item.exam_question.version
     texts = {o["id"]: o["text"] for o in version.options}
     data = {
@@ -60,10 +76,11 @@ def _item_data(item, *, reveal: bool) -> dict:
         "kind": version.kind,
         "prompt": kinds.fill_in(version.prompt, item.params),
         "exhibit": version.exhibit,
+        "diagram": diagrams.for_student(version.diagram),
         "options": [{"id": oid, "text": texts[oid]} for oid in item.option_order],
         "choose": (kinds.parts(version) if version.kind in kinds.PAIR_KINDS
                    else len(version.answer) if version.kind == QuestionKind.MULTIPLE else 1),
-        "targets": [], "many": False, "fields": {}, "lab": None,
+        "targets": [], "many": False, "fields": {}, "lab": None, "ai_request": "",
         **kinds.shape(version),
         "points": eq.points,
         "answer": item.answer,
@@ -86,6 +103,11 @@ def _item_data(item, *, reveal: bool) -> dict:
             "excluded": eq.excluded,
             # Lab questions: each check and how it went, and why the lab didn't start.
             "checks": [], "lab_error": "",
+            # AI answers: why each part is correct, risky or wrong, by its id.
+            "notes": version.config["notes"] if version.kind == QuestionKind.AI_ANSWER else {},
+            # Points given by hand: what they were before, and why.
+            "auto_credit": item.auto_credit,
+            "change": _change_data(change) if change and item.auto_credit is not None else None,
         }
         if version.kind == QuestionKind.LAB:
             data["result"].update(
@@ -98,7 +120,7 @@ def _item_data(item, *, reveal: bool) -> dict:
     return data
 
 
-def _attempt_data(request, attempt: ExamAttempt) -> dict:
+def attempt_data(request, attempt: ExamAttempt) -> dict:
     exam, now = attempt.exam, timezone.now()
     manager = can_manage(request.user, exam.course)
     done = attempt.status == AttemptStatus.SUBMITTED
@@ -124,13 +146,20 @@ def _attempt_data(request, attempt: ExamAttempt) -> dict:
         "items": [],
         "topics": [],
         "domains": [],
+        # The grading history, for instructors, who may also change points.
+        "changes": [],
+        "can_grade": done and manager,
     }
     if not done:
         if exam.one_way:
             items = [i for i in items if i.position == attempt.position]
         data["items"] = [_item_data(i, reveal=i.checked_at is not None) for i in items]
     elif released:
-        data["items"] = [_item_data(i, reveal=True) for i in items]
+        changes = list(attempt.grade_changes.select_related("changed_by", "item"))
+        last = {c.item_id: c for c in changes}
+        data["items"] = [_item_data(i, reveal=True, change=last.get(i.pk)) for i in items]
+        if manager:
+            data["changes"] = [_change_data(c) for c in changes]
     if released or (done and exam.feedback == Feedback.SCORE):
         data["topics"] = engine.by_topic(items)
         data["domains"] = engine.by_domain(exam.blueprint, items)
@@ -148,12 +177,12 @@ def _grade_labs(attempt: ExamAttempt, budget: float | None = GRADING_SECONDS) ->
     attempt.refresh_from_db(fields=["earned", "possible", "percent"])
 
 
-def _attempts():
+def attempts_with_details():
     return ExamAttempt.objects.select_related("exam__course__instructor", "student")
 
 
 def readable_attempt(user, attempt_id) -> ExamAttempt:
-    attempt = get_object_or_404(_attempts(), pk=attempt_id)
+    attempt = get_object_or_404(attempts_with_details(), pk=attempt_id)
     if can_manage(user, attempt.exam.course):
         return attempt
     if attempt.student_id == user.pk and attempt.exam.status == ExamStatus.PUBLISHED:
@@ -164,7 +193,7 @@ def readable_attempt(user, attempt_id) -> ExamAttempt:
 def open_attempt(user, attempt_id) -> ExamAttempt:
     """The student's own running attempt, locked; call inside a transaction."""
     attempt = get_object_or_404(
-        _attempts().select_for_update(of=("self",)), pk=attempt_id, student=user)
+        attempts_with_details().select_for_update(of=("self",)), pk=attempt_id, student=user)
     late = attempt.deadline is not None and timezone.now() > attempt.deadline + engine.GRACE
     if attempt.status != AttemptStatus.IN_PROGRESS or late:
         raise ValidationError({"detail": ["This attempt is finished, so answers can't change."]})
@@ -199,7 +228,7 @@ class AttemptView(APIView):
             # Coming back from a question's lab isn't opening the exam again.
             if request.query_params.get("from") != "lab":
                 ExamAttempt.objects.filter(pk=attempt.pk).update(times_opened=F("times_opened") + 1)
-        return Response(_attempt_data(request, attempt))
+        return Response(attempt_data(request, attempt))
 
 
 def answer_field():
@@ -306,6 +335,7 @@ class AttemptLabView(APIView):
                              if attempt.deadline and editable else None),
             "prompt": version.prompt,
             "exhibit": version.exhibit,
+            "diagram": diagrams.for_student(version.diagram),
             "saved_at": item.lab.saved_at,
             "topology": item.lab.topology,
             # The devices it started with, so the workspace can warn before one
@@ -400,7 +430,7 @@ class AttemptNextView(APIView):
         if submitted:
             notices.exam_submitted(attempt)
             _grade_labs(attempt)
-        return Response(_attempt_data(request, attempt))
+        return Response(attempt_data(request, attempt))
 
 
 class AttemptSubmitView(APIView):
@@ -413,7 +443,7 @@ class AttemptSubmitView(APIView):
         engine.close_overdue(ExamAttempt.objects.filter(pk=own.pk))
         submitted = False
         with transaction.atomic():
-            attempt = _attempts().select_for_update(of=("self",)).get(pk=own.pk)
+            attempt = attempts_with_details().select_for_update(of=("self",)).get(pk=own.pk)
             if attempt.status == AttemptStatus.IN_PROGRESS:
                 now = timezone.now()
                 late = attempt.deadline is not None and now >= attempt.deadline
@@ -422,7 +452,7 @@ class AttemptSubmitView(APIView):
         if submitted:
             notices.exam_submitted(attempt)
         _grade_labs(attempt)
-        return Response(_attempt_data(request, attempt))
+        return Response(attempt_data(request, attempt))
 
 
 class AttemptLeftView(APIView):

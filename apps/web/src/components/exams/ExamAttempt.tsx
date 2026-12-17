@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  Check, ChevronLeft, ChevronRight, CloudOff, FileQuestion, Flag, LoaderCircle, Network, RotateCcw, Send,
+  Check, ChevronLeft, ChevronRight, CloudOff, FileQuestion, Flag, LoaderCircle, Network, PencilLine, RotateCcw, Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -34,6 +34,7 @@ import { deleteSimulation, examRunningKey, loadRunningSession, storeRunningSessi
 import { errorText } from "@/lib/users-api";
 import { Countdown } from "./Countdown";
 import { Topics } from "./ExamResults";
+import { ChangeHistory, ChangeNote, PointsDialog } from "./GradeChanges";
 import { LabCard, LabChecks } from "./LabCard";
 import { QuestionView } from "./QuestionView";
 
@@ -90,7 +91,7 @@ export function ExamAttempt() {
   }
   return attempt.status === "in_progress"
     ? <Runner attempt={attempt} startAt={from} onAttempt={setAttempt} />
-    : <Review attempt={attempt} />;
+    : <Review attempt={attempt} onAttempt={setAttempt} />;
 }
 
 // ── Taking it ────────────────────────────────────────────────────────────────
@@ -400,6 +401,7 @@ function Runner({ attempt, startAt, onAttempt }: {
               </button>}
             </div>
             <QuestionView key={item.position} kind={item.kind} prompt={item.prompt} exhibit={item.exhibit} options={item.options}
+              diagram={item.diagram} aiRequest={item.ai_request} notes={item.result?.notes}
               choose={item.choose} targets={item.targets} many={item.many} fields={item.fields} answer={item.answer}
               correct={item.result?.correct} right={item.result?.right} explanation={item.result?.explanation}
               disabled={submitting || checking || moving || item.checked}
@@ -486,10 +488,12 @@ function Navigator({ items, current, onGo }: { items: AttemptItem[]; current: nu
 
 type Show = "all" | "wrong" | "flagged";
 
-function Review({ attempt }: { attempt: Attempt }) {
+function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt: Attempt) => void }) {
   const { exam, items } = attempt;
   const router = useRouter();
   const [show, setShow] = useState<Show>("all");
+  // Instructors: the question whose points are being changed.
+  const [changing, setChanging] = useState<AttemptItem | null>(null);
   const tone = scoreTone(attempt.percent);
   const groups = useMemo(() => ({
     all: items,
@@ -557,6 +561,8 @@ function Review({ attempt }: { attempt: Attempt }) {
         </section>
       )}
 
+      <ChangeHistory changes={attempt.changes} />
+
       {attempt.released && (
         <>
           <div role="group" aria-label="Which questions" className="inline-flex rounded-lg border border-line bg-overlay p-0.5">
@@ -589,8 +595,15 @@ function Review({ attempt }: { attempt: Attempt }) {
                     {!i.result?.excluded && <span className="tabular-nums">{i.result?.credit === null ? "–" : Math.round(credit * i.points * 100) / 100}/{i.points}</span>}
                     <span className="rounded bg-accent-subtle px-1.5 py-px font-medium text-accent">{i.result?.topic}</span>
                     {i.flagged && <Flag size={11} className="fill-warn text-warn" aria-label="Flagged" />}
+                    {attempt.can_grade && !attempt.grading && !i.result?.excluded && (
+                      <button type="button" data-ripple onClick={() => setChanging(i)} aria-label={`Change the points of question ${i.position}`}
+                        className="ml-auto inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 font-medium text-fg hover:bg-overlay">
+                        <PencilLine size={11} aria-hidden="true" /> Change points
+                      </button>
+                    )}
                   </div>
                   <QuestionView kind={i.kind} prompt={i.prompt} exhibit={i.exhibit} options={i.options} choose={i.choose}
+                    diagram={i.diagram} aiRequest={i.ai_request} notes={i.result?.notes}
                     targets={i.targets} many={i.many} fields={i.fields} right={i.result?.right}
                     answer={i.answer} correct={i.result?.correct} explanation={i.result?.explanation}>
                     {i.lab && (
@@ -599,11 +612,16 @@ function Review({ attempt }: { attempt: Attempt }) {
                     )}
                     {i.result && i.result.credit !== null && <LabChecks checks={i.result.checks} error={i.result.lab_error} />}
                   </QuestionView>
+                  <ChangeNote change={i.result?.change} />
                 </li>
               );
             })}
           </ol>
         </>
+      )}
+      {changing && (
+        <PointsDialog attempt={attempt} item={changing} onClose={() => setChanging(null)}
+          onSaved={(changed) => { setChanging(null); onAttempt(changed); }} />
       )}
     </div>
   );

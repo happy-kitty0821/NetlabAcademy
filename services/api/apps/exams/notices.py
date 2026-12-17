@@ -6,6 +6,9 @@ The notifications exams send.
     exam published                        → the course's students
     exam submitted by the student         → the course's teachers (grouped per exam)
     extra time, attempts or later closing → that student
+    points changed by an instructor       → that student
+    question sent for review              → the reviewer
+    question approved or sent back        → its author
 """
 
 from __future__ import annotations
@@ -60,4 +63,44 @@ def allowance_given(exam, student_id, actor) -> None:
         body=f"You have extra time or attempts · {exam.course.name}",
         link=_link(exam),
         actor=actor,
+    )
+
+
+def points_changed(attempt, actor) -> None:
+    """Several questions of one attempt are one piece of news."""
+    exam = attempt.exam
+    notify(
+        [attempt.student_id],
+        kind=NotificationKind.EXAM_POINTS,
+        title=f"Your points for {exam.title} changed",
+        body=exam.course.name,
+        link=f"{_link(exam)}/attempts/{attempt.pk}",
+        actor=actor,
+        group_key=f"points:{attempt.pk}",
+    )
+
+
+def _question(question) -> dict:
+    return {"body": " ".join(question.current.prompt.split())[:200],
+            "link": f"/questions?question={question.pk}"}
+
+
+def review_requested(question, actor) -> None:
+    notify(
+        [question.reviewer_id],
+        kind=NotificationKind.QUESTION_REVIEW,
+        title=f"{actor.full_name or actor.email} asks you to review a question",
+        actor=actor,
+        **_question(question),
+    )
+
+
+def question_reviewed(question, actor, *, approved: bool) -> None:
+    name = actor.full_name or actor.email
+    notify(
+        [question.author_id],
+        kind=NotificationKind.QUESTION_REVIEWED,
+        title=f"{name} approved your question" if approved else f"{name} sent your question back with a comment",
+        actor=actor,
+        **_question(question),
     )
