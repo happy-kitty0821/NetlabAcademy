@@ -218,8 +218,14 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
         </Section>
       )}
       {ip && !isCloud && (
-        <Section title={now?.dhcp ? "Addressing · from DHCP" : "Addressing"}>
+        <Section title={now?.autoconfigured ? "Addressing · automatic" : now?.dhcp ? "Addressing · from DHCP" : "Addressing"}>
           <p className="font-mono text-xs">{ip}</p>
+          {now?.autoconfigured && (
+            <p className="mt-0.5 text-xs text-fg-muted">
+              No DHCP server answered, so it gave itself this address. It only reaches devices with a
+              169.254 address on the same network, and keeps asking for a real one.
+            </p>
+          )}
           {gateway && <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {gateway}</p>}
           {dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {dns}</p>}
         </Section>

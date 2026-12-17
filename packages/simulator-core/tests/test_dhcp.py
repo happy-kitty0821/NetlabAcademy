@@ -137,7 +137,7 @@ def test_pool_exhausted(lab):
     _pool(s["r1"], network="192.168.10.0 255.255.255.252", exclude=None)   # .1 is R1, .2 free
     assert "192.168.10.2" in s["pc1"].execute("ipconfig /renew")
     assert s["pc2"].execute("ipconfig /renew") == "DHCP request failed. "
-    assert _addr(sim, "pc2") == (None, None)
+    assert _addr(sim, "pc2")[0].startswith("169.254.")      # it helps itself (test_autoconfig.py)
 
 
 def test_no_pool_for_the_subnet_fails(lab):

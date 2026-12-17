@@ -304,8 +304,12 @@ class Router:
 
         own_ip = iface.ip_config.address
 
-        # Learn sender mapping
-        self._arp_cache[arp.sender_ip] = arp.sender_mac
+        # Learn sender mapping; not that of a PC without a DHCP address (a probe
+        # from 0.0.0.0, or 169.254.x.x), which IOS ignores as not on this subnet.
+        foreign = ((arp.sender_ip.is_unspecified or arp.sender_ip.is_link_local)
+                   and arp.sender_ip not in iface.ip_config.network)
+        if not foreign:
+            self._arp_cache[arp.sender_ip] = arp.sender_mac
 
         if arp.operation == ARPMessage.ARP_REQUEST and "fhrp" in self.__dict__:
             # A virtual gateway address this router serves: answered with
@@ -323,7 +327,7 @@ class Router:
         elif (arp.operation == ARPMessage.ARP_REQUEST and self._nat_alias(iface_name, arp.target_ip)):
             # A static or pool NAT address on the outside subnet (an IOS alias).
             self._send_arp_reply(event, arp, iface, sender_ip=arp.target_ip)
-        elif (arp.operation == ARPMessage.ARP_REQUEST
+        elif (arp.operation == ARPMessage.ARP_REQUEST and not foreign
               and arp.target_ip not in iface.ip_config.network):
             # Proxy ARP (on by default in IOS): answer for an off-link address
             # we can route out of a *different* interface, so a neighbour

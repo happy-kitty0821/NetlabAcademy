@@ -1310,6 +1310,8 @@ def get_live_state(session: SimulationSession) -> dict[str, Any]:
             dns = sim.get_host(dev_id).dns_server()     # static, or from DHCP
             entry["dns"] = str(dns) if dns else None
             entry["dhcp"] = sim.get_host(dev_id).dhcp_enabled
+            # No DHCP server answered: it uses a 169.254.x.x address of its own.
+            entry["autoconfigured"] = sim.get_host(dev_id).autoconfigured
             if iface is not None:
                 entry.update(_host_ipv6_live(sim, dev_id, iface))
             if getattr(device, "is_phone", False):
@@ -1423,8 +1425,7 @@ def update_live_device(session: SimulationSession, device_id: str,
         mode = addressing.get("mode")
         if mode == "dhcp":
             iface.dns_server = None               # the DNS server comes from DHCP
-            exchange = host.dhcp_renew()
-            sim.run()
+            exchange = host.dhcp_obtain()
             result["dhcp_bound"] = exchange.state == "bound"
         elif mode == "static":
             ip = str(addressing.get("ip") or "").strip()

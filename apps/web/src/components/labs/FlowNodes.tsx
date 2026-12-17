@@ -292,6 +292,7 @@ function hostSub(data: DeviceNode["data"], live?: LiveDevice): { sub: string; su
   // An unaddressed PC is fine (it can be set from its console), so this is
   // a plain note, not a warning.
   if (!ip.includes("/")) return { sub: "no IP" };
+  if (live?.autoconfigured) return { sub: `${ip} (no DHCP)`, subTone: "warn" };
   return { sub: live?.dhcp ? `${ip} (DHCP)` : ip };
 }
 

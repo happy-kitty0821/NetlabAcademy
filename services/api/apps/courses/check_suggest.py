@@ -259,11 +259,12 @@ def _device_suggestions(starter: _Lab, solution: _Lab, s_id: str, t_id: str, mod
         if facts is None:
             return out
         if getattr(host, "dhcp_enabled", False) and getattr(host, "dhcp_lease", None) and facts["ip"]:
-            if not (getattr(starter.host(s_id), "dhcp_enabled", False) and before.get("ip")):
+            if getattr(starter.host(s_id), "dhcp_lease", None) is None:
                 network = str(ipaddress.IPv4Interface(facts["ip"]).network)
                 out.append(("Addressing", {"kind": "dhcp", "device": s_id, "subnet": network,
                                            "gateway": facts["gateway"]}))
-        elif facts["ip"] and (facts["ip"], facts["gateway"]) != (before.get("ip"), before.get("gateway")):
+        elif (facts["ip"] and not getattr(host, "autoconfigured", False)
+              and (facts["ip"], facts["gateway"]) != (before.get("ip"), before.get("gateway"))):
             out.append(("Addressing", {"kind": "address", "device": s_id, "address": facts["ip"],
                                        "gateway": facts["gateway"]}))
         # Backups the solution's server holds (copy ... tftp: / ftp:).

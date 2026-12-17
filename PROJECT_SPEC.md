@@ -517,7 +517,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | | IPv4 addressing and subnetting | Done |
 | | IPv6 unicast addressing, modified EUI-64, SLAAC, neighbour discovery | Done |
 | | Wireless bands, channels, interference; client troubleshooting | Planned (Stage D, simplified RF) |
-| | DHCP client, server and relay | Done |
+| | DHCP client, server and relay; automatic 169.254.x.x addresses on PCs | Done |
 | 2 Switching and network access | VLANs, 802.1Q, inter-VLAN routing, SVIs | Done |
 | | Edge ports: VLAN, PoE, port channel | Partial (PoE planned) |
 | | EtherChannel with LACP (L2 and L3) | Done |

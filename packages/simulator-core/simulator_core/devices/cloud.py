@@ -317,7 +317,8 @@ class InternetCloud(Host):
             self._ipv4(event, iface, frame.payload)
 
     def _arp(self, event: FrameArrival, iface, arp: ARPMessage) -> None:
-        self._arp_cache[arp.sender_ip] = arp.sender_mac
+        if not arp.sender_ip.is_unspecified:        # an ARP probe has no address yet
+            self._arp_cache[arp.sender_ip] = arp.sender_mac
         if arp.operation == ARPMessage.ARP_REQUEST and arp.target_ip == iface.ip_config.address:
             reply = ARPMessage(operation=ARPMessage.ARP_REPLY, sender_mac=iface.mac,
                                sender_ip=arp.target_ip, target_mac=arp.sender_mac,

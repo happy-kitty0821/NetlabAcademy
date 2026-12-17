@@ -260,6 +260,7 @@ class Simulation:
         self._log_native_vlan_mismatches()     # repeated with each CDP advertisement
         self.run_lldp()
         self.run_dhcp_clients()
+        self.run_pc_dhcp()
         self.run_phones()
         self.run_ospf()
         self.run_ipv6()
@@ -2054,6 +2055,13 @@ class Simulation:
             self.run()
         if any([c.settle(self._lab_time) for c in clients]):
             self.refresh_interface_states()
+
+    def run_pc_dhcp(self) -> None:
+        """PCs and servers that got no answer by DHCP ask again when it is due."""
+        for device_id, host in sorted(self._hosts.items()):
+            if (device_id not in self._offline
+                    and not getattr(self._topology.devices[device_id], "is_phone", False)):
+                host.dhcp_tick(self._lab_time)
 
     def run_phones(self) -> None:
         """

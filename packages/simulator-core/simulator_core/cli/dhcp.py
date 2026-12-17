@@ -468,8 +468,7 @@ class DhcpCommands:
             self.simulation.run()
             self._refresh_l3()
             return self._ipconfig_summary(iface)
-        exchange = host.dhcp_renew()
-        self.simulation.run()
+        exchange = host.dhcp_obtain()
         self._refresh_l3()
         if exchange.state != "bound":
             return "DHCP request failed. "
@@ -488,6 +487,12 @@ class DhcpCommands:
             "",
         ])
 
+    @staticmethod
+    def _ipconfig_label(host) -> str:
+        """Windows names an address the PC gave itself (169.254.x.x) differently."""
+        return ("Autoconfiguration IPv4 Address.." if host.autoconfigured
+                else "IPv4 Address....................")
+
     def _ipconfig_all(self, host, iface) -> str:
         cfg = iface.ip_config
         lease = host.dhcp_lease
@@ -498,7 +503,7 @@ class DhcpCommands:
             f"   Connection-specific DNS Suffix..: {lease.domain_name if lease else ''}",
             f"   Physical Address................: {_cisco_mac(iface.mac.value).upper()}",
             f"   DHCP Enabled....................: {'Yes' if host.dhcp_enabled else 'No'}",
-            f"   IPv4 Address....................: {cfg.address if cfg else '0.0.0.0'}",
+            f"   {self._ipconfig_label(host)}: {cfg.address if cfg else '0.0.0.0'}",
             f"   Subnet Mask.....................: {cfg.network.netmask if cfg else '0.0.0.0'}",
             f"   Default Gateway.................: {iface.default_gateway or '0.0.0.0'}",
         ]
