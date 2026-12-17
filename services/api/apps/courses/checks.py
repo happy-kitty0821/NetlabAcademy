@@ -1515,6 +1515,8 @@ def _run_dhcp(ctx, check):
     ip = iface.ip_config if iface is not None else None
     if not getattr(host, "dhcp_enabled", False):
         return False, "Uses a static address, not DHCP"
+    if getattr(host, "autoconfigured", False):
+        return False, f"No DHCP server answered: it uses {ip.address}, an address it gave itself"
     if lease is None or ip is None:
         return False, "Got no address from DHCP"
     problems = []

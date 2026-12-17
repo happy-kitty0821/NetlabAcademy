@@ -189,7 +189,7 @@ export function NodeConfigPopup({ node, live, running = false, onSave, onClose, 
                 )}
               </fieldset>
               <Field id={`${ids}-ip`} label="IP address (CIDR)" error={dhcp ? "" : ipErr}
-                hint={dhcp ? "From DHCP" : "e.g. 192.168.1.1/24 — or leave empty and use ipconfig in the console"}>
+                hint={dhcp ? (live?.autoconfigured ? "No DHCP server answered: an automatic address" : "From DHCP") : "e.g. 192.168.1.1/24 — or leave empty and use ipconfig in the console"}>
                 <input id={`${ids}-ip`} type="text" value={dhcp ? (live?.ip ?? "") : ip}
                   disabled={dhcp} aria-invalid={Boolean(ipErr)}
                   onChange={(e) => { setIp(e.target.value); setIpErr(validateIp(e.target.value)); }}

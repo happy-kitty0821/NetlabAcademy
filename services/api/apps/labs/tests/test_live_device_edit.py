@@ -59,6 +59,17 @@ class LiveDeviceEditTests(TestCase):
                                format="json").json()["output"]
         self.assertIn("DNS Servers.....................: 192.168.1.53", out)
 
+    def test_no_dhcp_answer_gives_an_automatic_address(self):
+        self.client.post(f"{self.base}/cli/", {"device_id": "r1", "command": "configure terminal"}, format="json")
+        self.client.post(f"{self.base}/cli/", {"device_id": "r1", "command": "no service dhcp"}, format="json")
+        self.patch("pc1", {"addressing": {"mode": "static", "ip": "10.9.9.9/24", "gateway": "10.9.9.1"}})
+        body = self.patch("pc1", {"addressing": {"mode": "dhcp"}}).json()
+        self.assertTrue(body["dhcp"] and body["autoconfigured"] and not body["dhcp_bound"])
+        self.assertTrue(body["ip"].startswith("169.254.") and body["ip"].endswith("/16"))
+        self.assertIsNone(body["gateway"])
+        static = self.patch("pc1", {"addressing": {"mode": "static", "ip": "10.9.9.9/24"}}).json()
+        self.assertEqual((static["ip"], static["autoconfigured"]), ("10.9.9.9/24", False))
+
     def test_static_addressing(self):
         self.patch("pc1", {"addressing": {"mode": "dhcp"}})
         res = self.patch("pc1", {"addressing": {"mode": "static", "ip": "192.168.1.50/24",

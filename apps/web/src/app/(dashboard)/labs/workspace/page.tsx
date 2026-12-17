@@ -852,9 +852,11 @@ export default function WorkspacePage() {
         ...(isHost && "config" in patch ? { ipv6: patch.config?.ipv6 ?? {} } : {}),
       });
       if (isHost && patch.dhcp && res.dhcp_bound === false) {
-        setSimError(`${patch.hostname}: no DHCP server answered. Check the DHCP pool (and ` +
-          "\"ip helper-address\" across a router); a switch port that just came up forwards " +
-          "only after about 30 s of spanning tree. Then save again, or run ipconfig /renew.");
+        setSimError(`${patch.hostname}: no DHCP server answered` +
+          (res.autoconfigured ? ", so it gave itself a 169.254 address. " : ". ") +
+          "Check the DHCP pool (and \"ip helper-address\" across a router); a switch port that just " +
+          "came up forwards only after about 30 s of spanning tree. The PC keeps asking; " +
+          "ipconfig /renew asks now.");
       }
     } catch (err) {
       setSimError((err as { error?: { message?: string } })?.error?.message

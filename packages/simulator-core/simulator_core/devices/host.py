@@ -18,8 +18,9 @@ No host I/O, no socket imports.
 from __future__ import annotations
 
 import uuid
+import zlib
 from dataclasses import dataclass, field, replace
-from ipaddress import IPv4Address, IPv6Address
+from ipaddress import IPv4Address, IPv4Network, IPv6Address
 from typing import TYPE_CHECKING, Optional, Union
 
 from simulator_core.addresses import BROADCAST_MAC, MACAddress, ZERO_MAC
@@ -140,6 +141,14 @@ class DHCPExchange:
 # First DHCP transaction ID; each exchange uses the next one (deterministic).
 _DHCP_XID_BASE: int = 0x3903F326
 
+# The addresses a PC takes by itself when no DHCP server answers (APIPA,
+# RFC 3927), and when it asks again, in seconds of lab time: the DISCOVERs of
+# the first minute, then every five minutes (as Windows does).
+AUTOCONFIG_NETWORK = IPv4Network("169.254.0.0/16")
+_AUTOCONFIG_TRIES: int = 10
+_DHCP_RETRIES: tuple[int, ...] = (4, 8, 16, 32)
+_DHCP_RETRY_SECONDS: int = 300
+
 # First DNS query ID (deterministic, like the DHCP transaction IDs).
 _DNS_ID_BASE: int = 0x1A2B
 
@@ -201,6 +210,12 @@ class Host:
         self.dhcp_lease: Optional[DHCPLease] = None
         self._dhcp: Optional[DHCPExchange] = None
         self._dhcp_count: int = 0
+        # When a PC without a lease asks again (lab time), and how often it has.
+        self._dhcp_next: float = 0.0
+        self._dhcp_misses: int = 0
+        # The 169.254.x.x address being checked with ARP, and if it is in use.
+        self._arp_probe: Optional[IPv4Address] = None
+        self._arp_probe_used: bool = False
 
         # Packets other than pings waiting for ARP to resolve their next
         # hop (DNS queries): next_hop_ip -> [IPv4Packet].
@@ -410,12 +425,17 @@ class Host:
 
     def _handle_arp(self, event: FrameArrival, arp: ARPMessage) -> None:
         """Process an arriving ARP message."""
+        if self._arp_probe is not None and arp.sender_mac != self._own_mac() and (
+                arp.sender_ip == self._arp_probe
+                or (arp.sender_ip == _ZERO_IP and arp.target_ip == self._arp_probe)):
+            self._arp_probe_used = True     # somebody has it, or is about to take it
         own_ip = self._own_ip()
         if own_ip is None:
             return  # no IP — ignore
 
-        # Always learn the sender's mapping.
-        self._learn_arp(event.time, arp.sender_ip, arp.sender_mac)
+        # Always learn the sender's mapping (an ARP probe has none).
+        if arp.sender_ip != _ZERO_IP:
+            self._learn_arp(event.time, arp.sender_ip, arp.sender_mac)
 
         if arp.operation == ARPMessage.ARP_REQUEST and arp.target_ip == own_ip:
             # We are the target — send a reply.
@@ -515,9 +535,79 @@ class Host:
         self._dhcp = exchange
         self._send_dhcp(DHCPMessage(
             msg_type=DHCPMessage.DISCOVER, xid=exchange.xid,
-            client_mac=self._own_mac(), requested_ip=self._own_ip(),
+            client_mac=self._own_mac(),
+            requested_ip=None if self.autoconfigured else self._own_ip(),
         ))
         return exchange
+
+    @property
+    def autoconfigured(self) -> bool:
+        """On DHCP, but with an address it gave itself: no server answered."""
+        cfg = self._primary_interface().ip_config
+        return (self.dhcp_enabled and self.dhcp_lease is None
+                and cfg is not None and cfg.network == AUTOCONFIG_NETWORK)
+
+    def dhcp_obtain(self) -> DHCPExchange:
+        """
+        Ask for an address by DHCP and run the simulation.  Without an answer
+        a PC takes one from 169.254.0.0/16 and keeps asking (``dhcp_tick``).
+        """
+        self._dhcp_misses = 0
+        return self._dhcp_attempt()
+
+    def dhcp_tick(self, now: float) -> None:
+        """Lab time passed: a PC without a lease asks again when it is due,
+        and at once when its cable comes back."""
+        if not self.dhcp_enabled or self._dhcp is None or self.dhcp_lease is not None:
+            return
+        if not self._link_up():
+            self._dhcp_next, self._dhcp_misses = 0.0, 0
+        elif now >= self._dhcp_next:
+            self._dhcp_attempt()
+
+    def _dhcp_attempt(self) -> DHCPExchange:
+        exchange = self.dhcp_renew()
+        self._sim.run()
+        now = self._sim.lab_time
+        if exchange.state == "bound":
+            return exchange
+        wait = (_DHCP_RETRIES[self._dhcp_misses] if self._dhcp_misses < len(_DHCP_RETRIES)
+                else _DHCP_RETRY_SECONDS)
+        self._dhcp_misses += 1
+        self._dhcp_next = now + wait
+        lease = self.dhcp_lease
+        if lease is not None and (lease.lease_time is None
+                                  or now < lease.obtained + lease.lease_time):
+            return exchange                 # the lease it has is still good
+        self.dhcp_lease = None
+        if not self.autoconfigured:
+            self._clear_address()           # a static address from before, or an expired lease
+            self._autoconfigure()
+        return exchange
+
+    def _link_up(self) -> bool:
+        iface = self._primary_interface()
+        return (iface.oper_state == InterfaceState.UP
+                and self._sim.topology.neighbours(self.device_id, iface.name) is not None)
+
+    def _autoconfigure(self) -> None:
+        """
+        Take a 169.254.x.x address nobody on the link uses: an ARP probe asks
+        first.  The address follows from the MAC address, so a PC comes back
+        to the same one.  There is no gateway.
+        """
+        if self.call_manager is not None or not self._link_up():
+            return                          # a CUCM has no such thing; no cable, no link
+        for n in range(_AUTOCONFIG_TRIES):
+            pick = zlib.crc32(f"{self._own_mac().value}/{n}".encode()) % (254 * 256)
+            address = AUTOCONFIG_NETWORK.network_address + 256 + pick   # 169.254.1.0 - 254.255
+            self._arp_probe, self._arp_probe_used = address, False
+            self._schedule_arp_request(address, _ZERO_IP)
+            self._sim.run()
+            self._arp_probe = None
+            if not self._arp_probe_used:
+                self._primary_interface().set_ip(f"{address}/{AUTOCONFIG_NETWORK.prefixlen}")
+                return
 
     def dhcp_release(self) -> bool:
         """

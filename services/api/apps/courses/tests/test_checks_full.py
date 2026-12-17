@@ -51,6 +51,14 @@ CHECKS = [
 ]
 
 
+def _pc1_on_dhcp(lab: dict) -> dict:
+    lab = copy.deepcopy(lab)
+    data = next(n["data"] for n in lab["nodes"] if n["id"] == "pc1")
+    data.pop("ip", None), data.pop("gateway", None)
+    data["dhcp"] = True
+    return lab
+
+
 class CheckKindTests(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
@@ -83,6 +91,24 @@ class CheckKindTests(SimpleTestCase):
         self.assertEqual(done[6], "Static via 10.0.10.254")
         self.assertEqual(done[8], "Seen on Gi0/1")
         self.assertTrue(done[12].startswith("Got 10.0.10."))
+
+    def test_an_automatic_address_is_not_a_lease(self):
+        lab = _pc1_on_dhcp(STARTER)
+        check = {"kind": "dhcp", "device": "pc1"}
+        session = lab_checks.boot_for_checks(lab)
+        passed, detail = lab_checks._run_one(
+            lab_checks._Context(session, {}), lab_checks.clean_checks([check], lab)[0])
+        self.assertFalse(passed)
+        self.assertRegex(detail, r"^No DHCP server answered: it uses 169\.254\.\d+\.\d+, ")
+
+    def test_suggestions_with_a_pc_no_server_answers(self):
+        # The starting lab's PC is on DHCP already: the lease is still what the solution adds.
+        kinds = [(s["check"]["kind"], s["check"]["device"])
+                 for s in check_suggest.suggest(_pc1_on_dhcp(STARTER), finished())["suggestions"]]
+        self.assertIn(("dhcp", "pc1"), kinds)
+        # A solution whose PC got no lease suggests nothing about its address.
+        found = check_suggest.suggest(STARTER, _pc1_on_dhcp(STARTER))["suggestions"]
+        self.assertNotIn("169.254", str(found))
 
     def test_cdp_needs_the_minute_of_lab_time(self):
         # Without it, CDP has not run yet and the neighbor check would fail.

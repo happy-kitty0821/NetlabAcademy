@@ -49,7 +49,7 @@ class RoutingCommands:
                 "",
                 f"{iface.name} Connection:(default port)",
                 "",
-                f"   IPv4 Address....................: {addr}",
+                f"   {self._ipconfig_label(self.simulation.get_host(self.device_id))}: {addr}",
                 f"   Subnet Mask.....................: {mask}",
                 f"   Default Gateway.................: {iface.default_gateway or '0.0.0.0'}",
                 "",

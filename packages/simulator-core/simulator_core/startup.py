@@ -273,8 +273,7 @@ def renew_dhcp_clients(sim: "Simulation", device_ids: list[str]) -> None:
     """
     sim.run_dhcp_clients()
     for device_id in device_ids:
-        sim.get_host(device_id).dhcp_renew()
-        sim.run()
+        sim.get_host(device_id).dhcp_obtain()
 
 
 def load_config_text(sim: "Simulation", device_id: str, text: str, boot: bool = True) -> list[str]:

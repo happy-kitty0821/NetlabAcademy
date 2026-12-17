@@ -797,6 +797,8 @@ export interface LiveDevice {
   /** The DNS server the host uses (static, or from DHCP). */
   dns?: string | null;
   dhcp?: boolean;
+  /** On DHCP but no server answered: `ip` is a 169.254.x.x address it gave itself. */
+  autoconfigured?: boolean;
   /** IP phones: voice VLAN (CDP), DHCP, call server and what the screen shows. */
   phone?: PhoneScreen;
   /** A CUCM: phones registered, phones in its database, calls up now. */
