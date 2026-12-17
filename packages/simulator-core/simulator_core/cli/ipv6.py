@@ -43,8 +43,10 @@ _INCOMPLETE = "% Incomplete command."
 # ---------------------------------------------------------------------------
 
 def ipv6_global_cmd(negate: bool) -> Cmd:
-    """``[no] ipv6 unicast-routing``, ``[no] ipv6 route ...``."""
+    """``[no] ipv6 unicast-routing``, ``[no] ipv6 route ...``, ``[no] ipv6 host ...``."""
+    from simulator_core.cli.names import ipv6_host_cmd
     return Cmd("ipv6", "Global IPv6 configuration commands", children=[
+        ipv6_host_cmd(negate),
         Cmd("route", "Configure static routes",
             args_hint="<X:X:X:X::X/<0-128>> {<X:X:X:X::X> | <interface> [<X:X:X:X::X>]} [<1-254>]",
             handler=lambda s, t: s._cmd_ipv6_route(t, negate)),
@@ -658,8 +660,8 @@ class Ipv6Commands:
 
     def _cmd_ping_ipv6(self, tokens: list[str]) -> Optional[str]:
         """
-        ``ping ipv6 <address>`` or ``ping <IPv6 address>``; None when the
-        target is not IPv6 (then it is an IPv4 ping).
+        ``ping ipv6 <address | name>`` or ``ping <IPv6 address>``; None when
+        the target is not IPv6 (then it is an IPv4 ping, or one by name).
         """
         args = tokens[1:]
         explicit = bool(args) and len(args[0]) >= 3 and "ipv6".startswith(args[0].lower())
@@ -668,8 +670,14 @@ class Ipv6Commands:
             if not args:
                 return "% Incomplete command."
         dst = V6.parse_address(args[0]) if args else None
+        translated = ""
         if dst is None:
-            return f"% Unrecognized host or address, or protocol not running." if explicit else None
+            if not explicit:
+                return None
+            translated, dst = self._lookup_name(args[0], ("AAAA",))
+            if dst is None:
+                return f"{translated}% Unrecognized host or address, or protocol not running."
+            translated += "\n"
         repeat = 5
         for i, tok in enumerate(args):
             if tok.lower() in ("repeat", "-n") and i + 1 < len(args):
@@ -677,7 +685,7 @@ class Ipv6Commands:
                     repeat = max(1, min(100, int(args[i + 1])))
                 except ValueError:
                     pass
-        return self._ping_ipv6(dst, repeat)
+        return translated + self._ping_ipv6(dst, repeat)
 
     def _ping6_output_interface(self, value: str) -> str:
         self.pending_input = None
@@ -732,6 +740,7 @@ class Ipv6Commands:
         if word in ("/clear", "clear", "/release"):
             iface.ipv6_addresses = []
             iface.ipv6_gateway = None
+            iface.ipv6_dns_server = None
             iface.ipv6_autoconfig = False
             iface.ipv6_slaac = []
             stack.ra_router.pop(iface.name, None)
@@ -780,6 +789,8 @@ class Ipv6Commands:
             lines.append("   IPv6 Address....................: ::")
         gw = stack.gateway(iface) if stack is not None else None
         lines.append(f"   IPv6 Default Gateway............: {V6.fmt(gw) if gw else '::'}")
+        if iface.ipv6_dns_server:
+            lines.append(f"   IPv6 DNS Server.................: {iface.ipv6_dns_server.upper()}")
         mode = "automatic (SLAAC)" if iface.ipv6_autoconfig else "static" if iface.ipv6_addresses else "off"
         lines.append(f"   IPv6 Configuration..............: {mode}")
         if header:

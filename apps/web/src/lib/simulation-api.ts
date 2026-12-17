@@ -235,9 +235,33 @@ export interface DHCPPoolData {
   leased?: number;
 }
 
+export const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "PTR", "SRV", "TXT"] as const;
+export type DNSType = (typeof DNS_TYPES)[number];
+
+/** One DNS record; ``priority`` on MX and SRV, ``weight`` and ``port`` on SRV; null: the default. */
 export interface DNSRecordData {
   name: string;
-  address: string;
+  type: DNSType;
+  value: string;
+  ttl: number | null;
+  priority?: number | null;
+  weight?: number | null;
+  port?: number | null;
+}
+
+export interface DNSServiceData {
+  enabled: boolean;
+  records: DNSRecordData[];
+  /** Domains this server is authoritative for. */
+  zones: string[];
+  /** The DNS server asked for every other name; "" for none. */
+  forwarder: string;
+  /** Read only: questions received, answers kept from the forwarder, and the last questions. */
+  queries?: number;
+  cache?: { name: string; type: string; value: string; expires_in: number }[];
+  log?: {
+    seq: number; time: number; client: string; name: string; type: string; result: string; source: string;
+  }[];
 }
 
 export interface SyslogEntryData {
@@ -391,7 +415,7 @@ export interface ServerServices {
     pools: DHCPPoolData[];
     bindings?: { ip: string; mac: string; pool: string; expires_in: number | null }[];
   };
-  dns: { enabled: boolean; records: DNSRecordData[]; queries?: number };
+  dns: DNSServiceData;
   syslog: { enabled: boolean; entries?: SyslogEntryData[] };
 }
 
@@ -410,6 +434,16 @@ export async function saveServerServices(
   return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
     method: "PUT",
     body: JSON.stringify(config),
+  });
+}
+
+/** Empty the DNS server's query log, or the answers it keeps from its forwarder. */
+export async function clearServerDns(
+  sessionId: string, deviceId: string, what: "log" | "cache",
+): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: `clear_dns_${what}` }),
   });
 }
 

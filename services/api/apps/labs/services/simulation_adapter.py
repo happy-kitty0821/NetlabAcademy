@@ -935,6 +935,18 @@ def clear_server_syslog(session: SimulationSession, device_id: str) -> dict[str,
     return get_server_services(session, device_id)
 
 
+def clear_server_dns_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """Empty the query log of the server's DNS tab."""
+    _server_services(session, device_id).dns.clear_log()
+    return get_server_services(session, device_id)
+
+
+def clear_server_dns_cache(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """Forget the answers the DNS server kept from its forwarder."""
+    _server_services(session, device_id).dns.clear_cache()
+    return get_server_services(session, device_id)
+
+
 def clear_server_snmp_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
     """Empty the trap log of the server's SNMP tab."""
     _server_services(session, device_id).snmp.clear_log()

@@ -537,7 +537,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | | NAT and PAT | Done |
 | | Internet cloud (simulated ISP, public hosts and DNS, addresses set per lab, private sources dropped) | Done |
 | | IPv4 ACLs | Done |
-| | DNS records (A, AAAA, CNAME, MX, NS, PTR) | Planned (DNS server host) |
+| | DNS server on the Server appliance (A, AAAA, CNAME, MX, NS, PTR, SRV, TXT, zones, delegation, forwarder, over IPv4 and IPv6) | Done |
 | | IPsec VPN | Concept |
 | | DHCP snooping, DAI, port security, storm control | Done |
 | | RA guard | Done |
@@ -848,7 +848,7 @@ Deliverables (Stage D in section 6.4), ordered by exam weight and dependency:
 - IPv4 ACLs (done), then NAT/PAT (done), with a simulated Internet cloud to translate towards (done).
 - IPv6 addressing, ND, static routing and OSPFv3; RA guard (done).
 - HSRP and VRRP, with GLBP and object tracking (done).
-- Management plane: SSH, Telnet, NTP, AAA with TACACS+/RADIUS, TFTP/FTP/SCP file transfer with a file server on the Server appliance, and SNMP with a manager and trap receiver on the Server appliance (done); SFTP; a DNS server host.
+- Management plane: SSH, Telnet, NTP, AAA with TACACS+/RADIUS, TFTP/FTP/SCP file transfer with a file server on the Server appliance, SNMP with a manager and trap receiver, and a DNS server on the Server appliance (done); SFTP.
 - Packet capture view of the trace; cabling fault model.
 - Wireless AP/WLC model with simplified RF.
 - Blueprint data for CCNA v2.0 and the question bank and exam engine from Phase 2, including troubleshooting, packet capture and AI-evaluation question types.

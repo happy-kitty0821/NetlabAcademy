@@ -123,6 +123,8 @@ export interface HostIpv6Settings {
   address: string | null;
   gateway: string | null;
   auto: boolean;
+  /** Its IPv6 DNS server (asked after the IPv4 one). */
+  dns?: string | null;
 }
 
 /** A host on the simulated Internet; ``dns``: it answers DNS queries too. */

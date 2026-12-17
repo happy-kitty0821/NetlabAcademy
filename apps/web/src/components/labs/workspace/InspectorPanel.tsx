@@ -177,6 +177,8 @@ const CLOUD_PORTS = [
 function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, onOpenConsole, onEditNode }: InspectorProps & { node: DeviceNode }) {
   const running = simState === "running";
   const now = running ? live?.devices[node.id] : undefined;
+  // The DNS server in use now (changed in the console or given by DHCP), not the saved one.
+  const dns = now ? now.dns : node.data.dns;
   // While the lab runs, a host's address as it is now (console or DHCP).
   const ip = now ? now.ip : node.data.ip;
   const gateway = now ? now.gateway : node.data.gateway;
@@ -219,7 +221,7 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
         <Section title={now?.dhcp ? "Addressing · from DHCP" : "Addressing"}>
           <p className="font-mono text-xs">{ip}</p>
           {gateway && <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {gateway}</p>}
-          {node.data.dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {node.data.dns}</p>}
+          {dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {dns}</p>}
         </Section>
       )}
       {node.data.model === "host" && !isCloud && (now?.ipv6 || (!running && node.data.config?.ipv6)) && (
@@ -234,6 +236,7 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
               {now.ipv6.current.gateway && (
                 <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {now.ipv6.current.gateway}</p>
               )}
+              {now.ipv6.dns && <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {now.ipv6.dns}</p>}
             </>
           ) : node.data.config?.ipv6?.auto ? (
             <p className="text-xs text-fg-muted">Builds its address from router advertisements at Start.</p>
@@ -242,6 +245,9 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
               {node.data.config?.ipv6?.address && <p className="font-mono text-xs">{node.data.config.ipv6.address}</p>}
               {node.data.config?.ipv6?.gateway && (
                 <p className="mt-0.5 font-mono text-xs text-fg-muted">gateway {node.data.config.ipv6.gateway}</p>
+              )}
+              {node.data.config?.ipv6?.dns && (
+                <p className="mt-0.5 font-mono text-xs text-fg-muted">DNS {node.data.config.ipv6.dns}</p>
               )}
             </>
           )}

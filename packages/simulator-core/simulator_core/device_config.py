@@ -446,7 +446,8 @@ class DeviceConfig:
     ip_domain_name: str = ""
     # "ip host <name> <address> ...": name -> addresses.
     ip_hosts: dict[str, list[str]] = field(default_factory=dict)
-    name_servers: list[str] = field(default_factory=list)    # "ip name-server"
+    ipv6_hosts: dict[str, list[str]] = field(default_factory=dict)      # "ipv6 host"
+    name_servers: list[str] = field(default_factory=list)    # "ip name-server" (IPv4 and IPv6)
     ip_default_gateway: str = ""    # L2 switch management default gateway
     ip_routing: bool = False        # multilayer switch: "ip routing" (routers always route)
 
@@ -605,6 +606,8 @@ class DeviceConfig:
             lines.append(f"ip domain-name {self.ip_domain_name}")
         for name, addresses in self.ip_hosts.items():
             lines.append(f"ip host {name} {' '.join(addresses)}")
+        for name, addresses in self.ipv6_hosts.items():
+            lines.append(f"ipv6 host {name} {' '.join(addresses)}")
         if self.name_servers:
             lines.append(f"ip name-server {' '.join(self.name_servers)}")
         if self.ip_routing:

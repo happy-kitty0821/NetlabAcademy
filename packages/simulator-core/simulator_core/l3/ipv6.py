@@ -674,6 +674,9 @@ class IPv6Stack:
             # arrived (the answer comes from the address probed).
             self._send_error(pkt, ICMPv6Message.DEST_UNREACHABLE,
                              traceroute6.PORT_UNREACHABLE, name, src=pkt.dst)
+        elif pkt.dns is not None and pkt.dst not in MULTICAST_NET:
+            from simulator_core.l3 import dns_client
+            dns_client.receive_ipv6(self.owner, pkt, name)
 
     def _forward(self, pkt: IPv6Packet, ingress: str) -> None:
         if is_link_local(pkt.dst) or is_link_local(pkt.src):
@@ -989,6 +992,8 @@ def describe(pkt: IPv6Packet) -> tuple[str, str]:
         return "UDP", f"traceroute probe {route} port {probe.dst_port} hlim={pkt.hop_limit}"
     if pkt.ospfv3 is not None:
         return "OSPFv3", f"{pkt.ospfv3.summary} {route}"
+    if pkt.dns is not None:
+        return "DNS", f"{pkt.dns.summary} {route}"
     m = pkt.icmp
     if m is None:
         return "IPv6", route
@@ -1055,6 +1060,9 @@ def packet_to_dict(pkt: IPv6Packet) -> dict:
     if pkt.fhrp is not None:
         from simulator_core.l3 import fhrp
         d["fhrp"] = fhrp.message_to_dict(pkt.fhrp)
+    if pkt.dns is not None:
+        from simulator_core.serialisation import _dns_to_dict
+        d["dns"] = _dns_to_dict(pkt.dns)
     return d
 
 
@@ -1085,6 +1093,9 @@ def packet_from_dict(d: dict) -> IPv6Packet:
     if d.get("fhrp"):
         from simulator_core.l3 import fhrp
         payload = fhrp.message_from_dict(d["fhrp"])
+    if d.get("dns"):
+        from simulator_core.serialisation import _dns_from_dict
+        payload = _dns_from_dict(d["dns"])
     return IPv6Packet(src=IPv6Address(d["src"]), dst=IPv6Address(d["dst"]),
                       next_header=d["next_header"], hop_limit=d["hop_limit"], payload=payload)
 
@@ -1097,12 +1108,15 @@ def host_settings(iface: "Interface") -> Optional[dict]:
     """``{"address": "2001:DB8::10/64" | None, "gateway": ... | None, "auto": bool}``,
     or None when the PC does not use IPv6."""
     static = next(((t, p) for t, p, _ in iface.ipv6_addresses), None)
-    if static is None and not iface.ipv6_autoconfig and not iface.ipv6_gateway:
+    if static is None and not iface.ipv6_autoconfig and not iface.ipv6_gateway \
+            and not iface.ipv6_dns_server:
         return None
+    dns = {"dns": fmt(IPv6Address(iface.ipv6_dns_server))} if iface.ipv6_dns_server else {}
     return {
         "address": f"{fmt(IPv6Address(static[0]))}/{static[1]}" if static else None,
         "gateway": fmt(IPv6Address(iface.ipv6_gateway)) if iface.ipv6_gateway else None,
         "auto": bool(iface.ipv6_autoconfig),
+        **dns,
     }
 
 
@@ -1131,7 +1145,14 @@ def apply_host_settings(iface: "Interface", settings: Optional[dict]) -> None:
         if gw is None or gw.is_multicast or gw.is_unspecified:
             raise ValueError(f"IPv6 gateway: {gw_text!r} is not an IPv6 address.")
         gateway = str(gw)
+    dns = None
+    dns_text = str(settings.get("dns") or "").strip()
+    if dns_text:
+        dns = parse_address(dns_text)
+        if dns is None or dns.is_multicast or dns.is_unspecified:
+            raise ValueError(f"IPv6 DNS server: {dns_text!r} is not an IPv6 address.")
     iface.ipv6_addresses = entries
+    iface.ipv6_dns_server = str(dns) if dns is not None else None
     iface.ipv6_gateway = gateway
     iface.ipv6_autoconfig = auto
     iface.ipv6_slaac = []

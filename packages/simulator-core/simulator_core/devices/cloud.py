@@ -45,7 +45,7 @@ from simulator_core.addresses import BROADCAST_MAC, ZERO_MAC, IPv4Interface, MAC
 from simulator_core.devices.host import Host
 from simulator_core.events import FrameArrival, FrameDropped, FrameTransmit
 from simulator_core.frames import (
-    LIMITED_BROADCAST, ARPMessage, DNSMessage, EthernetFrame, ICMPMessage, IPv4Packet,
+    LIMITED_BROADCAST, ARPMessage, DNSMessage, DNSRecord, EthernetFrame, ICMPMessage, IPv4Packet,
 )
 from simulator_core.exceptions import ConfigurationError
 from simulator_core.l3 import traceroute
@@ -408,11 +408,26 @@ class InternetCloud(Host):
                         me, back, delay)
         elif (pkt.dns is not None and not pkt.dns.is_response
               and me in self.hosts and self.hosts[me].dns):
-            answer = self.resolve(pkt.dns.name)
-            msg = DNSMessage(ident=pkt.dns.ident, name=pkt.dns.name, is_response=True,
-                             answer=answer, rcode="NOERROR" if answer else "NXDOMAIN")
+            msg = self._dns_answer(pkt.dns)
             self._reply(IPv4Packet(src=me, dst=pkt.src, protocol=IPv4Packet.PROTOCOL_UDP,
                                    ttl=64, payload=msg), back, delay)
+
+    def _dns_answer(self, query: DNSMessage) -> DNSMessage:
+        """The internet's hosts have IPv4 addresses (A) and reverse names (PTR)."""
+        answer = self.resolve(query.name)
+        records: list[DNSRecord] = []
+        found = answer is not None
+        if answer is not None and query.qtype in ("A", "ANY"):
+            records.append(DNSRecord(name=query.name, type="A", value=str(answer)))
+        if query.name.endswith(".in-addr.arpa"):
+            address = next((a for a in self.hosts if a.reverse_pointer == query.name), None)
+            found = address is not None
+            if found and query.qtype in ("PTR", "ANY"):
+                records.append(DNSRecord(name=query.name, type="PTR", value=self.hosts[address].name))
+        return DNSMessage(ident=query.ident, name=query.name, is_response=True,
+                          answer=answer if records and records[0].type == "A" else None,
+                          rcode="NOERROR" if found else "NXDOMAIN", qtype=query.qtype,
+                          records=tuple(records), authoritative=False)
 
     def _error(self, pkt: IPv4Packet, icmp_type: int, code: int, src: IPv4Address,
                back, delay: int) -> None:

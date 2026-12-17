@@ -1,9 +1,9 @@
 """
 simulator_core.l3.server
 ~~~~~~~~~~~~~~~~~~~~~~~~
-The services of the Server appliance: a DHCP server, a DNS server, a
-syslog server, TACACS+ / RADIUS (l3/aaa_server.py), TFTP / FTP
-(l3/file_server.py) and an SNMP manager (l3/snmp_manager.py).  They are configured from the web app's Services panel
+The services of the Server appliance: a DHCP server, a DNS server
+(l3/dns_server.py), a syslog server, TACACS+ / RADIUS (l3/aaa_server.py),
+TFTP / FTP (l3/file_server.py) and an SNMP manager (l3/snmp_manager.py).  They are configured from the web app's Services panel
 (not from a CLI, as on a real Windows or Linux server) and run on the
 server's single interface.
 
@@ -13,8 +13,7 @@ server's single interface.
   each pool's optional start address and maximum number of users become
   excluded ranges, and its optional TFTP server is option 150, where IP
   phones find their call server (CUCM).
-- DNS answers A-record queries from its records; an unknown name gets
-  NXDOMAIN.
+- DNS answers from its records and zones, or asks its forwarder.
 - Syslog stores what routers and switches send to it with ``logging host``.
 
 The packet handling lives in devices/host.py; this module holds the
@@ -64,10 +63,9 @@ class ServerServices:
         self.dhcp = DHCPServer()
         self.dhcp.enabled = False
         self.dhcp_ranges: dict[str, DHCPPoolRange] = {}
-        self.dns_enabled: bool = False
-        #: A records: lower-case name -> address.
-        self.dns_records: dict[str, IPv4Address] = {}
-        self.dns_queries: int = 0
+        # DNS (l3/dns_server.py)
+        from simulator_core.l3.dns_server import DNSService
+        self.dns = DNSService()
         self.syslog_enabled: bool = False
         self.syslog: list[SyslogRecord] = []
         self._syslog_seq: int = 0
@@ -85,8 +83,19 @@ class ServerServices:
     # DNS / syslog
     # ------------------------------------------------------------------
 
+    @property
+    def dns_enabled(self) -> bool:
+        return self.dns.enabled
+
+    @property
+    def dns_queries(self) -> int:
+        return self.dns.queries
+
     def resolve(self, name: str) -> Optional[IPv4Address]:
-        return self.dns_records.get(name.strip().rstrip(".").lower())
+        """The first IPv4 address in this server's own records for *name*."""
+        from simulator_core.l3.dns_server import normalize
+        return next((IPv4Address(r.value) for r in self.dns.records
+                     if r.type == "A" and r.name == normalize(name)), None)
 
     def store_syslog(self, source: IPv4Address, hostname: str, severity: int,
                      text: str, now: float) -> None:
@@ -113,8 +122,8 @@ class ServerServices:
         dns = data.get("dns") or {}
         syslog = data.get("syslog") or {}
         pools, ranges = _parse_pools(dhcp.get("pools") or [])
-        records = _parse_records(dns.get("records") or [])
         import copy
+        copy.deepcopy(self.dns).configure(dns)
         # Validate before anything changes (the AAA settings included).
         if "files" in data:
             copy.deepcopy(self.files).configure(data.get("files") or {})
@@ -137,8 +146,7 @@ class ServerServices:
             self.dhcp.pools[name] = pool
         self.dhcp_ranges = ranges
         self.dhcp.excluded = _exclusions(pools, ranges)
-        self.dns_enabled = bool(dns.get("enabled"))
-        self.dns_records = records
+        self.dns.configure(dns)
         self.syslog_enabled = bool(syslog.get("enabled"))
 
     def to_dict(self, now: float) -> dict[str, Any]:
@@ -170,12 +178,7 @@ class ServerServices:
                     for b in sorted(self.dhcp.bindings.values(), key=lambda b: b.ip)
                 ],
             },
-            "dns": {
-                "enabled": self.dns_enabled,
-                "records": [{"name": n, "address": str(a)}
-                            for n, a in sorted(self.dns_records.items())],
-                "queries": self.dns_queries,
-            },
+            "dns": self.dns.to_dict(now),
             "aaa": self.aaa.to_dict(),
             "files": self.files.to_dict(),
             "snmp": self.snmp.to_dict(),
@@ -262,19 +265,6 @@ def _parse_pools(items: list[dict[str, Any]]) -> tuple[dict[str, DHCPPool], dict
         )
         ranges[name] = DHCPPoolRange(start=start, max_users=max_users)
     return pools, ranges
-
-
-def _parse_records(items: list[dict[str, Any]]) -> dict[str, IPv4Address]:
-    records: dict[str, IPv4Address] = {}
-    for item in items:
-        name = str(item.get("name") or "").strip().rstrip(".").lower()
-        if not _NAME_RE.match(name):
-            raise ValueError(f"DNS record {name or '(empty)'!r}: not a valid host name "
-                             "(letters, digits and '-', separated by dots).")
-        if name in records:
-            raise ValueError(f"DNS record {name}: the name is used twice.")
-        records[name] = _ip(item.get("address"), f"DNS record {name} address", required=True)
-    return records
 
 
 def _exclusions(pools: dict[str, DHCPPool],
