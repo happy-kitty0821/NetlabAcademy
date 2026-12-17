@@ -815,6 +815,7 @@ def _boot_devices(session: SimulationSession) -> None:
     """
     from simulator_core import generic
     from simulator_core.startup import apply_lab_state, renew_dhcp_clients
+    from apps.labs.services import saved_keys
     sim = session.simulation
     session.config_errors = {}
     dhcp_clients = []
@@ -825,7 +826,8 @@ def _boot_devices(session: SimulationSession) -> None:
         device = sim.topology.devices[node_id]
         if node.get("config") or generic.is_generic(device):
             # A generic device always boots from settings (factory ones if none).
-            errors = apply_lab_state(sim, node_id, node.get("config") or {})
+            config, errors = saved_keys.unseal(node.get("config") or {})
+            errors += apply_lab_state(sim, node_id, config)
             if errors:
                 session.config_errors[node_id] = errors
         device = sim.topology.devices[node_id]
@@ -839,10 +841,14 @@ def _boot_devices(session: SimulationSession) -> None:
 
 
 def get_lab_configs(session: SimulationSession) -> dict[str, Any]:
-    """What each device keeps when the lab stops (simulator_core.startup)."""
+    """
+    What each device keeps when the lab stops (simulator_core.startup), with
+    SNMPv3 keys encrypted (saved_keys).
+    """
     from simulator_core.startup import lab_state
+    from apps.labs.services import saved_keys
     sim = session.simulation
-    return {"devices": {dev_id: lab_state(sim, dev_id) for dev_id in sim.topology.devices}}
+    return {"devices": {dev_id: saved_keys.seal(lab_state(sim, dev_id)) for dev_id in sim.topology.devices}}
 
 
 def get_session(session_id: str, user_id: Any = None) -> SimulationSession:
@@ -1517,10 +1523,12 @@ def add_live_device(session: SimulationSession, node: dict[str, Any]) -> dict[st
     """
     from simulator_core import generic
     from simulator_core.startup import apply_lab_state
+    from apps.labs.services import saved_keys
     device = build_device(node)
     session.simulation.add_device(device)
-    errors = (apply_lab_state(session.simulation, device.id, node.get("config") or {})
-              if node.get("config") or generic.is_generic(device) else [])
+    config, errors = saved_keys.unseal(node.get("config") or {})
+    if node.get("config") or generic.is_generic(device):
+        errors += apply_lab_state(session.simulation, device.id, config)
     session.topology_doc.setdefault("nodes", []).append(dict(node))
     return {"id": device.id, "config_errors": errors}
 

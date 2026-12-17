@@ -109,6 +109,12 @@ export interface DeviceSavedState {
   vlans?: { id: number; name: string; shutdown: boolean; suspended: boolean }[];
   /** VTP lives in vlan.dat: a server's or client's is not in the startup-config. */
   vtp?: Record<string, unknown>;
+  /** The RSA key pair SSH needs: saved by "write memory", but not in the startup-config. */
+  rsa?: { modulus: number };
+  /** SNMPv3 users; ``key``: their keys, encrypted by the API (only it can read them). */
+  snmp_users?: { name: string; group: string; auth: string; priv: string; acl: string; key?: string }[];
+  /** Files copied into flash: configurations with their text, IOS images by name and size. */
+  flash?: { name: string; kind: string; size: number; text?: string }[];
   services?: Record<string, unknown>;
   cucm?: Record<string, unknown>;
   cloud?: CloudConfig;
