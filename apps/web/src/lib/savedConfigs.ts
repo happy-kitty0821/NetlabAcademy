@@ -4,8 +4,9 @@
  * On Stop (and on Save while the lab runs) the workspace reads what every
  * device keeps and stores it in the node's data; Start sends it back.
  * Routers and switches keep their startup-config (what "write memory"
- * saved), plus a switch's VLANs and VTP settings and a router's configuration
- * register; a server keeps its services; a CUCM its phones, numbers and
+ * saved), the RSA key for SSH, SNMPv3 users (their keys arrive encrypted) and
+ * the files in flash, plus a switch's VLANs and VTP settings and a router's
+ * configuration register; a server keeps its services; a CUCM its phones, numbers and
  * trunks; the Internet cloud keeps its ISP addresses and
  * hosts; a generic switch or router its panel's settings; a PC keeps its
  * address, or that it used DHCP.  A hub keeps nothing.
@@ -25,6 +26,9 @@ export function withKeptState(data: DeviceNodeData, kept: DeviceKeptState): Devi
         ...(kept.vtp ? { vtp: kept.vtp } : {}),
         ...(kept.config_register !== undefined ? { config_register: kept.config_register } : {}),
         ...(kept.generic ? { generic: kept.generic } : {}),
+        ...(kept.rsa ? { rsa: kept.rsa } : {}),
+        ...(kept.snmp_users ? { snmp_users: kept.snmp_users } : {}),
+        ...(kept.flash ? { flash: kept.flash } : {}),
       },
     };
   }
