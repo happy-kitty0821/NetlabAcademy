@@ -251,6 +251,8 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
           ["Time limit", exam.time_limit ? minutesText(exam.time_limit) : "None"],
           ["Attempts", exam.max_attempts ? `${exam.max_attempts}${exam.max_attempts > 1 ? `, ${exam.score_policy} counts` : ""}` : `No limit, ${exam.score_policy} counts`],
           ["Questions each", exam.question_count],
+          ...(exam.blueprint ? [["Mix", "By domain weight"] as [string, string]] : []),
+          ["Going back", exam.one_way ? "Not allowed" : "Allowed"],
           ["Answers shown", FEEDBACK_LABEL[exam.feedback]],
           ["Gradebook", exam.graded ? plural(exam.points, "point") : "Practice, not graded"],
           ["Pass mark", exam.pass_percent ? `${exam.pass_percent}%` : "None"],
@@ -344,6 +346,7 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
         to: { label: "Exam", icon: FileQuestion },
         details: [
           { label: "Questions", value: exam.question_count },
+          ...(exam.one_way ? [{ label: "Going back", value: "Not allowed" }] : []),
           ...(mine.time_limit ? [{ label: "Time", value: minutesText(mine.time_limit) }] : []),
           ...(mine.attempts_left !== null ? [{ label: "Attempts left", value: mine.attempts_left }] : []),
         ],
@@ -415,6 +418,7 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
         </section>
         <RailFacts title="Rules" icon={SlidersHorizontal} facts={[
           ["Questions", exam.question_count],
+          ...(exam.one_way ? [["Going back", "Not allowed"] as [string, string]] : []),
           ["Time limit", mine.time_limit ? minutesText(mine.time_limit) : "None"],
           ["Attempts left", mine.attempts_left === null ? "No limit" : `${mine.attempts_left} of ${mine.max_attempts}`],
           ...(mine.state === "upcoming" && exam.opens_at ? [["Opens", formatDue(exam.opens_at)] as [string, string]] : []),
@@ -428,7 +432,9 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
         <h2 id="exam-instructions-title" className="text-sm font-semibold text-fg">Before you start</h2>
         {exam.instructions && <Markdown className="max-w-4xl">{exam.instructions}</Markdown>}
         <ul className={"max-w-4xl list-disc space-y-1 pl-5 text-xs text-fg-muted " + (exam.instructions ? "border-t border-line pt-3" : "")}>
-          <li>Your answers are saved as you choose them. You can change them until you submit.</li>
+          <li>{exam.one_way
+            ? "You get one question at a time. Once you go on to the next one, you can't go back to it."
+            : "Your answers are saved as you choose them. You can change them until you submit."}</li>
           {mine.time_limit && <li>When the time runs out, the exam is submitted with the answers you have saved.</li>}
           <li>{WHEN_ANSWERS[exam.feedback]}</li>
           {exam.pass_percent && <li>You need {exam.pass_percent}% to pass.</li>}

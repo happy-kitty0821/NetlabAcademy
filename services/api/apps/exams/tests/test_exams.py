@@ -136,7 +136,7 @@ class SecrecyTests(ExamTestCase):
         self.call(self.sam, "post", f"attempts/{attempt['id']}/items/1/check/", expect=400)
         self.assertEqual(set(item), {
             "position", "kind", "prompt", "exhibit", "options", "choose", "points", "answer",
-            "flagged", "checked", "result"})
+            "flagged", "checked", "result", "targets", "many", "fields"})
         self.assertEqual(attempt["topics"], [])
         self.assertIn("SECRET", text_of(self.submit(attempt)))
 

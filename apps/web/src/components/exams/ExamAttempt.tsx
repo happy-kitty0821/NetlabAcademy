@@ -9,6 +9,9 @@
  * page says so.  The clock counts down from what the server said; at zero
  * the page asks the server again (the instructor may have given more time)
  * before it submits.
+ *
+ * In a one-way exam the server only ever sends the question the student is
+ * at; going on to the next one is final.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +24,7 @@ import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { formatDue, formatWhen } from "@/lib/assignments-api";
 import {
-  checkItem, clockText, examHref, getAttempt, plural, reportLeft, saveItem, scoreTone, submitAttempt, tookText,
+  checkItem, clockText, examHref, getAttempt, nextItem, plural, reportLeft, saveItem, scoreTone, submitAttempt, tookText,
   type Attempt, type AttemptItem,
 } from "@/lib/exams-api";
 import { errorText } from "@/lib/users-api";
@@ -81,6 +84,9 @@ function Runner({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
   const [saving, setSaving] = useState<"saved" | "saving" | "offline">("saved");
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const oneWay = attempt.exam.one_way;
+  const total = attempt.question_count;
   const [error, setError] = useState<string | null>(null);
   const questionRef = useRef<HTMLDivElement>(null);
 
@@ -183,7 +189,55 @@ function Runner({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
     }
   }, [attempt.id, flush, onAttempt]);
 
+  /** One-way exams: leave this question for good. */
+  async function advance() {
+    const last = attempt.position >= total;
+    const short = item.answer.length < item.choose;
+    if (short || last) {
+      const ok = await confirm({
+        title: last ? "Finish the exam?" : item.answer.length ? "Go on with this answer?" : "Go on without an answer?",
+        message: (short ? "This question isn't fully answered, and you can't come back to it." : "This was the last question.")
+          + (last ? " You can't change anything after you finish." : ""),
+        confirmLabel: last ? "Finish" : "Next question",
+        cancelLabel: "Stay here",
+        tone: short ? "warning" : "accent",
+        from: { label: `Question ${attempt.position}`, icon: FileQuestion },
+        to: last ? { label: "Submitted", icon: Send } : { label: `Question ${attempt.position + 1}`, icon: ChevronRight },
+      });
+      if (!ok) return;
+    }
+    setMoving(true);
+    setError(null);
+    try {
+      await flush();
+      const fresh = await nextItem(attempt.id, item.position, item.answer);
+      setItems(fresh.items);
+      onAttempt(fresh);
+      if (fresh.status === "in_progress") go(0);
+    } catch (err) {
+      setError(errorText(err));
+      // Time ran out, or it moved on in another tab.
+      if (refused(err)) await refresh().catch(() => undefined);
+    } finally {
+      setMoving(false);
+    }
+  }
+
   async function askSubmit() {
+    if (oneWay) {
+      const ok = await confirm({
+        title: "End the exam now?",
+        message: "You can't come back to it. Questions you haven't reached count as not answered.",
+        confirmLabel: "End exam",
+        cancelLabel: "Keep working",
+        tone: "warning",
+        from: { label: "Answers", icon: FileQuestion },
+        to: { label: "Submitted", icon: Send },
+        details: [{ label: "Not reached yet", value: total - attempt.position }],
+      });
+      if (ok) await submit();
+      return;
+    }
     const blank = items.filter((i) => !i.answer.length).length;
     const short = items.filter((i) => i.answer.length && i.answer.length < i.choose).length;
     const flagged = items.filter((i) => i.flagged).length;
@@ -238,7 +292,7 @@ function Runner({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
         <div className="min-w-0 flex-1 basis-40">
           <h1 className="truncate text-sm font-semibold text-fg">{attempt.exam.title}</h1>
           <p className="flex items-center gap-2 text-[11px] text-fg-muted" aria-live="polite">
-            <span className="tabular-nums">{answered} of {items.length} answered</span>
+            <span className="tabular-nums">{oneWay ? `Question ${attempt.position} of ${total}` : `${answered} of ${items.length} answered`}</span>
             {saving === "offline" ? (
               <span className="inline-flex items-center gap-1 font-medium text-danger"><CloudOff size={11} aria-hidden="true" /> Not saved, trying again</span>
             ) : saving === "saving" ? (
@@ -248,40 +302,41 @@ function Runner({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
         </div>
         {attempt.seconds_left !== null && <Countdown key={`${attempt.deadline} ${attempt.seconds_left}`} seconds={attempt.seconds_left} onEnd={timeUp} />}
         <Button size="sm" data-ripple loading={submitting} onClick={() => void askSubmit()}>
-          <Send size={13} aria-hidden="true" /> Submit
+          <Send size={13} aria-hidden="true" /> {oneWay ? "End exam" : "Submit"}
         </Button>
         <div className="h-1 w-full overflow-hidden rounded-full bg-overlay" aria-hidden="true">
-          <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${(100 * answered) / items.length}%` }} />
+          <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${oneWay ? (100 * (attempt.position - 1)) / total : (100 * answered) / items.length}%` }} />
         </div>
       </header>
 
       {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]">
+      <div className={"grid grid-cols-1 items-start gap-4 " + (oneWay ? "" : "lg:grid-cols-[minmax(0,1fr)_15rem]")}>
         <section className="rounded-xl border border-line bg-panel">
-          <div ref={questionRef} tabIndex={-1} className="scroll-mt-24 p-5 outline-none" aria-label={`Question ${current + 1} of ${items.length}`}>
+          <div ref={questionRef} tabIndex={-1} className="scroll-mt-24 p-5 outline-none" aria-label={`Question ${oneWay ? attempt.position : current + 1} of ${total}`}>
             <div className="mb-4 flex items-center gap-3">
               <h2 className="flex-1 text-xs font-semibold uppercase tracking-wide text-fg-muted">
-                Question {current + 1} of {items.length}
+                Question {oneWay ? attempt.position : current + 1} of {total}
                 <span className="ml-2 font-normal normal-case tracking-normal">{plural(item.points, "point")}</span>
               </h2>
-              <button type="button" aria-pressed={item.flagged} data-ripple disabled={submitting}
+              {!oneWay && <button type="button" aria-pressed={item.flagged} data-ripple disabled={submitting}
                 onClick={() => change(item.position, { flagged: !item.flagged })}
                 className={"inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium " +
                   (item.flagged ? "border-warn/40 bg-warn/10 text-warn" : "border-line text-fg-muted hover:bg-overlay")}>
                 <Flag size={12} aria-hidden="true" /> {item.flagged ? "Flagged" : "Flag"}
-              </button>
+              </button>}
             </div>
             <QuestionView key={item.position} kind={item.kind} prompt={item.prompt} exhibit={item.exhibit} options={item.options}
-              choose={item.choose} answer={item.answer} correct={item.result?.correct} explanation={item.result?.explanation}
-              disabled={submitting || checking || item.checked}
+              choose={item.choose} targets={item.targets} many={item.many} fields={item.fields} answer={item.answer}
+              correct={item.result?.correct} right={item.result?.right} explanation={item.result?.explanation}
+              disabled={submitting || checking || moving || item.checked}
               onChange={item.checked ? undefined : (answer) => change(item.position, { answer })} />
             {item.result && <Verdict item={item} />}
           </div>
           <div className="flex items-center gap-2 border-t border-line px-5 py-3">
-            <Button size="sm" variant="secondary" data-ripple disabled={current === 0} onClick={() => go(current - 1)}>
+            {!oneWay && <Button size="sm" variant="secondary" data-ripple disabled={current === 0} onClick={() => go(current - 1)}>
               <ChevronLeft size={13} aria-hidden="true" /> Previous
-            </Button>
+            </Button>}
             {item.answer.length > 0 && !item.checked && (
               <Button size="sm" variant="ghost" disabled={submitting} onClick={() => change(item.position, { answer: [] })}>Clear</Button>
             )}
@@ -291,14 +346,18 @@ function Runner({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
                 Check answer
               </Button>
             )}
-            {current < items.length - 1 ? (
+            {oneWay ? (
+              <Button size="sm" data-ripple loading={moving} disabled={submitting} onClick={() => void advance()}>
+                {attempt.position < total ? <>Next <ChevronRight size={13} aria-hidden="true" /></> : "Finish"}
+              </Button>
+            ) : current < items.length - 1 ? (
               <Button size="sm" data-ripple onClick={() => go(current + 1)}>Next <ChevronRight size={13} aria-hidden="true" /></Button>
             ) : (
               <Button size="sm" data-ripple loading={submitting} onClick={() => void askSubmit()}>Submit</Button>
             )}
           </div>
         </section>
-        <Navigator items={items} current={current} onGo={go} />
+        {!oneWay && <Navigator items={items} current={current} onGo={go} />}
       </div>
     </div>
   );
@@ -435,6 +494,13 @@ function Review({ attempt }: { attempt: Attempt }) {
         </p>
       )}
 
+      {attempt.domains.length > 0 && (
+        <section className="rounded-xl border border-line bg-panel p-4" aria-labelledby="domains-title">
+          <h2 id="domains-title" className="mb-3 text-sm font-semibold text-fg">Score by domain</h2>
+          <Topics topics={attempt.domains} />
+        </section>
+      )}
+
       {attempt.topics.length > 0 && (
         <section className="rounded-xl border border-line bg-panel p-4" aria-labelledby="topics-title">
           <h2 id="topics-title" className="mb-3 text-sm font-semibold text-fg">Topics, weakest first</h2>
@@ -475,6 +541,7 @@ function Review({ attempt }: { attempt: Attempt }) {
                     {i.flagged && <Flag size={11} className="fill-warn text-warn" aria-label="Flagged" />}
                   </div>
                   <QuestionView kind={i.kind} prompt={i.prompt} exhibit={i.exhibit} options={i.options} choose={i.choose}
+                    targets={i.targets} many={i.many} fields={i.fields} right={i.result?.right}
                     answer={i.answer} correct={i.result?.correct} explanation={i.result?.explanation} />
                 </li>
               );

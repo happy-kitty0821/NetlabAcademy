@@ -60,6 +60,10 @@ export function QuestionImport({ onImported, onClose }: {
         exhibit, topic, difficulty, track and domain. A true or false question needs no options, just true or false
         under correct.
       </p>
+      <p className="text-xs leading-relaxed text-fg-muted">
+        Other types name themselves in the type column. <b>match</b>: write each option as “item =&gt; target”. <b>order</b>:
+        list the items in the right order. <b>fill</b>: put the accepted answers under correct, with || between them.
+      </p>
       <div className="flex flex-wrap gap-2">
         <input ref={input} type="file" accept=".csv,text/csv" className="sr-only" aria-label="CSV file" tabIndex={-1}
           onChange={(e) => {

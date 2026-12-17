@@ -12,7 +12,7 @@ import type { PaginatedResponse } from "@/types/api";
 
 // ── Question bank ────────────────────────────────────────────────────────────
 
-export type QuestionKind = "single" | "multiple" | "true_false";
+export type QuestionKind = "single" | "multiple" | "true_false" | "match" | "order" | "blank" | "subnet";
 export type QuestionStatus = "draft" | "published" | "archived";
 export type Difficulty = "easy" | "medium" | "hard";
 
@@ -20,6 +20,10 @@ export const KIND_LABEL: Record<QuestionKind, string> = {
   single: "Single answer",
   multiple: "Multiple select",
   true_false: "True or false",
+  match: "Drag and drop",
+  order: "Put in order",
+  blank: "Fill in the blank",
+  subnet: "Subnetting problem",
 };
 export const DIFFICULTY_LABEL: Record<Difficulty, string> = { easy: "Easy", medium: "Medium", hard: "Hard" };
 
@@ -29,7 +33,33 @@ export interface Blueprint {
   domains: { id: string; name: string; weight: number | null }[];
 }
 
-export interface AnswerOption { id?: string; text: string; correct: boolean }
+/** An option to tick, an item to drag or a field to fill in. */
+export interface AnswerOption {
+  id?: string;
+  text: string;
+  correct?: boolean;
+  /** Drag and drop: the index of its target; null for an item that belongs nowhere. */
+  target?: number | null;
+  /** Fill in the blank. */
+  accept?: string[];
+  type?: AnswerField["type"];
+  tolerance?: number;
+  unit?: string;
+}
+
+/** A field a student types in. */
+export interface AnswerField { type: "text" | "number" | "ip"; unit: string }
+
+export type SubnetAsk = "network" | "broadcast" | "first" | "last" | "hosts" | "mask" | "wildcard";
+export const SUBNET_LABEL: Record<SubnetAsk, string> = {
+  network: "Network address",
+  broadcast: "Broadcast address",
+  first: "First usable host address",
+  last: "Last usable host address",
+  hosts: "Number of usable host addresses",
+  mask: "Subnet mask",
+  wildcard: "Wildcard mask",
+};
 
 /** What a question asks, with its answers: instructors only. */
 export interface QuestionContent {
@@ -38,6 +68,10 @@ export interface QuestionContent {
   /** Console output or a configuration shown with the question. */
   exhibit: string;
   options: AnswerOption[];
+  /** Drag and drop: where the items go. */
+  targets: { id?: string; text: string }[];
+  /** Subnetting problems: what to work out, for prefixes from min to max. */
+  subnet: { ask: SubnetAsk[]; min: number; max: number } | null;
   explanation: string;
   /** False keeps the options in the order they were written. */
   shuffle: boolean;
@@ -50,7 +84,11 @@ export interface QuestionTags {
   difficulty: Difficulty;
 }
 
+/** A subnetting problem with example numbers. */
+export interface SubnetSample { prompt: string; correct: string[] }
+
 export interface Question extends QuestionContent, QuestionTags {
+  sample: SubnetSample | null;
   id: string;
   version: number;
   author: CoursePerson | null;
@@ -191,6 +229,10 @@ export interface ExamSettings {
   score_policy: ScorePolicy;
   /** Ask each student this many, drawn at random; null asks all. */
   draw_count: number | null;
+  /** Draw by this certification's domain weights; "" keeps the exam's own mix. */
+  blueprint: string;
+  /** One question at a time, without going back. */
+  one_way: boolean;
   shuffle_questions: boolean;
   shuffle_options: boolean;
   partial_credit: boolean;
@@ -217,6 +259,7 @@ export interface Exam extends ExamSettings {
 }
 
 export interface ExamQuestion extends QuestionContent, QuestionTags {
+  sample: SubnetSample | null;
   id: number;
   question_id: string;
   version: number;
@@ -295,6 +338,14 @@ export interface QuestionResult extends ExamQuestion {
   percent: number | null;
   /** How many students chose each option, by its id. */
   picks: Record<string, number>;
+  /** Drag and drop and typed answers instead: each item or field. */
+  parts: {
+    text: string;
+    /** "" when it differs per student; null for an item that belongs nowhere. */
+    correct: string | null;
+    right: number;
+    mistakes: { text: string; count: number }[];
+  }[];
 }
 
 export interface ExamResults {
@@ -312,6 +363,8 @@ export interface ExamResults {
   students: StudentResult[];
   questions: QuestionResult[];
   topics: TopicResult[];
+  /** The certification's domains in order, when the exam follows its weights. */
+  domains: TopicResult[];
 }
 
 export function getResults(id: string): Promise<ExamResults> {
@@ -334,15 +387,22 @@ export interface AttemptItem {
   prompt: string;
   exhibit: string;
   options: { id: string; text: string }[];
-  /** How many options to choose. */
+  /** How many options to choose, items to place or fields to fill in. */
   choose: number;
+  /** Drag and drop: the places, and whether one takes several items. */
+  targets: { id: string; text: string }[];
+  many: boolean;
+  fields: Record<string, AnswerField>;
   points: number;
+  /** Option ids, or "item>target" and "field>typed text". */
   answer: string[];
   flagged: boolean;
   checked: boolean;
   /** Only once the exam's feedback setting allows it. */
   result: {
     correct: string[];
+    /** The items or fields answered correctly (not for options to tick). */
+    right: string[];
     /** 0 to 1. */
     credit: number | null;
     explanation: string;
@@ -362,14 +422,19 @@ export interface Attempt extends AttemptSummary {
     closes_at: string | null;
     pass_percent: number | null;
     partial_credit: boolean;
+    one_way: boolean;
+    blueprint: string;
   };
   student: CoursePerson;
   is_mine: boolean;
   seconds_left: number | null;
   released: boolean;
   question_count: number;
+  /** Where a one-way exam is; ``items`` then holds only that question. */
+  position: number;
   items: AttemptItem[];
   topics: TopicResult[];
+  domains: TopicResult[];
 }
 
 export function startExam(id: string): Promise<{ id: string }> {
@@ -397,6 +462,11 @@ export function checkItem(attemptId: string, position: number): Promise<AttemptI
   return apiFetch(`/exams/attempts/${attemptId}/items/${position}/check/`, { method: "POST" });
 }
 
+/** One-way exams: leave the question for good.  After the last one the attempt is submitted. */
+export function nextItem(attemptId: string, position: number, answer: string[]): Promise<Attempt> {
+  return apiFetch(`/exams/attempts/${attemptId}/next/`, { method: "POST", body: JSON.stringify({ position, answer }) });
+}
+
 export function submitAttempt(id: string): Promise<Attempt> {
   return apiFetch(`/exams/attempts/${id}/submit/`, { method: "POST" });
 }
@@ -410,6 +480,36 @@ export function reportLeft(id: string): Promise<void> {
 export const examHref = (courseId: string, examId: string) => `/courses/${courseId}/exams/${examId}`;
 export const attemptHref = (courseId: string, examId: string, attemptId: string) =>
   `${examHref(courseId, examId)}/attempts/${attemptId}`;
+
+/** What a student would get of a question, with the right answer, for previews. */
+export function asStudent(q: Pick<QuestionContent, "kind" | "prompt" | "options" | "targets" | "subnet"> & { sample?: SubnetSample | null }) {
+  const options = q.kind === "subnet"
+    ? (q.subnet?.ask ?? []).map((id) => ({ id: id as string, text: SUBNET_LABEL[id] }))
+    : q.options.map((o, i) => ({ id: o.id || `o${i}`, text: o.text }));
+  const targets = q.kind === "order"
+    ? options.map((_, i) => ({ id: String(i + 1), text: String(i + 1) }))
+    : q.targets.map((t, i) => ({ id: t.id || `t${i}`, text: t.text }));
+  const correct = options.flatMap((o, i) => {
+    const row = q.options[i];
+    switch (q.kind) {
+      case "subnet": return [];
+      case "order": return [`${o.id}>${i + 1}`];
+      case "match": return row.target == null || !targets[row.target] ? [] : [`${o.id}>${targets[row.target].id}`];
+      case "blank": return row.accept?.[0] ? [`${o.id}>${row.accept[0]}`] : [];
+      default: return row.correct ? [o.id] : [];
+    }
+  });
+  const fields: Record<string, AnswerField> = Object.fromEntries(options.map((o, i) => [o.id, q.kind === "subnet"
+    ? { type: o.id === "hosts" ? "number" : "ip", unit: "" }
+    : { type: q.options[i].type ?? "text", unit: q.options[i].unit ?? "" }]));
+  const places = q.options.map((o) => o.target).filter((t) => t != null);
+  return {
+    kind: q.kind, prompt: q.sample?.prompt ?? q.prompt, options, targets, fields,
+    many: q.kind === "match" && new Set(places).size < places.length,
+    correct: q.sample?.correct ?? correct,
+    choose: q.kind === "subnet" || q.kind === "blank" ? options.length : correct.length,
+  };
+}
 
 /** A Markdown question as one plain line, for lists. */
 export const plainText = (markdown: string) =>

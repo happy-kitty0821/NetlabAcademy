@@ -30,6 +30,11 @@ class QuestionKind(models.TextChoices):
     SINGLE = "single", "Single answer"
     MULTIPLE = "multiple", "Multiple select"
     TRUE_FALSE = "true_false", "True or false"
+    # What these store is described in apps.exams.kinds.
+    MATCH = "match", "Drag and drop"
+    ORDER = "order", "Put in order"
+    BLANK = "blank", "Fill in the blank"
+    SUBNET = "subnet", "Subnetting problem"
 
 
 class QuestionStatus(models.TextChoices):
@@ -90,6 +95,9 @@ class QuestionVersion(models.Model):
     ``options`` is [{"id", "text"}] in the author's order and ``answer`` the
     ids of the correct ones.  The ids are random, so neither they nor their
     order hint at the answer when the options are shuffled.
+
+    For the kinds in ``apps.exams.kinds`` the options are items or fields to
+    fill in, and ``config`` has the rest (the targets, the fields' types).
     """
 
     question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name="versions")
@@ -100,6 +108,7 @@ class QuestionVersion(models.Model):
     exhibit = models.TextField(blank=True, default="")
     options = models.JSONField()
     answer = models.JSONField()
+    config = models.JSONField(default=dict, blank=True)
     explanation = models.TextField(blank=True, default="")
     # Off for options that only make sense in order ("All of the above").
     shuffle = models.BooleanField(default=True)
@@ -159,9 +168,14 @@ class Exam(models.Model):
     # with the same mix of topics; empty asks all of them.
     draw_count = models.PositiveIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1)])
+    # A certification (apps.exams.blueprints): the draw follows its domain
+    # weights instead, and results show a score for each domain.
+    blueprint = models.CharField(max_length=20, blank=True, default="")
+    # As in a Cisco exam: one question at a time, and no way back to it.
+    one_way = models.BooleanField(default=False)
     shuffle_questions = models.BooleanField(default=True)
     shuffle_options = models.BooleanField(default=True)
-    # Multiple select: some credit for some of the right options.
+    # Some credit for an answer that is partly right.
     partial_credit = models.BooleanField(default=False)
     feedback = models.CharField(max_length=10, choices=Feedback.choices, default=Feedback.SUBMIT)
 
@@ -237,6 +251,8 @@ class ExamAttempt(models.Model):
         max_length=12, choices=AttemptStatus.choices, default=AttemptStatus.IN_PROGRESS)
     # What the questions and options were drawn and shuffled with.
     seed = models.CharField(max_length=32)
+    # The question a one-way exam is at.
+    position = models.PositiveIntegerField(default=1)
     started_at = models.DateTimeField()
     # When the server closes it: the time limit or the exam's closing,
     # whichever is first.  Empty when there is neither.
@@ -272,6 +288,8 @@ class AttemptItem(models.Model):
         ExamQuestion, on_delete=models.RESTRICT, related_name="attempt_items")
     # Option ids in the order this student sees them.
     option_order = models.JSONField()
+    # The numbers this student got (subnetting problems).
+    params = models.JSONField(default=dict, blank=True)
     answer = models.JSONField(default=list, blank=True)
     answered_at = models.DateTimeField(null=True, blank=True)
     flagged = models.BooleanField(default=False)

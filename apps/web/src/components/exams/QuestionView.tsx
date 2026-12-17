@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * One multiple-choice question: the text, its exhibit and the options.
+ * One question: the text, its exhibit, and the options to tick, items to
+ * place or fields to fill in.
  *
  * The same component shows a question everywhere, so what an instructor
  * previews is what a student gets: answering it (``onChange``), or reading
@@ -12,7 +13,9 @@
 import { useId } from "react";
 import { Check, Lightbulb, X } from "lucide-react";
 import { Markdown } from "@/components/ui/Markdown";
-import type { QuestionKind } from "@/lib/exams-api";
+import type { AnswerField, QuestionKind } from "@/lib/exams-api";
+import { PlaceItems } from "./PlaceItems";
+import { TypedFields } from "./TypedFields";
 
 const LETTERS = "ABCDEFGHIJ";
 const NUMBER_WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
@@ -31,16 +34,25 @@ export function Exhibit({ text }: { text: string }) {
   );
 }
 
-export function QuestionView({ kind, prompt, exhibit, options, choose, answer, correct, explanation, disabled, onChange }: {
+export function QuestionView({
+  kind, prompt, exhibit, options, choose, targets, many, fields, answer, correct, right, explanation, disabled, onChange,
+}: {
   kind: QuestionKind;
   prompt: string;
   exhibit: string;
   options: { id: string; text: string }[];
-  /** How many options to choose (multiple select). */
+  /** How many options to choose, or items to place. */
   choose: number;
+  /** Drag and drop and ordering: the places. */
+  targets?: { id: string; text: string }[];
+  many?: boolean;
+  /** Typed answers. */
+  fields?: Record<string, AnswerField>;
   answer: string[];
-  /** The correct ids, when they may be shown. */
+  /** The correct answer, when it may be shown. */
   correct?: string[] | null;
+  /** The fields answered correctly. */
+  right?: string[];
   explanation?: string;
   disabled?: boolean;
   onChange?: (answer: string[]) => void;
@@ -48,6 +60,8 @@ export function QuestionView({ kind, prompt, exhibit, options, choose, answer, c
   const name = useId();
   const multiple = kind === "multiple";
   const full = multiple && answer.length >= choose;
+  const placing = kind === "match" || kind === "order";
+  const typing = kind === "blank" || kind === "subnet";
 
   function pick(id: string) {
     if (!onChange) return;
@@ -61,7 +75,22 @@ export function QuestionView({ kind, prompt, exhibit, options, choose, answer, c
       <Markdown className="text-[15px]">{prompt}</Markdown>
       <Exhibit text={exhibit} />
 
-      <fieldset className="space-y-2" disabled={disabled || !onChange}>
+      {placing && (
+        <fieldset className="min-w-0" disabled={disabled}>
+          <legend className="mb-2 text-xs font-medium text-fg-muted">
+            {kind === "order" ? "Put the items in order." : many ? "Sort the items into the groups." : "Match the items with the places."}
+            {kind === "match" && options.length > choose && " Not every item is used."}
+            {onChange && !correct && " Drag an item, or select it and then its place."}
+          </legend>
+          <PlaceItems items={options} targets={targets ?? []} many={Boolean(many)} ordered={kind === "order"}
+            answer={answer} correct={correct} onChange={disabled ? undefined : onChange} />
+        </fieldset>
+      )}
+      {typing && (
+        <TypedFields options={options} fields={fields ?? {}} answer={answer} correct={correct} right={right}
+          disabled={disabled} onChange={onChange} />
+      )}
+      {!placing && !typing && <fieldset className="space-y-2" disabled={disabled || !onChange}>
         <legend className="mb-2 text-xs font-medium text-fg-muted">
           {multiple ? `Choose ${NUMBER_WORDS[choose] ?? choose}.` : kind === "true_false" ? "True or false?" : "Choose one."}
         </legend>
@@ -99,7 +128,7 @@ export function QuestionView({ kind, prompt, exhibit, options, choose, answer, c
             </label>
           );
         })}
-      </fieldset>
+      </fieldset>}
 
       {correct && explanation && (
         <div className="rounded-lg border border-accent/25 bg-accent-subtle/40 px-3.5 py-3">

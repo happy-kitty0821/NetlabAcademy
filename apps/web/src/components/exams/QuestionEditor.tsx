@@ -11,10 +11,11 @@ import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { MarkdownField } from "@/components/ui/Markdown";
 import {
-  createQuestion, DIFFICULTY_LABEL, KIND_LABEL, updateQuestion,
+  asStudent, createQuestion, DIFFICULTY_LABEL, KIND_LABEL, updateQuestion,
   type AnswerOption, type Blueprint, type Question, type QuestionInput, type QuestionKind,
 } from "@/lib/exams-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
+import { AnswerRows, asKind, IconButton, withoutEmptyRows } from "./QuestionAnswers";
 import { QuestionView } from "./QuestionView";
 
 const MAX_OPTIONS = 10;
@@ -22,11 +23,12 @@ const blank = (): AnswerOption => ({ text: "", correct: false });
 
 function initial(question?: Question): QuestionInput {
   if (question) {
-    const { kind, prompt, exhibit, options, explanation, shuffle, track, domain, topic, difficulty, status, shared } = question;
-    return { kind, prompt, exhibit, options, explanation, shuffle, track, domain, topic, difficulty, status, shared };
+    const { kind, prompt, exhibit, options, targets, subnet, explanation, shuffle, track, domain, topic, difficulty, status, shared } = question;
+    return { kind, prompt, exhibit, options, targets, subnet, explanation, shuffle, track, domain, topic, difficulty, status, shared };
   }
   return {
-    kind: "single", prompt: "", exhibit: "", options: [blank(), blank(), blank(), blank()], explanation: "",
+    kind: "single", prompt: "", exhibit: "", options: [blank(), blank(), blank(), blank()], targets: [],
+    subnet: null, explanation: "",
     shuffle: true, track: "ccna-2.0", domain: "", topic: "", difficulty: "medium", status: "draft", shared: false,
   };
 }
@@ -54,14 +56,8 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
 
   function setKind(kind: QuestionKind) {
     if (kind === form.kind) return;
-    let next = options;
-    if (kind === "true_false") next = [{ text: "True", correct: true }, { text: "False", correct: false }];
-    else if (form.kind === "true_false") next = [blank(), blank(), blank(), blank()];
-    else if (kind === "single") {
-      const first = options.findIndex((o) => o.correct);
-      next = options.map((o, i) => ({ ...o, correct: i === first }));
-    }
-    patch({ kind, options: next });
+    patch(asKind(form, kind));
+    setErrors({});
   }
 
   function setOption(index: number, changes: Partial<AnswerOption>) {
@@ -100,7 +96,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
     setBusy(true);
     setErrors({});
     // Empty rows at the end are just unused space in the form.
-    const data = { ...form, status, options: options.filter((o) => o.text.trim() || o.correct) };
+    const data = { ...withoutEmptyRows(form), status };
     try {
       onSaved(question ? await updateQuestion(question.id, data) : await createQuestion(data));
     } catch (err) {
@@ -111,10 +107,8 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
     }
   }
 
-  const shown = useMemo(
-    () => options.filter((o) => o.text.trim()).map((o, i) => ({ id: String(i), text: o.text, correct: o.correct })),
-    [options],
-  );
+  const shown = useMemo(() => asStudent(withoutEmptyRows(form)), [form]);
+  const choices = form.kind === "single" || form.kind === "multiple" || form.kind === "true_false";
   const button = "rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60";
   const published = form.status === "published";
 
@@ -136,7 +130,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           )}
         </>
       }>
-      <div role="radiogroup" aria-label="Type of question" className="grid grid-cols-1 gap-1 rounded-lg bg-overlay p-1 sm:grid-cols-3">
+      <div role="radiogroup" aria-label="Type of question" className="grid grid-cols-1 gap-1 rounded-lg bg-overlay p-1 min-[26rem]:grid-cols-2 sm:grid-cols-4">
         {(Object.keys(KIND_LABEL) as QuestionKind[]).map((k) => (
           <button key={k} type="button" role="radio" aria-checked={form.kind === k} data-ripple onClick={() => setKind(k)}
             className={"rounded-md px-2 py-1.5 text-xs font-medium transition-colors " +
@@ -160,7 +154,8 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           className={FIELD + " resize-y whitespace-pre font-mono text-[12px]"} />
       </label>
 
-      <fieldset className="space-y-1.5">
+      {!choices && <AnswerRows form={form} errors={errors} patch={patch} />}
+      {choices && <fieldset className="space-y-1.5">
         <legend className={LABEL + " mb-1.5"}>
           {form.kind === "multiple" ? "Options: mark every correct one" : "Options: mark the correct one"}
         </legend>
@@ -200,7 +195,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           </div>
         )}
         {errors.options && <p role="alert" className="text-[11px] text-danger">{errors.options}</p>}
-      </fieldset>
+      </fieldset>}
 
       <MarkdownField label={<>Explanation <span className="font-normal normal-case">(optional)</span></>}
         value={form.explanation} onChange={(explanation) => patch({ explanation })} rows={3} maxLength={5000}
@@ -248,10 +243,10 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
         </button>
         {preview && (
           <div className="border-t border-line p-4">
-            {form.prompt.trim() && shown.length ? (
-              <QuestionView kind={form.kind} prompt={form.prompt} exhibit={form.exhibit} options={shown}
-                choose={shown.filter((o) => o.correct).length} answer={[]}
-                correct={shown.filter((o) => o.correct).map((o) => o.id)} explanation={form.explanation} />
+            {form.prompt.trim() && shown.options.length ? (
+              // The numbers of a subnetting problem are only made when a student starts.
+              <QuestionView {...shown} exhibit={form.exhibit} answer={[]}
+                correct={form.kind === "subnet" ? null : shown.correct} explanation={form.explanation} />
             ) : <p className="text-xs italic text-fg-subtle">Write the question and its options first.</p>}
           </div>
         )}
@@ -267,16 +262,5 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
         <p ref={errorRef} role="alert" className="text-xs text-danger">{Object.values(errors).join(" ")}</p>
       )}
     </DialogFrame>
-  );
-}
-
-function IconButton({ label, disabled, onClick, children }: {
-  label: string; disabled?: boolean; onClick: () => void; children: React.ReactNode;
-}) {
-  return (
-    <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick}
-      className="rounded p-1.5 text-fg-muted hover:bg-overlay hover:text-fg disabled:opacity-30">
-      {children}
-    </button>
   );
 }

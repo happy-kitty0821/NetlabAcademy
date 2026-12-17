@@ -7,8 +7,6 @@ never get anything from here; see ``attempt_views``.
 
 from __future__ import annotations
 
-import secrets
-
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
@@ -16,11 +14,12 @@ from rest_framework import serializers
 from apps.accounts.models import Role
 from apps.courses.serializers import PersonSerializer
 
+from . import kinds
 from .blueprints import TRACK_IDS, is_domain
 from .models import Question, QuestionKind, QuestionStatus, QuestionVersion
 
 MIN_OPTIONS, MAX_OPTIONS = 2, 10
-CONTENT_FIELDS = ("kind", "prompt", "exhibit", "options", "answer", "explanation", "shuffle")
+CONTENT_FIELDS = ("kind", "prompt", "exhibit", "options", "answer", "config", "explanation", "shuffle")
 
 
 def can_edit(user, question: Question) -> bool:
@@ -29,15 +28,28 @@ def can_edit(user, question: Question) -> bool:
 
 class OptionSerializer(serializers.Serializer):
     id = serializers.CharField(required=False, allow_blank=True, max_length=12)
-    text = serializers.CharField(max_length=1000)
+    # Only a fill-in field can go without (kinds.py checks that).
+    text = serializers.CharField(max_length=1000, allow_blank=True)
     correct = serializers.BooleanField(default=False)
+    # Drag and drop: the number of the target it goes to, from 0; empty when it goes nowhere.
+    target = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+    # Fill in the blank.
+    accept = serializers.ListField(
+        child=serializers.CharField(max_length=kinds.MAX_TYPED, allow_blank=True), required=False, max_length=50)
+    type = serializers.ChoiceField(choices=kinds.FIELD_TYPES, required=False)
+    tolerance = serializers.FloatField(required=False, min_value=0, max_value=1e12)
+    unit = serializers.CharField(required=False, allow_blank=True, max_length=20)
 
 
-def _new_id(taken: set[str]) -> str:
-    while True:
-        new = secrets.token_hex(4)
-        if new not in taken:
-            return new
+class TargetSerializer(serializers.Serializer):
+    id = serializers.CharField(required=False, allow_blank=True, max_length=12)
+    text = serializers.CharField(max_length=1000)
+
+
+class SubnetSerializer(serializers.Serializer):
+    ask = serializers.ListField(child=serializers.ChoiceField(choices=list(kinds.SUBNET_ASK)), max_length=10)
+    min = serializers.IntegerField(min_value=kinds.SUBNET_MIN, max_value=kinds.SUBNET_MAX, default=24)
+    max = serializers.IntegerField(min_value=kinds.SUBNET_MIN, max_value=kinds.SUBNET_MAX, default=30)
 
 
 def clean_options(kind: str, options: list[dict], known: set[str]) -> tuple[list[dict], list[str]]:
@@ -46,6 +58,7 @@ def clean_options(kind: str, options: list[dict], known: set[str]) -> tuple[list
     stores: [{id, text}] and the correct ids.  An option keeps its id from the
     version before (``known``), so unchanged questions compare as equal.
     """
+    options = [{**o, "correct": bool(o.get("correct"))} for o in options]
     if kind == QuestionKind.TRUE_FALSE:
         right = [o["text"].strip().lower() for o in options if o["correct"]]
         if right not in (["true"], ["false"]):
@@ -57,6 +70,8 @@ def clean_options(kind: str, options: list[dict], known: set[str]) -> tuple[list
         raise serializers.ValidationError(
             {"options": [f"Give between {MIN_OPTIONS} and {MAX_OPTIONS} options."]})
     texts = [" ".join(o["text"].split()) for o in options]
+    if not all(texts):
+        raise serializers.ValidationError({"options": ["Every option needs text."]})
     if len(set(texts)) != len(texts):
         raise serializers.ValidationError({"options": ["Two options are the same."]})
     correct = sum(o["correct"] for o in options)
@@ -72,7 +87,7 @@ def clean_options(kind: str, options: list[dict], known: set[str]) -> tuple[list
     for o in options:
         oid = o.get("id")
         if not oid or oid not in known or oid in used:
-            oid = _new_id(known | used)
+            oid = kinds.new_id(known | used)
         used.add(oid)
         stored.append({"id": oid, "text": o["text"].strip()})
         if o["correct"]:
@@ -82,6 +97,9 @@ def clean_options(kind: str, options: list[dict], known: set[str]) -> tuple[list
 
 def version_data(version: QuestionVersion) -> dict:
     """A version with its answers marked (for instructors)."""
+    extra = {"targets": [], "subnet": None, "sample": None}
+    if version.kind in kinds.PAIR_KINDS:
+        extra.update(kinds.author_data(version))
     return {
         "version": version.number,
         "kind": version.kind,
@@ -90,6 +108,7 @@ def version_data(version: QuestionVersion) -> dict:
         "options": [{**o, "correct": o["id"] in version.answer} for o in version.options],
         "explanation": version.explanation,
         "shuffle": version.shuffle,
+        **extra,
     }
 
 
@@ -101,7 +120,9 @@ class QuestionSerializer(serializers.ModelSerializer):
     # Console output lines up on its spaces, so they're kept.
     exhibit = serializers.CharField(
         max_length=20000, allow_blank=True, required=False, trim_whitespace=False, write_only=True)
-    options = OptionSerializer(many=True, write_only=True)
+    options = OptionSerializer(many=True, write_only=True, required=False)
+    targets = TargetSerializer(many=True, write_only=True, required=False)
+    subnet = SubnetSerializer(write_only=True, required=False, allow_null=True)
     explanation = serializers.CharField(
         max_length=5000, allow_blank=True, required=False, write_only=True)
     shuffle = serializers.BooleanField(required=False, write_only=True)
@@ -114,7 +135,7 @@ class QuestionSerializer(serializers.ModelSerializer):
         model = Question
         fields = [
             "id", "author", "status", "shared", "track", "domain", "topic", "difficulty",
-            "kind", "prompt", "exhibit", "options", "explanation", "shuffle",
+            "kind", "prompt", "exhibit", "options", "targets", "subnet", "explanation", "shuffle",
             "can_edit", "exam_count", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
@@ -142,16 +163,29 @@ class QuestionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"domain": ["Choose one of the certification's domains."]})
 
         current = self.instance.current if self.instance else None
-        if current is None or any(f in data for f in CONTENT_FIELDS):
+        targets, subnet = data.pop("targets", None), data.pop("subnet", None)
+        if (current is None or targets is not None or subnet is not None
+                or any(f in data for f in CONTENT_FIELDS)):
             kind = data.get("kind") or current.kind
             options = data.pop("options", None)
-            if options is None:
-                options = version_data(current)["options"]
-            known = {o["id"] for o in current.options} if current else set()
-            stored, answer = clean_options(kind, options, known)
+            if options is None and current is None and kind != QuestionKind.SUBNET:
+                raise serializers.ValidationError({"options": ["This field is required."]})
+            before = version_data(current) if current else {"options": [], "targets": [], "subnet": None}
+            options = before["options"] if options is None else options
+            known = {o["id"] for o in before["options"]}
+            prompt = data.pop("prompt", current.prompt if current else "")
+            config = {}
+            if kind in kinds.PAIR_KINDS:
+                made = kinds.content(
+                    kind, prompt, options, before["targets"] if targets is None else targets,
+                    subnet or before["subnet"] or {}, known, {t["id"] for t in before["targets"]})
+                stored, answer, config = made["options"], made["answer"], made["config"]
+            else:
+                stored, answer = clean_options(kind, options, known)
             data["content"] = {
                 "kind": kind,
-                "prompt": data.pop("prompt", current.prompt if current else ""),
+                "prompt": prompt,
+                "config": config,
                 "exhibit": data.pop("exhibit", current.exhibit if current else "").strip("\r\n").rstrip(),
                 "options": stored,
                 "answer": answer,

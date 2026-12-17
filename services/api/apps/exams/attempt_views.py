@@ -8,12 +8,15 @@ Taking an exam, and looking at an attempt afterwards.
                                                  its result once it is submitted
     PATCH attempts/<id>/items/<position>/        save an answer or a flag
     POST  attempts/<id>/items/<position>/check/  see if it's right (feedback after each question)
+    POST  attempts/<id>/next/                    one-way exams: leave the question for good
     POST  attempts/<id>/submit/                  hand it in
     POST  attempts/<id>/left/                    the student left the page
 
 Correct answers and explanations are only put in a response once the exam's
 feedback setting allows it.  A student only ever reaches their own attempts;
 the course's managers can read anyone's finished ones.
+
+In a one-way exam the student only ever gets the question they are at.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from rest_framework.views import APIView
 from apps.courses.models import CourseStatus
 from apps.courses.serializers import PersonSerializer, can_manage
 
-from . import engine, notices
+from . import engine, kinds, notices
 from .blueprints import domain_name
 from .exam_serializers import attempt_summary
 from .exam_views import visible_exam
@@ -47,10 +50,13 @@ def _item_data(item, *, reveal: bool) -> dict:
     data = {
         "position": item.position,
         "kind": version.kind,
-        "prompt": version.prompt,
+        "prompt": kinds.fill_in(version.prompt, item.params),
         "exhibit": version.exhibit,
         "options": [{"id": oid, "text": texts[oid]} for oid in item.option_order],
-        "choose": len(version.answer) if version.kind == QuestionKind.MULTIPLE else 1,
+        "choose": (kinds.parts(version) if version.kind in kinds.PAIR_KINDS
+                   else len(version.answer) if version.kind == QuestionKind.MULTIPLE else 1),
+        "targets": [], "many": False, "fields": {},
+        **kinds.shape(version),
         "points": eq.points,
         "answer": item.answer,
         "flagged": item.flagged,
@@ -60,12 +66,18 @@ def _item_data(item, *, reveal: bool) -> dict:
     if reveal:
         data["result"] = {
             "correct": version.answer,
+            # Drag and drop, and typed answers: which parts of the answer are right.
+            "right": [],
             "credit": item.credit,
-            "explanation": version.explanation,
+            "explanation": kinds.fill_in(version.explanation, item.params),
             "topic": engine.topic_label(eq.question),
             "domain": domain_name(eq.question.track, eq.question.domain),
             "excluded": eq.excluded,
         }
+        if version.kind in kinds.PAIR_KINDS:
+            data["result"].update(
+                correct=kinds.right_answer(version, item.params),
+                right=sorted(kinds.right_parts(version, item.answer, item.params)))
     return data
 
 
@@ -81,6 +93,7 @@ def _attempt_data(request, attempt: ExamAttempt) -> dict:
             "id": str(exam.pk), "title": exam.title, "course_id": str(exam.course_id),
             "course_name": exam.course.name, "feedback": exam.feedback, "closes_at": exam.closes_at,
             "pass_percent": exam.pass_percent, "partial_credit": exam.partial_credit,
+            "one_way": exam.one_way, "blueprint": exam.blueprint,
         },
         "student": PersonSerializer(attempt.student).data,
         "is_mine": attempt.student_id == request.user.pk,
@@ -90,15 +103,20 @@ def _attempt_data(request, attempt: ExamAttempt) -> dict:
                          if attempt.deadline and not done else None),
         "released": released,
         "question_count": len(items),
+        "position": attempt.position,
         "items": [],
         "topics": [],
+        "domains": [],
     }
     if not done:
+        if exam.one_way:
+            items = [i for i in items if i.position == attempt.position]
         data["items"] = [_item_data(i, reveal=i.checked_at is not None) for i in items]
     elif released:
         data["items"] = [_item_data(i, reveal=True) for i in items]
     if released or (done and exam.feedback == Feedback.SCORE):
         data["topics"] = engine.by_topic(items)
+        data["domains"] = engine.by_domain(exam.blueprint, items)
     return data
 
 
@@ -153,10 +171,30 @@ class AttemptView(APIView):
         return Response(_attempt_data(request, attempt))
 
 
+def answer_field():
+    return serializers.ListField(
+        child=serializers.CharField(max_length=250), required=False, max_length=10)
+
+
 class ItemInput(serializers.Serializer):
-    answer = serializers.ListField(
-        child=serializers.CharField(max_length=12), required=False, max_length=10)
+    answer = answer_field()
     flagged = serializers.BooleanField(required=False)
+
+
+def open_item(attempt: ExamAttempt, position: int):
+    """A question the student may still answer."""
+    if attempt.exam.one_way and position != attempt.position:
+        raise ValidationError({"detail": ["You have left this question, and this exam doesn't go back."]
+                               if position < attempt.position else ["You haven't reached this question yet."]})
+    return get_object_or_404(
+        attempt.items.select_related("exam_question__version", "exam_question__question"), position=position)
+
+
+def save_answer(item, answer) -> None:
+    if item.checked_at is not None:
+        raise ValidationError({"answer": ["You have checked this answer, so it can't change."]})
+    item.answer = engine.clean_answer(item.exam_question.version, answer)
+    item.answered_at = timezone.now()
 
 
 class AttemptItemView(APIView):
@@ -167,15 +205,9 @@ class AttemptItemView(APIView):
         data.is_valid(raise_exception=True)
         with transaction.atomic():
             attempt = open_attempt(request.user, attempt_id)
-            item = get_object_or_404(
-                attempt.items.select_related("exam_question__version"), position=position)
+            item = open_item(attempt, position)
             if "answer" in data.validated_data:
-                if item.checked_at is not None:
-                    raise ValidationError(
-                        {"answer": ["You have checked this answer, so it can't change."]})
-                item.answer = engine.clean_answer(
-                    item.exam_question.version, data.validated_data["answer"])
-                item.answered_at = timezone.now()
+                save_answer(item, data.validated_data["answer"])
             item.flagged = data.validated_data.get("flagged", item.flagged)
             item.save(update_fields=["answer", "answered_at", "flagged"])
         return Response({"position": item.position, "answer": item.answer, "flagged": item.flagged})
@@ -190,16 +222,54 @@ class AttemptCheckView(APIView):
             if attempt.exam.feedback != Feedback.EACH:
                 raise ValidationError(
                     {"detail": ["This exam doesn't show answers while you take it."]})
-            item = get_object_or_404(attempt.items.select_related(
-                "exam_question__version", "exam_question__question"), position=position)
+            item = open_item(attempt, position)
             if not item.answer:
                 raise ValidationError({"detail": ["Choose an answer first."]})
             if item.checked_at is None:
                 item.checked_at = timezone.now()
                 item.credit = engine.credit_for(
-                    item.exam_question.version, item.answer, attempt.exam.partial_credit)
+                    item.exam_question.version, item.answer, attempt.exam.partial_credit, item.params)
                 item.save(update_fields=["checked_at", "credit"])
         return Response(_item_data(item, reveal=True))
+
+
+class NextInput(serializers.Serializer):
+    position = serializers.IntegerField(min_value=1)
+    answer = answer_field()
+
+
+class AttemptNextView(APIView):
+    """
+    Leave a question of a one-way exam: its answer is final, and the next one
+    is given.  After the last one the attempt is handed in.  Sending it twice
+    (a retry after a lost reply) moves on once.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, attempt_id):
+        data = NextInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        position = data.validated_data["position"]
+        submitted = False
+        with transaction.atomic():
+            attempt = open_attempt(request.user, attempt_id)
+            if not attempt.exam.one_way:
+                raise ValidationError({"detail": ["This exam lets you move between its questions."]})
+            if position >= attempt.position:
+                item = open_item(attempt, position)
+                if "answer" in data.validated_data and item.checked_at is None:
+                    save_answer(item, data.validated_data["answer"])
+                    item.save(update_fields=["answer", "answered_at"])
+                if attempt.items.filter(position__gt=position).exists():
+                    attempt.position = position + 1
+                    attempt.save(update_fields=["position"])
+                else:
+                    engine.finish(attempt, timezone.now())
+                    submitted = True
+        if submitted:
+            notices.exam_submitted(attempt)
+        return Response(_attempt_data(request, attempt))
 
 
 class AttemptSubmitView(APIView):

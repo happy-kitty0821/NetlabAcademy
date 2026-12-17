@@ -10,11 +10,12 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from . import engine
+from .blueprints import domain_weights
 from .models import AttemptStatus, Exam, ExamAllowance, ExamStatus, Feedback
 from .question_serializers import version_data
 
 # Changing these would make attempts already taken unfair to compare.
-FIXED_AFTER_START = ("draw_count", "partial_credit")
+FIXED_AFTER_START = ("draw_count", "partial_credit", "blueprint", "one_way")
 
 
 def attempt_summary(exam: Exam, attempt) -> dict:
@@ -59,6 +60,10 @@ def exam_question_data(eq) -> dict:
     }
 
 
+def question_tags(exam: Exam) -> list[tuple[str, str]]:
+    return list(exam.exam_questions.filter(excluded=False).values_list("question__track", "question__domain"))
+
+
 class ExamSerializer(serializers.ModelSerializer):
     """
     context: ``manager`` (bool).  Managers also get ``counts`` (per exam pk in
@@ -73,10 +78,15 @@ class ExamSerializer(serializers.ModelSerializer):
         fields = [
             "id", "course_id", "course_name", "title", "instructions", "status", "published_at",
             "opens_at", "closes_at", "time_limit", "max_attempts", "score_policy",
-            "draw_count", "shuffle_questions", "shuffle_options", "partial_credit", "feedback",
+            "draw_count", "blueprint", "one_way", "shuffle_questions", "shuffle_options", "partial_credit", "feedback",
             "graded", "points", "pass_percent", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "published_at", "created_at", "updated_at"]
+
+    def validate_blueprint(self, blueprint):
+        if blueprint and not domain_weights(blueprint):
+            raise serializers.ValidationError("Choose a certification whose domain weights are known.")
+        return blueprint
 
     def validate(self, data):
         exam = self.instance
@@ -104,6 +114,10 @@ class ExamSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"draw_count": [
                     f"The exam has {count} question{'' if count == 1 else 's'}, "
                     f"so it can't draw {get('draw_count')}."]})
+            if get("blueprint"):
+                problem = engine.draw_problem(get("blueprint"), get("draw_count"), question_tags(exam))
+                if problem:
+                    raise serializers.ValidationError({"draw_count": [problem]})
             if exam.published_at is None:
                 data["published_at"] = timezone.now()
         return data

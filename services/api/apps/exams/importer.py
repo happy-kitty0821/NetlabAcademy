@@ -4,14 +4,20 @@ apps.exams.importer
 Add many questions to the bank from a CSV file.
 
     question      the question (Markdown)                              required
-    type          single, multiple or true_false; worked out from the
-                  options and the number of correct letters when empty
+    type          single, multiple, true_false, match, order or fill; when
+                  empty, one of the first three, worked out from the options
+                  and the number of correct letters
     option_a …    the options, option_a to option_j                    required*
     correct       the letters of the correct options: "B" or "A C"     required*
     explanation, exhibit, topic, difficulty, track, domain             optional
 
     * A true/false question needs no options, and "true" or "false" in
       ``correct``.
+    * match: each option is "item => target"; an item alone belongs nowhere.
+    * order: the options are the items, in the right order.
+    * fill: ``correct`` has the accepted answers, with || between them.
+
+Subnetting problems are written in the question form.
 
 ``run()`` checks every row with the rules the question form uses and says
 what would happen; with ``commit=True`` it then adds the good rows.  Rows
@@ -29,6 +35,7 @@ from django.db import transaction
 
 from apps.accounts.importer import CSVImportError
 
+from . import kinds
 from .blueprints import BLUEPRINTS
 from .models import Difficulty, Question, QuestionKind
 from .question_serializers import QuestionSerializer
@@ -54,6 +61,9 @@ _KINDS = {
     "multi": QuestionKind.MULTIPLE,
     "truefalse": QuestionKind.TRUE_FALSE, "trueorfalse": QuestionKind.TRUE_FALSE,
     "tf": QuestionKind.TRUE_FALSE,
+    "match": QuestionKind.MATCH, "matching": QuestionKind.MATCH, "draganddrop": QuestionKind.MATCH,
+    "order": QuestionKind.ORDER, "ordering": QuestionKind.ORDER, "putinorder": QuestionKind.ORDER,
+    "fill": QuestionKind.BLANK, "blank": QuestionKind.BLANK, "fillintheblank": QuestionKind.BLANK,
 }
 
 
@@ -103,6 +113,19 @@ def _blueprint(track: str, domain: str) -> tuple[str, str]:
     return track, domain
 
 
+def _placed(kind: str, texts: list[str], correct: str) -> dict:
+    """The options and targets of a drag and drop, ordering or fill-in row."""
+    if kind == QuestionKind.ORDER:
+        return {"options": [{"text": t} for t in texts]}
+    if kind == QuestionKind.BLANK:
+        accept = [a.strip() for a in correct.split("||") if a.strip()]
+        return {"options": [{"text": "", "accept": accept, "type": kinds.guess_type(accept)}]}
+    pairs = [[part.strip() for part in re.split(r"=>|→", t, maxsplit=1)] for t in texts]
+    targets = list(dict.fromkeys(p[1] for p in pairs if len(p) == 2))
+    return {"targets": [{"text": t} for t in targets],
+            "options": [{"text": p[0], "target": targets.index(p[1]) if len(p) == 2 else None} for p in pairs]}
+
+
 def _payload(row: dict) -> tuple[dict | None, str]:
     """The row as the question form would send it, or what is wrong with it."""
     get = lambda name: row.get(name, "").strip()  # noqa: E731
@@ -110,8 +133,9 @@ def _payload(row: dict) -> tuple[dict | None, str]:
     options = {x: get(f"option_{x}") for x in LETTERS if get(f"option_{x}")}
     kind = _KINDS.get(_key(get("kind")))
     if get("kind") and kind is None:
-        return None, f"Unknown type “{get('kind')}”: use single, multiple or true_false."
+        return None, f"Unknown type “{get('kind')}”: use single, multiple, true_false, match, order or fill."
 
+    placed = {}
     truth = {"true": "true", "t": "true", "false": "false", "f": "false"}.get(correct.lower())
     if kind is None and not options and truth:
         kind = QuestionKind.TRUE_FALSE
@@ -119,6 +143,9 @@ def _payload(row: dict) -> tuple[dict | None, str]:
         if options and truth is None:     # option_a True, option_b False, correct A
             truth = options.get(correct.lower(), "").lower()
         listed = [{"text": t, "correct": t.lower() == truth} for t in ("True", "False")]
+    elif kind in kinds.PAIR_KINDS:
+        placed = _placed(kind, list(options.values()), correct)
+        listed = []
     else:
         letters = [x for x in re.split(r"[^a-z]+", correct.lower()) if x]
         if len(letters) == 1:             # "AC" is A and C
@@ -136,7 +163,7 @@ def _payload(row: dict) -> tuple[dict | None, str]:
         "kind": kind, "prompt": get("prompt"), "options": listed,
         "exhibit": row.get("exhibit", ""), "explanation": get("explanation"),
         "topic": get("topic"), "difficulty": get("difficulty").lower() or Difficulty.MEDIUM,
-        "track": track, "domain": domain,
+        "track": track, "domain": domain, **placed,
     }, ""
 
 
@@ -150,7 +177,7 @@ def _messages(errors) -> list[str]:
         out = []
         for name, value in errors.items():
             for m in _messages(value):
-                out.append(m if name in ("options", "non_field_errors", "text") else f"{name}: {m}")
+                out.append(m if name in ("options", "targets", "non_field_errors", "text") else f"{name}: {m}")
         return out
     if isinstance(errors, (list, tuple)):
         return [m for e in errors for m in _messages(e)]
