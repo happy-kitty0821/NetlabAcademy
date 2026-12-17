@@ -14,7 +14,7 @@ routers and PCs from an IOS-style console, all in the browser.
 ![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)
 <!-- LOC-BADGE:START -->
-![Lines of code](https://img.shields.io/badge/lines_of_code-109.8k-0969da?style=flat-square)
+![Lines of code](https://img.shields.io/badge/lines_of_code-109.9k-0969da?style=flat-square)
 <!-- LOC-BADGE:END -->
 [![Lines of code workflow](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml/badge.svg)](https://github.com/happy-kitty0821/NetlabAcademy/actions/workflows/lines-of-code.yml)
 
@@ -256,7 +256,7 @@ locally.
 <!-- LOC:START -->
 | Language | Files | Code | Comments | Blank | Share of code |
 | :-- | --: | --: | --: | --: | :-- |
-| Python | 369 | 79,783 | 13,856 | 14,520 | `███████████████░░░░░` 72.7% |
+| Python | 372 | 79,923 | 13,873 | 14,549 | `███████████████░░░░░` 72.7% |
 | TSX | 126 | 23,844 | 1,259 | 1,917 | `████░░░░░░░░░░░░░░░░` 21.7% |
 | TypeScript | 28 | 3,748 | 744 | 546 | `█░░░░░░░░░░░░░░░░░░░` 3.4% |
 | Markdown | 5 | 1,083 | 0 | 311 | `░░░░░░░░░░░░░░░░░░░░` 1.0% |
@@ -267,7 +267,7 @@ locally.
 | TOML | 1 | 26 | 0 | 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | JavaScript | 2 | 16 | 0 | 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | INI | 1 | 4 | 0 | 0 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Total** | **545** | **109,764** | **15,922** | **17,381** | |
+| **Total** | **548** | **109,904** | **15,939** | **17,410** | |
 <sub>Counted by <code>.github/scripts/loc.py</code> on every push to <code>main</code> (git-tracked files; lockfiles, migrations and this README excluded). Last updated 2026-12-17.</sub>
 <!-- LOC:END -->
 
