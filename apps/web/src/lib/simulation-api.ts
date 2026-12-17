@@ -406,7 +406,54 @@ export type SnmpPoll =
   | { action: "snmp_walk"; subtree: string }
   | { action: "snmp_set"; oid: string; value: string };
 
+export interface WebPageData {
+  name: string;
+  type: string;
+  size: number;
+  /** One of the pages every server starts with, and whether it was edited. */
+  default: boolean;
+  changed: boolean;
+}
+
+export interface WebRequestLogData {
+  seq: number;
+  received: number;
+  client: string;
+  protocol: "http" | "https";
+  method: string;
+  host: string;
+  path: string;
+  status: number;
+  size: number;
+}
+
+export interface WebServiceData {
+  http: boolean;
+  https: boolean;
+  // Read only: Save leaves them out, which keeps the pages (webPageAction edits them).
+  pages?: WebPageData[];
+  missing_defaults?: string[];
+  log?: WebRequestLogData[];
+}
+
+/** What a PC's browser got: a page, or why it couldn't be reached ("error"). */
+export interface BrowserPage {
+  url: string;
+  error: "" | "name" | "refused" | "timed out" | "unreachable" | "no route" | "tls" | "lost";
+  address: string;
+  status: number;
+  reason: string;
+  content_type: string;
+  size: number;
+  text: string;
+  /** https: who the server's self-signed certificate is issued to. */
+  certificate: string;
+  /** The style sheets the page links to: the link's href and its text. */
+  styles: Record<string, string>;
+}
+
 export interface ServerServices {
+  web?: WebServiceData;
   aaa?: AAAServiceData;
   files?: FileServiceData;
   snmp?: SnmpServiceData;
@@ -486,6 +533,41 @@ export async function readServerFile(
     method: "POST",
     body: JSON.stringify({ action: "read_file", name }),
   });
+}
+
+export async function clearServerWebLog(sessionId: string, deviceId: string): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: "clear_web_log" }),
+  });
+}
+
+/** The text of one of the server's web pages. */
+export async function readWebPage(
+  sessionId: string, deviceId: string, name: string,
+): Promise<{ name: string; text: string }> {
+  return apiFetch(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify({ action: "read_page", name }),
+  });
+}
+
+/** Save a page, delete it, or put a default page back as it was. */
+export async function changeWebPage(
+  sessionId: string, deviceId: string,
+  change: { action: "save_page"; name: string; text: string } | { action: "delete_page" | "restore_page"; name: string },
+): Promise<ServerServices> {
+  return apiFetch<ServerServices>(servicesUrl(sessionId, deviceId), {
+    method: "POST",
+    body: JSON.stringify(change),
+  });
+}
+
+/** Open a web address on a PC or server, through the lab's network. */
+export async function browse(sessionId: string, deviceId: string, url: string): Promise<BrowserPage> {
+  return apiFetch<BrowserPage>(
+    `/labs/simulations/${sessionId}/devices/${encodeURIComponent(deviceId)}/browse/`,
+    { method: "POST", body: JSON.stringify({ url }) });
 }
 
 export async function clearServerAaaLog(sessionId: string, deviceId: string): Promise<ServerServices> {

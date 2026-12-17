@@ -1,8 +1,9 @@
 """
 TCP connections for Telnet and SSH (cli/remote.py, l3/remote.py), for
-TACACS+ (port 49, l3/aaa.py: one request and its reply per connection) and
+TACACS+ (port 49, l3/aaa.py: one request and its reply per connection),
 for FTP (port 21 and a passive data connection, l3/file_transfer.py and
-l3/file_server.py).
+l3/file_server.py) and for web pages (ports 80 and 443, l3/web_client.py and
+l3/web_server.py).  Web pages also travel over IPv6.
 
 The simulator has no byte stream.  A connection is the IOS-visible part of
 TCP, sent through the network as ``TCPSegment`` payloads so routing, ARP,
@@ -25,10 +26,10 @@ key exchange, version), not an encrypted channel.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from ipaddress import IPv4Address
-from typing import Optional
+from ipaddress import IPv4Address, IPv6Address
+from typing import Optional, Union
 
-from simulator_core.frames import ICMPMessage, IPv4Packet, TCPSegment
+from simulator_core.frames import ICMPMessage, IPv4Packet, IPv6Packet, TCPSegment
 
 SSH_PORT = 22
 TELNET_PORT = 23
@@ -49,15 +50,15 @@ class Conn:
     """One end of a connection."""
 
     role: str                       # "client" or "server"
-    app: str                        # "ssh" or "telnet"
-    local_ip: IPv4Address
+    app: str                        # "ssh", "telnet", "tacacs", "ftp", "http", ...
+    local_ip: Union[IPv4Address, IPv6Address]
     local_port: int
-    remote_ip: IPv4Address
+    remote_ip: Union[IPv4Address, IPv6Address]
     remote_port: int
     state: str = "syn_sent"         # syn_sent, syn_rcvd, established, closed
     result: str = ""                # client: why it failed (REFUSED, UNREACHABLE)
     acked: bool = False             # the last data segment was acknowledged
-    keyed: bool = False             # SSH: the key exchange finished
+    keyed: bool = False             # SSH: the key exchange finished; https: the TLS handshake
     # The client's initial sequence number: it pairs the two ends even
     # when NAT / PAT changed the addresses and ports in between.
     isn: int = 0
@@ -72,6 +73,7 @@ class Conn:
     reset: bool = False
     # FTP: the replies received on a control connection, and the blocks of
     # a file received on a data connection (their text and size in bytes).
+    # Web: the server's messages, and the pieces of the page.
     replies: list = field(default_factory=list)
     chunks: list = field(default_factory=list)
     received: int = 0
@@ -134,8 +136,13 @@ def own_addresses(owner) -> set[IPv4Address]:
     return {own} if own is not None else set()
 
 
-def source_for(owner, dst: IPv4Address):
+def source_for(owner, dst: Union[IPv4Address, IPv6Address]):
     """The address *owner* sends to *dst* from, or why it cannot send."""
+    if dst.version == 6:
+        stack = getattr(owner, "ipv6", None)
+        hop = stack.route(dst, _ipv6_hint(owner)) if stack is not None else None
+        src = stack._source_for(stack._device.interfaces[hop[0]], dst) if hop is not None else None
+        return src if src is not None else "no IPv6 route"
     if hasattr(owner, "_egress_for"):               # router: the egress interface
         egress = owner._egress_for(dst)
         return egress if isinstance(egress, str) else egress.ip_config.address
@@ -154,13 +161,21 @@ def source_for(owner, dst: IPv4Address):
     return own
 
 
-def send(owner, src: Optional[IPv4Address], dst: IPv4Address, payload,
-         protocol: int = IPv4Packet.PROTOCOL_TCP) -> Optional[str]:
+def _ipv6_hint(owner) -> Optional[str]:
+    """The interface a PC or server reaches link-local addresses on (its only one)."""
+    return owner._own_iface_name() if hasattr(owner, "_own_iface_name") else None
+
+
+def send(owner, src: Optional[Union[IPv4Address, IPv6Address]], dst: Union[IPv4Address, IPv6Address],
+         payload, protocol: int = IPv4Packet.PROTOCOL_TCP) -> Optional[str]:
     """Send a TCP (or UDP) payload *owner* originates; why it cannot, or None."""
     if src is None:
         src = source_for(owner, dst)
         if isinstance(src, str):
             return src
+    if dst.version == 6:
+        pkt6 = IPv6Packet(src=src, dst=dst, next_header=protocol, hop_limit=64, payload=payload)
+        return None if owner.ipv6.send(pkt6, _ipv6_hint(owner)) else "no IPv6 route"
     pkt = IPv4Packet(src=src, dst=dst, protocol=protocol, ttl=255, payload=payload)
     if hasattr(owner, "_send_routed"):
         return owner._send_routed(pkt)
@@ -184,7 +199,7 @@ def _segment(conn: Conn, flags: str, data: str = "") -> TCPSegment:
 # Client side
 # ---------------------------------------------------------------------------
 
-def open_connection(sim, owner, dst: IPv4Address, port: int, app: str,
+def open_connection(sim, owner, dst: Union[IPv4Address, IPv6Address], port: int, app: str,
                     source: Optional[IPv4Address] = None) -> Conn:
     """
     Connect *owner* to *dst*:*port* (runs the simulation).  The returned
@@ -238,7 +253,8 @@ def request(sim, owner, conn: Conn, msg, carrier: str = "aaa") -> object:
     TACACS+: send *msg* in a data segment and run the simulation.  The
     reply (an AAAMessage), "reset" when the server reset the connection,
     or None when nothing came back.  With ``carrier="ftp"`` *msg* is an FTP
-    command; its replies collect in ``conn.replies``.
+    command, with "http" a web message; the replies collect in
+    ``conn.replies``.
     """
     st = state(owner)
     if st.conns.get(conn.key) is not conn or conn.state != "established":
@@ -253,9 +269,9 @@ def request(sim, owner, conn: Conn, msg, carrier: str = "aaa") -> object:
     return conn.reply
 
 
-def push(owner, conn: Conn, msg) -> None:
-    """Send an FTP message (a reply or a block of data) on *conn*; no run."""
-    send(owner, conn.local_ip, conn.remote_ip, replace(_segment(conn, "PSH"), ftp=msg))
+def push(owner, conn: Conn, msg, carrier: str = "ftp") -> None:
+    """Send an FTP or web message (a reply or a block of data) on *conn*; no run."""
+    send(owner, conn.local_ip, conn.remote_ip, replace(_segment(conn, "PSH"), **{carrier: msg}))
 
 
 def finish(owner, conn: Conn) -> None:
@@ -326,6 +342,19 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
                              since=sim.lab_time, last_activity=sim.lab_time, isn=seg.seq)
         _reply(owner, pkt, "SYN-ACK")
         return
+    if flags == "SYN" and seg.app in ("http", "https"):
+        # The Server appliance's web server (l3/web_server.py).
+        from simulator_core.l3 import web_server
+        served = web_server.protocol_on(owner, seg.dst_port)
+        if served is None:
+            _reply(owner, pkt, "RST")
+            return
+        st.conns[key] = Conn(role="server", app=served, local_ip=pkt.dst,
+                             local_port=seg.dst_port, remote_ip=pkt.src,
+                             remote_port=seg.src_port, state="syn_rcvd",
+                             since=sim.lab_time, last_activity=sim.lab_time, isn=seg.seq)
+        _reply(owner, pkt, "SYN-ACK")
+        return
     if flags == "SYN":
         from simulator_core.l3 import remote
         line = remote.admit(sim, owner, pkt)
@@ -371,6 +400,18 @@ def receive(sim, owner, pkt: IPv4Packet) -> None:
             else:
                 conn.replies.append(seg.ftp)
             _reply(owner, pkt, "ACK")
+        return
+    if flags == "PSH" and seg.http is not None:
+        _reply(owner, pkt, "ACK")
+        if conn.role == "server":
+            from simulator_core.l3 import web_server
+            conn.last_activity = sim.lab_time
+            web_server.segment(sim, owner, conn, seg.http)
+        elif seg.http.kind == "data":
+            conn.chunks.append(seg.http.chunk)
+            conn.received += seg.http.size
+        else:
+            conn.replies.append(seg.http)
         return
     if flags == "PSH" and seg.aaa is not None:
         if conn.role == "server":
@@ -432,6 +473,16 @@ def on_icmp_error(owner, pkt: IPv4Packet) -> None:
         return
     if (icmp is None or icmp.type != ICMPMessage.DEST_UNREACHABLE or original is None
             or original.tcp is None or "tcp" not in owner.__dict__):
+        return
+    seg = original.tcp
+    conn = owner.__dict__["tcp"].conns.get((seg.src_port, original.dst, seg.dst_port))
+    if conn is not None and conn.state == "syn_sent":
+        conn.state, conn.result = "closed", UNREACHABLE
+
+
+def on_icmpv6_error(owner, original: IPv6Packet) -> None:
+    """ICMPv6 unreachable about the SYN *original* we sent: the connect fails at once."""
+    if "tcp" not in owner.__dict__:
         return
     seg = original.tcp
     conn = owner.__dict__["tcp"].conns.get((seg.src_port, original.dst, seg.dst_port))

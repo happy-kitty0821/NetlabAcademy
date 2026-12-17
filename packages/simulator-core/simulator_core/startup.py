@@ -9,7 +9,7 @@ A lab document can carry, per device, what survives a power-off:
   the configuration register (routers) and the VLAN database (switches,
   ``flash:vlan.dat``: VLANs are saved as soon as they are made, not by
   ``write memory``);
-- the Server appliance: its DHCP, DNS and syslog settings;
+- the Server appliance: its services' settings, files and web pages;
 - the Internet cloud: its ISP addresses and the hosts beyond it;
 - PCs: their address, gateway and DNS server, or that they use DHCP.
 
@@ -122,6 +122,8 @@ def lab_state(sim: "Simulation", device_id: str) -> dict[str, Any]:
             state["services"]["files"] = host.services.files.saved()
         if not host.services.snmp.is_default():
             state["services"]["snmp"] = host.services.snmp.saved()
+        if not host.services.web.is_default():
+            state["services"]["web"] = host.services.web.saved()
     if host.call_manager is not None:
         state["cucm"] = host.call_manager.config()
     return state

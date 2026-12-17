@@ -1030,6 +1030,61 @@ def read_server_file(session: SimulationSession, device_id: str, name: str) -> d
     return {"name": name, "text": text}
 
 
+def clear_server_web_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
+    """Empty the request log of the server's Web tab."""
+    _server_services(session, device_id).web.clear_log()
+    return get_server_services(session, device_id)
+
+
+WEB_PAGE_ACTIONS = ("read_page", "save_page", "delete_page", "restore_page")
+
+
+def web_page_action(session: SimulationSession, device_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Read, save, delete or restore (a default page) one page of the server's
+    web site.  KeyError: no such page; ValueError names what is wrong.
+    """
+    web = _server_services(session, device_id).web
+    action, name = data.get("action"), str(data.get("name") or "")
+    if action == "save_page":
+        web.save_page(name, data.get("text"))
+    elif action == "restore_page":
+        if not web.restore_page(name):
+            raise ValueError(f"{name[:70]} is not a default page.")
+    elif name not in web.pages:
+        raise KeyError(f"No page {name[:70]!r} on the server.")
+    elif action == "read_page":
+        return {"name": name, "text": web.pages[name]}
+    else:
+        web.delete_page(name)
+    return get_server_services(session, device_id)
+
+
+def browse(session: SimulationSession, device_id: str, url: Any) -> dict[str, Any]:
+    """
+    Open *url* in the browser of a PC or server, through the lab's network
+    (simulator_core.l3.web_client; nothing outside the lab is reached).  The
+    answer holds the page, or ``error``: "name", "refused", "timed out",
+    "unreachable", "no route", "tls" or "lost".  KeyError: not a PC;
+    ValueError: not a web address.
+    """
+    from simulator_core.cli import CLISession
+    from simulator_core.l3 import web_client
+    device = session.simulation.topology.devices.get(device_id)
+    if device is None or device.model != DeviceModel.HOST or any(
+            getattr(device, kind, False) for kind in ("is_phone", "is_cloud", "is_hub", "is_cucm")):
+        raise KeyError(f"Device {device_id!r} has no web browser.")
+    target = web_client.parse_url(url)
+    cli = CLISession(device_id=device_id, simulation=session.simulation)
+    try:
+        page = web_client.open_page(cli, target)
+    finally:
+        cli.close()
+    return {"url": page.url, "error": page.error, "address": page.address, "status": page.status,
+            "reason": page.reason, "content_type": page.content_type, "size": page.size,
+            "text": page.text, "certificate": page.certificate, "styles": page.styles}
+
+
 def clear_server_aaa_log(session: SimulationSession, device_id: str) -> dict[str, Any]:
     """Empty the TACACS+ / RADIUS log of the server's AAA tab."""
     _server_services(session, device_id).aaa.clear_log()
@@ -1687,6 +1742,8 @@ def _frame_summary(frame) -> tuple[str, str]:
                 return "TACACS+", f"{inner.summary} {route}{tag}"
             if inner.app in ("ftp", "ftp-data"):
                 return "FTP", f"{inner.summary} {route}{tag}"
+            if inner.http is not None:
+                return inner.http.protocol, f"{inner.summary} {route}{tag}"
             label = {"ssh": "SSH", "telnet": "Telnet"}.get(inner.app, "TCP")
             return (label if inner.data else "TCP"), f"{inner.summary} {route}{tag}"
         if isinstance(inner, AAAMessage):
