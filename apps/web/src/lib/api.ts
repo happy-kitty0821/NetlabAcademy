@@ -63,6 +63,32 @@ export async function apiStream(path: string, signal: AbortSignal): Promise<Resp
   return response;
 }
 
+/**
+ * POST a JSON body and read a plain-text answer (a file to download), with
+ * the user's token, renewing it once on 401 as apiFetch does.  Throws an
+ * APIError on non-2xx responses.
+ */
+export async function apiPostText(path: string, body: unknown): Promise<string> {
+  const send = () => {
+    const token = getAccessToken();
+    return fetch(`${BASE_URL}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+  };
+  let response = await send();
+  if (response.status === 401 && getAccessToken() && (await refreshAccessToken())) {
+    response = await send();
+  }
+  if (!response.ok) {
+    throw (await response.json().catch(() => ({
+      error: { code: "unknown", message: response.statusText },
+    }))) as APIError;
+  }
+  return response.text();
+}
+
 /** Dispatched on window when the session cannot be renewed. */
 export const SESSION_EXPIRED_EVENT = "netlab:session-expired";
 

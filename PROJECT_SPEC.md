@@ -523,7 +523,7 @@ Status: **Done** (simulated, tested and documented), **Partial**, **Planned** (s
 | | EtherChannel with LACP (L2 and L3) | Done |
 | | Rapid PVST+, PortFast, BPDU/root/loop guard | Done |
 | | CDP and LLDP | Done |
-| | ping, traceroute, logs, packet capture output | Partial (capture view planned) |
+| | ping, traceroute, logs, packet capture output | Partial (capture view done; capture questions planned) |
 | | Standalone and controller-based AP connections | Planned (Stage D) |
 | 3 IP routing | Routing table and next hop interpretation | Done |
 | | IPv4 and IPv6 static routing | Done |
@@ -850,7 +850,7 @@ Deliverables (Stage D in section 6.4), ordered by exam weight and dependency:
 - IPv6 addressing, ND, static routing and OSPFv3; RA guard (done).
 - HSRP and VRRP, with GLBP and object tracking (done).
 - Management plane: SSH, Telnet, NTP, AAA with TACACS+/RADIUS, TFTP/FTP/SCP file transfer with a file server on the Server appliance, SNMP with a manager and trap receiver, and a DNS server and a web server on the Server appliance, with a browser on PCs (done); SFTP.
-- Packet capture view of the trace; cabling fault model.
+- Packet capture view of the trace (done: display filters, decoded layers, capture on a link, text export; a .pcap export is not planned, as the simulator has no real packet bytes); cabling fault model.
 - Wireless AP/WLC model with simplified RF.
 - Blueprint data for CCNA v2.0 and the question bank and exam engine from Phase 2, including troubleshooting, packet capture and AI-evaluation question types.
 
