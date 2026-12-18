@@ -26,7 +26,7 @@ from simulator_core.cli.dhcp_snooping import (
     _show_source_tree,
     _source_binding_tree,
 )
-from simulator_core.cli.engine import Cmd, _PRIVILEGED_SHOW, _vlan_arg
+from simulator_core.cli.engine import Cmd, _PRIVILEGED_SHOW, _int_in, _vlan_arg
 from simulator_core.cli.system import line_privilege_arg_help, username_arg_help
 from simulator_core.cli.dtp import show_dtp_tree
 from simulator_core.cli.vtp import no_vtp_global_tree, show_vtp_tree, vtp_global_tree
@@ -38,7 +38,7 @@ from simulator_core.cli.lldp import (
     show_lldp_tree,
 )
 from simulator_core.cli.names import name_global_cmds, show_hosts_cmd
-from simulator_core.cli.stp import _stp_global_vlan_tree, _stp_iface_vlan_tree
+from simulator_core.cli.stp import _no_stp_iface_value_cmds, _stp_global_vlan_tree, _stp_iface_vlan_tree
 from simulator_core.cli.span import monitor_global_tree, no_monitor_global_tree, show_monitor_tree
 from simulator_core.cli.storm_control import show_storm_control_tree, storm_control_iface_tree
 from simulator_core.cli.traceroute import traceroute_cmd
@@ -646,6 +646,7 @@ class CommandTrees:
                             Cmd("guard", "Disable root/loop guard on this interface",
                                 fallback=True, children=[],
                                 handler=lambda s, t: s._cmd_stp_guard(t, "none")),
+                            *_no_stp_iface_value_cmds(),
                         ]),
                     Cmd("cdp",       "Disable CDP on this interface",
                         children=[
@@ -757,12 +758,12 @@ class CommandTrees:
                             Cmd("none", "Disable guard",
                                 handler=lambda s, t: s._cmd_stp_guard(t, "none")),
                         ]),
-                    Cmd("cost",        "Port path cost",
-                        args_hint="<1-200000000>",
-                        handler=lambda s, t: s._cmd_stp_port_cost(t)),
-                    Cmd("port-priority", "Port priority",
-                        args_hint="<0-240>",
-                        handler=lambda s, t: s._cmd_stp_port_priority_iface(t)),
+                    Cmd("cost",        "Port path cost", children=[
+                        Cmd("<1-200000000>", "port path cost", arg=_int_in(1, 200000000),
+                            handler=lambda s, t: s._cmd_stp_port_cost(t))]),
+                    Cmd("port-priority", "Port priority", children=[
+                        Cmd("<0-240>", "port priority in increments of 16", arg=_int_in(0, 240),
+                            handler=lambda s, t: s._cmd_stp_port_priority_iface(t))]),
                     _stp_iface_vlan_tree(),
                 ]),
             _channel_group_tree(),

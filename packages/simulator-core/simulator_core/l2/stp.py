@@ -528,7 +528,7 @@ class STPManager:
     def set_port_priority(self, iface_name: str, vlan_id: int, priority: int) -> None:
         """Set port priority for a specific interface and VLAN."""
         if priority % 16 != 0:
-            raise ValueError(f"Port priority must be a multiple of 16, got {priority}.")
+            raise ValueError("Port Priority in increments of 16 is allowed")
         inst = self._get_or_create_instance(vlan_id)
         port = self._get_or_create_port(inst, iface_name)
         port.port_id = PortID(priority=priority, number=port.port_id.number if port.port_id else 0)
@@ -542,6 +542,14 @@ class STPManager:
         port = self._get_or_create_port(inst, iface_name)
         port.path_cost = cost
         port.cost_configured = True
+        self._changed()
+
+    def reset_port_cost(self, iface_name: str, vlan_id: int, auto_cost: int) -> None:
+        """``no spanning-tree [vlan N] cost``: back to the cost the port's speed gives."""
+        inst = self._get_or_create_instance(vlan_id)
+        port = self._get_or_create_port(inst, iface_name)
+        port.path_cost = auto_cost
+        port.cost_configured = False
         self._changed()
 
     def set_portfast(self, iface_name: str, enabled: bool) -> None:
