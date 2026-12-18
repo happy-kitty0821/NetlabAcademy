@@ -165,6 +165,11 @@ class Simulation:
         # Events dropped from the front of a rolling trace: the trace's first
         # event is event number _trace_dropped of all recorded so far.
         self._trace_dropped: int = 0
+        # The capture time of each recorded event (by seq), in seconds: the
+        # lab time it was recorded at, plus 1 ms per tick since the lab time
+        # last moved, so the frames of one ping are spaced apart.
+        self._trace_times: dict[int, float] = {}
+        self._time_base: tuple[float, int] = (-1.0, 0)
         # Spanning-tree timers (stp_timers=True): ports that finished moving
         # to forwarding, and the lab time ports still on the way started.
         # Keys are (switch, VLAN, port).
@@ -439,6 +444,8 @@ class Simulation:
         self._scheduler.clear()
         self._trace.clear()
         self._trace_dropped = 0
+        self._trace_times.clear()
+        self._time_base = (-1.0, 0)
         self._stp_forwarding.clear()
         self._stp_progress.clear()
         self._topology = copy.deepcopy(self._topology_snapshot)
@@ -1233,6 +1240,8 @@ class Simulation:
         """Append the event to the trace, enforcing the trace size cap."""
         if len(self._trace) >= self._max_trace and self._rolling_trace:
             drop = max(1, self._max_trace // 10)
+            for old in self._trace[:drop]:
+                self._trace_times.pop(old.seq, None)
             del self._trace[:drop]
             self._trace_dropped += drop
         if len(self._trace) >= self._max_trace:
@@ -1246,6 +1255,14 @@ class Simulation:
                 self._trace.append(sentinel)
             return
         self._trace.append(event)
+        if self._time_base[0] != self._lab_time:
+            self._time_base = (self._lab_time, event.time)
+        self._trace_times[event.seq] = (self._lab_time
+                                        + max(0, event.time - self._time_base[1]) / 1000)
+
+    def capture_time(self, event: SimulationEvent) -> Optional[float]:
+        """When *event* was recorded, in seconds of lab time (None: not in the trace)."""
+        return self._trace_times.get(event.seq)
 
     def _dispatch(self, event: SimulationEvent) -> None:
         """Route a processed event to the correct device handler."""

@@ -37,6 +37,8 @@ interface InspectorProps {
   onOpenConsole: (deviceId: string) => void;
   onEditNode:    (node: DeviceNode) => void;
   onDeleteEdge:  (edgeId: string) => void;
+  /** Open the packet capture on this link. */
+  onCaptureLink?: (edgeId: string) => void;
   /** Inside another side panel (with tabs): no frame or fixed width of its own. */
   bare?:         boolean;
 }
@@ -305,7 +307,7 @@ function NodeView({ node, nodes, edges, simState, sessionId, refreshKey, live, o
   );
 }
 
-function EdgeView({ edge, nodes, simState, sessionId, refreshKey, live, onDeleteEdge, onSelect }: InspectorProps & { edge: Edge }) {
+function EdgeView({ edge, nodes, simState, sessionId, refreshKey, live, onDeleteEdge, onCaptureLink, onSelect }: InspectorProps & { edge: Edge }) {
   const running = simState === "running";
   const liveLink = running ? live?.links[edge.id] : undefined;
   const a = nodes.find((n) => n.id === edge.source);
@@ -334,7 +336,10 @@ function EdgeView({ edge, nodes, simState, sessionId, refreshKey, live, onDelete
           );
         })}
       </Section>
-      <div className="flex gap-2 px-4 py-3">
+      <div className="flex flex-wrap gap-2 px-4 py-3">
+        {onCaptureLink && (
+          <ActionButton onClick={() => onCaptureLink(edge.id)} icon={Activity}>Capture on this link</ActionButton>
+        )}
         <ActionButton onClick={() => onDeleteEdge(edge.id)} icon={Trash2} danger>Unplug</ActionButton>
       </div>
       {!running && (

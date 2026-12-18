@@ -45,7 +45,7 @@ routers and PCs from an IOS-style console, all in the browser.
 | **Links** | Drag from a device's connector to another device, then pick the exact port at each end (`Fa0/1`, `Gi0/0`, `eth0`). Parallel cables are drawn side by side. |
 | **Run the lab** | Start, stop and wipe the simulation. Links can be added or removed while the lab runs, and ports come up or go down live. |
 | **Consoles** | One terminal tab per device, with `?` help, tab completion and IOS-style errors. |
-| **Lab log & packet trace** | Syslog from every device (`%LINK-3-UPDOWN`, `%LINEPROTO-5-UPDOWN`, `%CDP-4-NATIVE_VLAN_MISMATCH`, repeated every CDP interval while it lasts, ...) and a step-by-step packet trace. |
+| **Lab log & packet capture** | Syslog from every device (`%LINK-3-UPDOWN`, `%LINEPROTO-5-UPDOWN`, `%CDP-4-NATIVE_VLAN_MISMATCH`, repeated every CDP interval while it lasts, ...) and a Wireshark-style packet capture of the lab's traffic: capture on every interface or on one link (Capture on this link in the link inspector), a packet list (No., Time, Interface, Source, Destination, Protocol, Length, Info) with drops in red and their reason, display filters in Wireshark's syntax (`icmp`, `ip.addr == 10.0.0.0/24`, `tcp.port in {22 23}`, `dns.qry.name contains "lab"`, `and` / `or` / `not`), each packet decoded layer by layer with Wireshark's field names (Ethernet, 802.1Q, LLC, ARP, IPv4/IPv6, ICMP/ICMPv6 and ND, UDP, TCP, STP/RSTP, CDP, DHCP, DNS, OSPF/OSPFv3, HSRP/VRRP/GLBP, Telnet, SSH, TACACS+, RADIUS, FTP, TFTP, HTTP, TLS, SNMP, NTP, Syslog, SIP, SCCP, RTP) and Apply as filter, receptions and table updates as device events, and Download as text (Wireshark's "Export Packet Dissections"). Passwords, keys and file contents are never shown: Telnet and FTP say their password travels in clear text, SSH and TACACS+ bodies show as encrypted. Lengths are those of the real frames; there are no real packet bytes, so no hex view or .pcap export. |
 | **Saved labs** | Save, open and manage labs per user, as tiles or a list. |
 
 ### Network simulator
@@ -288,6 +288,7 @@ locally.
 | Full role-based access control | In progress |
 | Courses, assignments, automatic checks and grading | Working |
 | Question bank and exams (multiple choice, multiple select, true/false, drag and drop, ordering, fill-in, subnetting, AI answers, labs, network diagrams), question review, manual point changes with history. Assignments and exams share by link, which opens only for active accounts enrolled in the course | Working |
+| Packet capture view (filters, decoded layers, capture on a link, text export) | Working |
 | Packet capture questions | Planned |
 | CCNA 200-301 v2.0 coverage (IPv4 ACLs, NAT/PAT, an Internet cloud, IPv6 with OSPFv3 and RA guard, HSRP/VRRP/GLBP, SSH/Telnet, NTP, AAA, TFTP/FTP/SCP and SNMP done; wireless to come) | In progress |
 | CCNP Enterprise (ENCOR) coverage (EIGRP, BGP, VRF, QoS, NETCONF) | Planned |

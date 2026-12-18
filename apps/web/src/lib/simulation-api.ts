@@ -2,7 +2,7 @@
  * Simulation API client — typed wrappers for the /api/v1/labs/simulations/ endpoints.
  */
 
-import { apiFetch, apiStream } from "./api";
+import { apiFetch, apiPostText, apiStream } from "./api";
 import type { CloudConfig, DeviceSavedState, HostIpv6Settings } from "./deviceTypes";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -76,6 +76,56 @@ export interface TraceEvent {
   protocol?: string;
   /** Frame events: one line, as a packet capture shows it. */
   summary?: string;
+  /** Frame events: source and destination (IP addresses, or MACs for non-IP frames). */
+  src?: string;
+  dst?: string;
+  /** Frame events: the size of the real frame in bytes. */
+  length?: number;
+  /** Frame events: the lab time in seconds when the frame was sent or dropped. */
+  lab_time?: number;
+  /** Frame events: Wireshark field names and their values, for display filters. */
+  fields?: Record<string, (string | number)[]>;
+}
+
+/** One decoded field of a captured packet ("Time to Live: 64"). */
+export interface CaptureField {
+  label: string;
+  value: string;
+  /** The Wireshark field name (ip.ttl), when it can be filtered on. */
+  field?: string;
+  /** The value as a display filter compares it. */
+  filter?: string;
+  children?: CaptureField[];
+}
+
+/** One protocol layer of a captured packet (Ethernet II, Internet Protocol Version 4, ...). */
+export interface CaptureLayer {
+  title: string;
+  field: string;
+  fields: CaptureField[];
+}
+
+export interface CapturedPacket {
+  seq: number;
+  layers: CaptureLayer[];
+  /** Device and port the frame was captured at ("SW1 Fa0/1"). */
+  where: string;
+  /** Why the frame was dropped, for a drop. */
+  dropped?: string;
+}
+
+/** One frame of the trace decoded layer by layer. */
+export async function getCapturedPacket(sessionId: string, seq: number): Promise<CapturedPacket> {
+  return apiFetch<CapturedPacket>(`/labs/simulations/${sessionId}/capture/${seq}/`);
+}
+
+/** The most packets one text export holds. */
+export const MAX_CAPTURE_EXPORT = 2000;
+
+/** Packets as plain text with their decoded layers (Wireshark's "Export Packet Dissections"). */
+export async function exportCapture(sessionId: string, title: string,
+                                    packets: { seq: number; no: number; time: number }[]): Promise<string> {
+  return apiPostText(`/labs/simulations/${sessionId}/capture/export/`, { title, packets });
 }
 
 /** New events since a point in the trace (see getTraceSince). */

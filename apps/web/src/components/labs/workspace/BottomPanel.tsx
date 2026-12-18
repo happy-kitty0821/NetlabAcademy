@@ -3,7 +3,7 @@
 /**
  * BottomPanel — CML-style tabbed pane under the canvas: one console tab per
  * device the user opened, the lab log (every device's syslog) and the
- * packet trace.  Consoles stay mounted while hidden so their scrollback and
+ * packet capture.  Consoles stay mounted while hidden so their scrollback and
  * history survive tab switches.
  *
  * The top edge resizes the panel (drag, or focus it and use the arrow keys;
@@ -13,7 +13,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ChevronDown, ChevronUp, Globe, Phone, ScrollText, Server, Settings2, Terminal, X } from "lucide-react";
+import type { Edge } from "@xyflow/react";
 import { DeviceTerminal } from "@/components/labs/DeviceTerminal";
+import { CapturePane, type CaptureLink } from "@/components/labs/workspace/CapturePane";
 import { CloudPanel } from "@/components/labs/CloudPanel";
 import { GenericPanel } from "@/components/labs/generic/GenericPanel";
 import { CucmPanel } from "@/components/labs/CucmPanel";
@@ -21,6 +23,7 @@ import { PhonePanel } from "@/components/labs/PhonePanel";
 import { ServerServicesPanel } from "@/components/labs/ServerServicesPanel";
 import { WebBrowser } from "@/components/labs/WebBrowser";
 import { isGenericDevice, type DeviceNode } from "@/lib/deviceTypes";
+import { portOn } from "@/lib/edgeLabels";
 import type { LiveState, SyslogEntry, TopologyNode, TraceEvent } from "@/lib/simulation-api";
 import type { SimState } from "@/app/(dashboard)/labs/workspace/page";
 
@@ -43,6 +46,12 @@ interface BottomPanelProps {
   /** A console command ran (e.g. a ping): read the new trace events now. */
   onTraceUpdate:  () => void;
   onClearTrace:   () => void;
+  /** The lab's cables, for capturing on one link. */
+  edges:          Edge[];
+  labName:        string | null;
+  /** The link the packet capture is on ("" for every interface). */
+  captureOn:      string;
+  onCaptureOnChange: (linkId: string) => void;
 }
 
 const DEFAULT_HEIGHT = 280;
@@ -131,12 +140,22 @@ function usePanelHeight(rootRef: React.RefObject<HTMLDivElement | null>,
 export function BottomPanel({
   nodes, consoles, tab, open, onOpenChange, onTabChange, onCloseConsole,
   sessionId, simState, syslog, trace, live, onTraceUpdate, onClearTrace,
+  edges, labName, captureOn, onCaptureOnChange,
 }: BottomPanelProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const { height, handleProps } = usePanelHeight(rootRef, bodyRef);
   const running = simState === "running" && !!sessionId;
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const links = useMemo<CaptureLink[]>(() => edges.flatMap((e) => {
+    const ends = [e.source, e.target].map((id) => ({ device: id, port: portOn(e, id) ?? "" }));
+    if (ends.some((end) => !end.port)) return [];
+    const name = (end: { device: string; port: string }) => {
+      const host = live?.devices[end.device]?.hostname ?? byId.get(end.device)?.data.hostname ?? end.device;
+      return `${String(host)} ${end.port}`;
+    };
+    return [{ id: e.id, label: `${name(ends[0])} ↔ ${name(ends[1])}`, ends }];
+  }), [edges, byId, live]);
 
   const select = (t: BottomTab) => { onTabChange(t); onOpenChange(true); };
 
@@ -172,7 +191,7 @@ export function BottomPanel({
         <TabButton active={open && tab === "log"} onClick={() => select("log")} icon={ScrollText}
           label="Lab log" count={syslog.length} />
         <TabButton active={open && tab === "trace"} onClick={() => select("trace")} icon={Activity}
-          label="Packet trace" count={trace.length} />
+          label="Packet capture" count={trace.length} />
         <div className="flex-1" />
         <button onClick={() => onOpenChange(!open)} title={open ? "Collapse" : "Expand"}
           className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-fg-muted hover:bg-overlay">
@@ -200,7 +219,10 @@ export function BottomPanel({
           );
         })}
         {open && tab === "log" && <LabLogPane entries={syslog} running={running} />}
-        {open && tab === "trace" && <TracePane trace={trace} running={running} onClear={onClearTrace} />}
+        {open && tab === "trace" && (
+          <CapturePane trace={trace} running={running} sessionId={sessionId} labName={labName} links={links}
+            captureOn={captureOn} onCaptureOnChange={onCaptureOnChange} onClear={onClearTrace} />
+        )}
         {open && tab.startsWith("console:") && !consoles.includes(tab.slice(8)) && (
           <Empty icon={Terminal}>Double-click a device to open its console.</Empty>
         )}
@@ -363,108 +385,6 @@ function LabLogPane({ entries, running }: { entries: SyslogEntry[]; running: boo
             <span className={messageColor(e)}>{e.text}</span>
           </div>
         ))}
-        <div ref={endRef} />
-      </div>
-    </div>
-  );
-}
-
-const PROTOCOLS = ["ARP", "ICMP", "ICMPv6", "UDP", "DHCP", "DNS", "HTTP", "TLS", "Syslog", "TFTP", "SCCP", "SIP", "RTP", "CDP", "STP", "OSPF", "OSPFv3", "HSRP", "VRRP", "GLBP", "TCP", "SSH", "Telnet", "NTP", "TACACS+", "RADIUS", "FTP", "SNMP"] as const;
-const FRAME_EVENTS = new Set(["FrameTransmit", "FrameDropped"]);
-
-/** What an event did, in a word or two. */
-function eventLabel(ev: TraceEvent): string {
-  switch (ev.type) {
-    case "FrameTransmit": return "sent";
-    case "FrameArrival": return "received";
-    case "FrameDropped": return "dropped";
-    case "MACTableLearned": return "MAC learned";
-    case "ARPCacheUpdated": return "ARP cached";
-    default: return ev.type.replace(/([a-z])([A-Z])/g, "$1 $2");
-  }
-}
-
-/**
- * Packet trace: every frame the lab carried, one row per frame sent out of
- * a port (and each drop, with its reason), like a capture on every cable.
- * Filters narrow it to one protocol; "All events" adds receptions and table
- * updates (MAC learned, ARP cached).
- */
-function TracePane({ trace, running, onClear }: { trace: TraceEvent[]; running: boolean; onClear: () => void }) {
-  const [protocol, setProtocol] = useState("");
-  const [allEvents, setAllEvents] = useState(false);
-  const endRef = useRef<HTMLDivElement>(null);
-  // In tick order (a drop is recorded when the frame arrives, after frames
-  // sent at the same time); sort is stable, so ties keep their order.
-  const shown = useMemo(() => trace.filter((ev) =>
-    (allEvents || FRAME_EVENTS.has(ev.type)) && (!protocol || ev.protocol === protocol),
-  ).sort((x, y) => x.time - y.time), [trace, protocol, allEvents]);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [shown.length]);
-
-  const toolbar = (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-overlay px-3 py-1 text-xs text-fg-muted">
-      <label htmlFor="trace-protocol">Protocol</label>
-      <select id="trace-protocol" value={protocol} onChange={(e) => setProtocol(e.target.value)}
-        className="rounded border border-line bg-panel px-1.5 py-0.5 text-xs text-fg">
-        <option value="">All</option>
-        {PROTOCOLS.map((p) => <option key={p} value={p}>{p}</option>)}
-      </select>
-      <label className="flex items-center gap-1">
-        <input type="checkbox" checked={allEvents} onChange={(e) => setAllEvents(e.target.checked)}
-          className="accent-accent" />
-        All events
-      </label>
-      <span className="ml-auto">{shown.length} shown</span>
-      <button onClick={onClear} disabled={trace.length === 0}
-        className="rounded px-2 py-0.5 hover:bg-overlay hover:text-fg disabled:opacity-40">Clear</button>
-    </div>
-  );
-
-  if (trace.length === 0) {
-    return (
-      <div className="flex h-full flex-col">
-        {toolbar}
-        <Empty icon={Activity}>
-          {running ? "No traffic yet. Ping, renew a DHCP lease or look up a name from a PC console."
-                   : "Start the lab to capture its traffic."}
-        </Empty>
-      </div>
-    );
-  }
-  return (
-    <div className="flex h-full flex-col">
-      {toolbar}
-      <div className="min-h-0 flex-1 overflow-y-auto font-mono text-[11.5px]">
-        <table className="w-full border-collapse">
-          <thead className="sticky top-0 bg-surface text-left text-[10px] uppercase tracking-wide text-fg-muted">
-            <tr>{["Tick", "Device", "Port", "Event", "Protocol", "Detail"].map((h) =>
-              <th key={h} className="border-b border-line px-3 py-1 font-semibold">{h}</th>)}</tr>
-          </thead>
-          <tbody>
-            {shown.map((ev, i) => {
-              const dropped = ev.type === "FrameDropped";
-              const detail = dropped
-                ? [ev.summary, ev.reason && `— ${ev.reason}`].filter(Boolean).join(" ")
-                : ev.summary
-                  ?? [ev.ip_address ?? ev.target_ip ?? ev.sender_ip, ev.mac_address,
-                      ev.vlan !== undefined ? `VLAN ${ev.vlan}` : undefined].filter(Boolean).join("  ");
-              return (
-                <tr key={`${ev.seq}-${i}`} className="border-b border-surface align-top hover:bg-surface">
-                  <td className="w-14 px-3 py-0.5 text-fg-subtle">{ev.time}</td>
-                  <td className="whitespace-nowrap px-3 py-0.5 text-fg">
-                    {ev.hostname ?? ev.device_id ?? ev.switch_id ?? ev.src_device_id ?? ""}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-0.5 text-fg-muted">{ev.interface_name ?? ""}</td>
-                  <td className={"whitespace-nowrap px-3 py-0.5 font-semibold " + (dropped ? "text-danger" : "text-accent")}>
-                    {eventLabel(ev)}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-0.5 text-fg">{ev.protocol ?? ""}</td>
-                  <td className={"px-3 py-0.5 " + (dropped ? "text-danger" : "text-fg-muted")}>{detail}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
         <div ref={endRef} />
       </div>
     </div>

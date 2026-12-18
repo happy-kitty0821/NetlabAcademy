@@ -1767,6 +1767,9 @@ def _trace_to_list(trace: list[SimulationEvent], sim: Optional[Simulation] = Non
     """
     items: list[dict[str, Any]] = []
     devices = sim.topology.devices if sim is not None else {}
+    # A frame is shared by the events of every hop (sent, received):
+    # decode each frame object once.
+    decoded: dict[int, Any] = {}
     for event in trace:
         entry: dict[str, Any] = {
             "type": type(event).__name__,
@@ -1780,6 +1783,9 @@ def _trace_to_list(trace: list[SimulationEvent], sim: Optional[Simulation] = Non
         frame = getattr(event, "frame", None)
         if frame is not None:
             entry["protocol"], entry["summary"] = _frame_summary(frame)
+            _add_capture_columns(entry, event, frame, sim, decoded)
+        elif sim is not None and (when := sim.capture_time(event)) is not None:
+            entry["lab_time"] = round(when, 6)
         # Extract key fields without dumping the entire dataclass.
         for attr in ("device_id", "switch_id", "interface_name", "reason",
                       "mac_address", "ip_address", "vlan", "src_device_id",
@@ -1802,6 +1808,83 @@ def _trace_to_list(trace: list[SimulationEvent], sim: Optional[Simulation] = Non
 
         items.append(entry)
     return items
+
+
+def _add_capture_columns(entry: dict[str, Any], event, frame, sim: Optional[Simulation],
+                         decoded: dict[int, Any]) -> None:
+    """
+    What the packet capture view's list and display filters need: source,
+    destination, length, the lab time and the Wireshark field map
+    (simulator_core.capture, which keeps every secret out of them).
+    *decoded* keeps the frames already decoded during one call, by object.
+    """
+    from simulator_core import capture
+    d = decoded.get(id(frame))
+    if d is None:
+        d = decoded[id(frame)] = capture.dissect(frame)
+    entry["src"], entry["dst"], entry["length"], entry["fields"] = d.src, d.dst, d.length, d.fields
+    when = sim.capture_time(event) if sim is not None else None
+    if when is not None:
+        entry["lab_time"] = round(when, 6)
+
+
+#: The most packets one capture text export holds.
+MAX_CAPTURE_EXPORT = 2_000
+
+
+def _frame_events(sim: Simulation) -> dict[int, SimulationEvent]:
+    """The trace's frame events by seq."""
+    return {e.seq: e for e in sim.trace_since(0)[0] if getattr(e, "frame", None) is not None}
+
+
+def _where(sim: Simulation, event) -> str:
+    device = sim.topology.devices.get(event.device_id)
+    name = device.hostname if device is not None else event.device_id
+    return f"{name} {event.interface_name}" if event.interface_name else name
+
+
+def capture_packet(session: SimulationSession, seq: int) -> Optional[dict[str, Any]]:
+    """
+    One frame event of the trace decoded layer by layer, for the capture
+    view's details pane; None when it is no longer in the trace.
+    """
+    from simulator_core import capture
+    from simulator_core.events import FrameDropped
+    sim = session.simulation
+    event = _frame_events(sim).get(seq)
+    if event is None:
+        return None
+    d = capture.dissect(event.frame)
+    out: dict[str, Any] = {"seq": seq, "layers": d.layers, "where": _where(sim, event)}
+    if isinstance(event, FrameDropped):
+        out["dropped"] = event.reason
+    return out
+
+
+def capture_export(session: SimulationSession, packets: list[dict[str, Any]], title: str = "") -> str:
+    """
+    Packets of the capture view as plain text (Wireshark's "Export Packet
+    Dissections -> As Plain Text"): each ``{"seq", "no", "time"}`` with its
+    columns and layers; a packet no longer in the trace says so.
+    """
+    from simulator_core import capture
+    from simulator_core.events import FrameDropped
+    sim = session.simulation
+    events = _frame_events(sim)
+    rows = []
+    for p in packets[:MAX_CAPTURE_EXPORT]:
+        event = events.get(p["seq"])
+        row: dict[str, Any] = {"no": p["no"], "time": float(p["time"]), "src": "", "dst": "",
+                               "protocol": "", "length": 0, "info": "", "layers": None}
+        if event is not None:
+            d = capture.dissect(event.frame)
+            protocol, info = _frame_summary(event.frame)
+            row.update(src=d.src, dst=d.dst, protocol=protocol, length=d.length, info=info,
+                       layers=d.layers, where=_where(sim, event))
+            if isinstance(event, FrameDropped):
+                row["dropped"] = event.reason
+        rows.append(row)
+    return capture.export_text(rows, title=title)
 
 
 def get_or_create_cli_session(session: SimulationSession, device_id: str):

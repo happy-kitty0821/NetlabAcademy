@@ -13,7 +13,7 @@ import time
 from django.core.exceptions import ValidationError
 from django.db import connection as db_connection, transaction
 from django.db.models import Count, Q
-from django.http import StreamingHttpResponse
+from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import generics
@@ -211,6 +211,66 @@ class SimulationTraceView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(adapter.get_trace_since(session, since_n))
+
+
+class SimulationCapturePacketView(APIView):
+    """
+    GET /api/v1/labs/simulations/<id>/capture/<seq>/ — one packet of the
+    trace decoded layer by layer (Ethernet, IP, TCP, the application), for
+    the packet capture view.  No password or key is ever in it.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, session_id: str, seq: int):
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
+        packet = adapter.capture_packet(session, seq)
+        if packet is None:
+            return Response(
+                {"error": {"code": "not_found",
+                           "message": "This packet is no longer in the lab's capture buffer."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(packet)
+
+
+class SimulationCaptureExportView(APIView):
+    """
+    POST /api/v1/labs/simulations/<id>/capture/export/ — the packets the
+    capture view shows, as a plain text file (Wireshark's "Export Packet
+    Dissections -> As Plain Text").  Body: ``{"title": "...", "packets":
+    [{"seq": n, "no": n, "time": seconds}, ...]}``, at most
+    MAX_CAPTURE_EXPORT packets.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, session_id: str):
+        session, error = _session_or_404(request, session_id)
+        if error:
+            return error
+        packets = request.data.get("packets") if isinstance(request.data, dict) else None
+        title = request.data.get("title", "") if isinstance(request.data, dict) else ""
+        problem = None
+        if not isinstance(packets, list) or not packets:
+            problem = "packets must be a list of packets."
+        elif len(packets) > adapter.MAX_CAPTURE_EXPORT:
+            problem = f"Export at most {adapter.MAX_CAPTURE_EXPORT:,} packets at a time."
+        elif not all(isinstance(p, dict) and isinstance(p.get("seq"), int) and isinstance(p.get("no"), int)
+                     and isinstance(p.get("time"), (int, float)) and not isinstance(p.get("time"), bool)
+                     for p in packets):
+            problem = "Each packet needs a seq, a number and a time."
+        elif not isinstance(title, str):
+            problem = "title must be text."
+        if problem:
+            return Response({"error": {"code": "invalid", "message": problem}},
+                            status=status.HTTP_400_BAD_REQUEST)
+        text = adapter.capture_export(session, packets, title=title[:200])
+        response = HttpResponse(text, content_type="text/plain; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="capture.txt"'
+        return response
 
 
 class SimulationDevicesView(APIView):

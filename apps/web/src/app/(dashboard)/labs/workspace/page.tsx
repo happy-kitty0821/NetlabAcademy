@@ -475,6 +475,8 @@ export default function WorkspacePage() {
   const [consoles,    setConsoles]    = useState<string[]>([]);
   const [bottomTab,   setBottomTab]   = useState<BottomTab>("log");
   const [bottomOpen,  setBottomOpen]  = useState(false);
+  // The link the packet capture is on ("" for every interface).
+  const [captureOn,   setCaptureOn]   = useState("");
   const [syslog,      setSyslog]      = useState<SyslogEntry[]>([]);
   const syslogSeqRef = useRef(0);
 
@@ -973,6 +975,7 @@ export default function WorkspacePage() {
       onOpenConsole={openConsole}
       onEditNode={(n) => setConfigNode(n)}
       onDeleteEdge={(id) => void deleteEdge(id)}
+      onCaptureLink={(id) => { setCaptureOn(id); setBottomTab("trace"); setBottomOpen(true); }}
     />
   );
 
@@ -1110,7 +1113,7 @@ export default function WorkspacePage() {
         ) : inspector(false)}
       </div>
 
-      {/* Bottom pane — device consoles, lab log, packet trace (CML style) */}
+      {/* Bottom pane — device consoles, lab log, packet capture (CML style) */}
       <BottomPanel
         nodes={nodes}
         consoles={consoles}
@@ -1126,6 +1129,10 @@ export default function WorkspacePage() {
         live={running ? live : null}
         onTraceUpdate={refreshTrace}
         onClearTrace={() => setTrace([])}
+        edges={edges}
+        labName={exam ? `Question ${exam.position}` : currentLab?.name ?? null}
+        captureOn={captureOn}
+        onCaptureOnChange={setCaptureOn}
       />
 
       {pendingLink && pendingSource && pendingTarget && (
