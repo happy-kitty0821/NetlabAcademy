@@ -165,3 +165,69 @@ def test_summary_counts_only_up_ports(lab):
     blocking, forwarding, active = int(row[1]), int(row[4]), int(row[5])
     assert (blocking, forwarding, active) == (1, 1, 2)
     assert "1 vlan" in out
+
+
+def test_bad_port_priority_and_cost_give_ios_errors(lab):
+    """A value IOS refuses is an error message, not a crash, and changes nothing."""
+    sim, s = lab
+    out = _config(s["sw1"], "span port-pri 100", "spanning-tree vlan 1 port-priority 100",
+                  "spanning-tree port-priority 250", "spanning-tree cost 0",
+                  "spanning-tree cost 200000001", iface="FastEthernet0/2")
+    assert out[2] == out[3] == "% Port Priority in increments of 16 is allowed"
+    for bad in out[4:]:
+        assert bad.endswith("% Invalid input detected at '^' marker.")
+    block = s["sw1"].execute("show running-config").split("interface FastEthernet0/2", 1)[1]
+    assert "spanning-tree" not in block.split("!", 1)[0]
+    assert _role(sim, "sw2", "Fa0/2") == PortRole.ALTERNATE
+
+
+def test_port_priority_and_cost_help_show_ranges(lab):
+    _, s = lab
+    s["sw1"].execute("configure terminal")
+    s["sw1"].execute("interface FastEthernet0/2")
+    assert "<0-240>  port priority in increments of 16" in s["sw1"].execute("spanning-tree port-priority ?")
+    assert "<1-200000000>  port path cost" in s["sw1"].execute("spanning-tree cost ?")
+
+
+def test_no_port_priority_and_cost_restore_defaults(lab):
+    """no spanning-tree port-priority|cost: back to 128 and the speed's cost, election re-run."""
+    sim, s = lab
+    _config(s["sw1"], "spanning-tree port-priority 64", iface="FastEthernet0/2")
+    assert _inst(sim, "sw2").root_port_name == "Fa0/2"
+    out = _config(s["sw1"], "no spanning-tree port-priority 64", iface="FastEthernet0/2")
+    assert out[2] == ""
+    assert _inst(sim, "sw2").root_port_name == "Fa0/1"
+
+    _config(s["sw2"], "spanning-tree cost 1", iface="FastEthernet0/2")
+    assert _inst(sim, "sw2").root_port_name == "Fa0/2"
+    _config(s["sw2"], "no span cost", iface="FastEthernet0/2")
+    assert _inst(sim, "sw2").root_port_name == "Fa0/1"
+    assert _inst(sim, "sw2").port_states["Fa0/2"].path_cost == 19
+    for dev in ("sw1", "sw2"):
+        block = s[dev].execute("show running-config").split("interface FastEthernet0/2", 1)[1]
+        assert "spanning-tree" not in block.split("!", 1)[0]
+
+
+def test_no_cost_follows_configured_speed(lab):
+    sim, s = lab
+    _config(s["sw1"], "speed 10", "spanning-tree cost 50", "no spanning-tree cost",
+            iface="FastEthernet0/3")
+    assert _inst(sim, "sw1").port_states["Fa0/3"].path_cost == 100
+
+
+def test_no_per_vlan_port_priority_and_cost(lab):
+    sim, s = lab
+    _config(s["sw1"], "spanning-tree vlan 1 port-priority 32", "spanning-tree vlan 1 cost 9",
+            iface="FastEthernet0/3")
+    block = s["sw1"].execute("show running-config").split("interface FastEthernet0/3", 1)[1]
+    assert "spanning-tree" in block.split("!", 1)[0]
+    _config(s["sw1"], "no spanning-tree vlan 1 port-priority", "no spanning-tree vlan 1 cost 9",
+            iface="FastEthernet0/3")
+    port = _inst(sim, "sw1").port_states["Fa0/3"]
+    assert port.port_id.priority == 128 and port.path_cost == 19 and not port.cost_configured
+    block = s["sw1"].execute("show running-config").split("interface FastEthernet0/3", 1)[1]
+    assert "spanning-tree" not in block.split("!", 1)[0]
+    s["sw1"].execute("configure terminal")
+    s["sw1"].execute("interface FastEthernet0/3")
+    help_text = s["sw1"].execute("no spanning-tree ?")
+    assert "cost" in help_text and "port-priority" in help_text and "vlan" in help_text

@@ -55,6 +55,23 @@ def _stp_iface_vlan_tree() -> "Cmd":
     ])])
 
 
+def _no_stp_iface_value_cmds() -> list["Cmd"]:
+    """``no spanning-tree [vlan <list>] cost|port-priority [value]`` on an interface."""
+    run = lambda s, t: s._cmd_no_stp_port_value(t)  # noqa: E731
+
+    def options() -> list["Cmd"]:
+        return [
+            Cmd("cost", "Change an interface's spanning tree port path cost", children=[
+                Cmd("<1-200000000>", "port path cost", arg=_int_in(1, 200000000), handler=run)],
+                handler=run),
+            Cmd("port-priority", "Change an interface's spanning tree port priority", children=[
+                Cmd("<0-240>", "port priority in increments of 16", arg=_int_in(0, 240), handler=run)],
+                handler=run),
+        ]
+    return [*options(),
+            Cmd("vlan", "VLAN Switch Spanning Tree", children=[_vlan_arg(options())])]
+
+
 class StpCommands:
     """Spanning tree: global and per-interface settings and ``show spanning-tree``. (mixed into ``CLISession``)."""
 
@@ -103,9 +120,12 @@ class StpCommands:
             cost = int(tokens[2])
         except ValueError:
             return f"% Invalid cost: {tokens[2]!r}"
-        for vlan_id in switch.vlans:
-            if self.current_iface:
-                switch.stp.set_port_cost(self.current_iface, vlan_id, cost)
+        try:
+            for vlan_id in switch.vlans:
+                if self.current_iface:
+                    switch.stp.set_port_cost(self.current_iface, vlan_id, cost)
+        except ValueError as exc:
+            return f"% {exc}"
         return ""
 
     def _cmd_stp_port_priority_iface(self, tokens: list[str]) -> str:
@@ -119,10 +139,53 @@ class StpCommands:
             priority = int(tokens[2])
         except ValueError:
             return f"% Invalid priority: {tokens[2]!r}"
-        for vlan_id in switch.vlans:
-            if self.current_iface:
-                switch.stp.set_port_priority(self.current_iface, vlan_id, priority)
+        try:
+            for vlan_id in switch.vlans:
+                if self.current_iface:
+                    switch.stp.set_port_priority(self.current_iface, vlan_id, priority)
+        except ValueError as exc:
+            return f"% {exc}"
         return ""
+
+    def _cmd_no_stp_port_value(self, tokens: list[str]) -> str:
+        """
+        no spanning-tree [vlan <list>] cost|port-priority [value]  (interface)
+
+        Priority goes back to 128 and cost to what the port's speed gives.
+        """
+        # tokens: ['no', 'spanning-tree', ('vlan', '<list>',)? 'cost|port-priority', ...]
+        switch = self._get_switch()
+        if switch is None:
+            return "% spanning-tree commands only on switch devices."
+        iface_name = self.current_iface
+        if not iface_name:
+            return ""
+        if "vlan".startswith(tokens[2].lower()):
+            vlans, sub = _parse_vlan_ids(tokens[3]), tokens[4]
+        else:
+            vlans, sub = list(switch.vlans), tokens[2]
+        stp = switch.stp
+        with stp.deferred_changes():
+            for vlan_id in vlans:
+                if "cost".startswith(sub.lower()):
+                    stp.reset_port_cost(iface_name, vlan_id, self._auto_stp_cost(iface_name))
+                else:
+                    stp.set_port_priority(iface_name, vlan_id, 128)
+        return ""
+
+    def _auto_stp_cost(self, iface_name: str) -> int:
+        """The cost IOS gives a port with no ``spanning-tree cost``: from its speed."""
+        from simulator_core.cli.helpers import _speed_to_stp_cost
+        from simulator_core.l2.etherchannel import bundle_cost
+        from simulator_core.port_types import detect_port_type
+        device = self.simulation.topology.devices.get(self.device_id)
+        iface = device.interfaces.get(iface_name) if device else None
+        if iface is not None and iface_name.lower().startswith("po"):
+            return bundle_cost(iface.speed_kbps // 1000) if iface.speed_kbps else 4
+        kbps = None
+        if iface is not None:
+            kbps = iface.speed_config * 1000 if iface.speed_config else iface.speed_kbps
+        return kbps and _speed_to_stp_cost(kbps) or detect_port_type(iface_name).stp_cost_short
 
     def _cmd_stp_iface_vlan(self, tokens: list[str]) -> str:
         """spanning-tree vlan <list> cost|port-priority <value> (interface)"""
