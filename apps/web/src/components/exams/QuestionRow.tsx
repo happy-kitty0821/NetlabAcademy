@@ -72,9 +72,9 @@ export function QuestionRow({ question: q, userId, domain, selected, open, onSel
               {q.topic && <span className="rounded bg-accent-subtle px-1.5 py-px font-medium text-accent">{q.topic}</span>}
               <span>{KIND_LABEL[q.kind]}</span>
               <DifficultyMark difficulty={q.difficulty} />
-              {(q.exhibit || q.diagram) && (
+              {(q.exhibit || q.diagram || q.capture) && (
                 <span className="inline-flex items-center gap-1">
-                  <ImageIcon size={11} aria-hidden="true" /> {[q.exhibit && "Exhibit", q.diagram && "Diagram"].filter(Boolean).join(" and ")}
+                  <ImageIcon size={11} aria-hidden="true" /> {[q.exhibit && "Exhibit", q.diagram && "Diagram", q.capture && "Packet capture"].filter(Boolean).join(", ")}
                 </span>
               )}
               {q.shared && (

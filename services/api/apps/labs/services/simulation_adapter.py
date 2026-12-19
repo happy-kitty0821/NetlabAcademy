@@ -1887,6 +1887,34 @@ def capture_export(session: SimulationSession, packets: list[dict[str, Any]], ti
     return capture.export_text(rows, title=title)
 
 
+def capture_copy(session: SimulationSession, seqs: list[int]) -> list[dict[str, Any]]:
+    """
+    Packets of the trace with their columns, filter fields and layers, to keep
+    after the lab has stopped (a question's packet capture): numbered from 1,
+    timed from the first.  Packets no longer in the trace are left out.
+    """
+    from simulator_core import capture
+    from simulator_core.events import FrameDropped
+    sim = session.simulation
+    events = _frame_events(sim)
+    out: list[dict[str, Any]] = []
+    first: Optional[float] = None
+    for event in (events[s] for s in seqs if s in events):
+        d = capture.dissect(event.frame)
+        protocol, info = _frame_summary(event.frame)
+        when = sim.capture_time(event) or 0.0
+        first = when if first is None else first
+        row: dict[str, Any] = {
+            "no": len(out) + 1, "time": round(max(0.0, when - first), 6), "where": _where(sim, event),
+            "src": d.src, "dst": d.dst, "protocol": protocol, "length": d.length, "info": info,
+            "fields": d.fields, "layers": d.layers,
+        }
+        if isinstance(event, FrameDropped):
+            row["dropped"] = event.reason
+        out.append(row)
+    return out
+
+
 def get_or_create_cli_session(session: SimulationSession, device_id: str):
     """
     Return the existing CLISession for *device_id* in *session*, or

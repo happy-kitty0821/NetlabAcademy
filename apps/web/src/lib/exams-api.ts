@@ -11,6 +11,7 @@ import type { AssignmentCheck, CheckSuggestions, StarterDevice } from "./assignm
 import type { CoursePerson } from "./courses-api";
 import type { Diagram } from "./diagram";
 import type { LabTopology } from "./lab-api";
+import type { CaptureLayer } from "./simulation-api";
 import type { PaginatedResponse } from "@/types/api";
 
 // ── Question bank ────────────────────────────────────────────────────────────
@@ -76,6 +77,28 @@ export const SUBNET_LABEL: Record<SubnetAsk, string> = {
 
 export interface QuestionLab { id: string; name: string; devices: StarterDevice[] }
 
+/** A saved packet capture: instructors only, as its name may give the answer away. */
+export interface CaptureInfo { id: string; name: string; packets: number }
+
+/** One packet of a saved capture, decoded. */
+export interface KeptPacket {
+  no: number;
+  /** Seconds since the first one. */
+  time: number;
+  /** Device and port it was captured at. */
+  where: string;
+  src: string;
+  dst: string;
+  protocol: string;
+  length: number;
+  info: string;
+  /** Why it was dropped, for a drop. */
+  dropped?: string;
+  /** Wireshark field names and their values, for display filters. */
+  fields: Record<string, (string | number)[]>;
+  layers: CaptureLayer[];
+}
+
 /** What a question asks, with its answers: instructors only. */
 export interface QuestionContent {
   kind: QuestionKind;
@@ -84,6 +107,8 @@ export interface QuestionContent {
   exhibit: string;
   /** A network diagram shown with the question. */
   diagram: Diagram | null;
+  /** Packets shown with the question. */
+  capture: CaptureInfo | null;
   options: AnswerOption[];
   /** Drag and drop: where the items go. */
   targets: { id?: string; text: string }[];
@@ -148,6 +173,8 @@ export type QuestionInput = QuestionContent & QuestionTags & {
   shared: boolean;
   /** Lab questions: take this lab, as it is now, as the starting lab. */
   lab_id?: string | null;
+  /** Show this saved capture with it; null for none. */
+  capture_id?: string | null;
 };
 
 export interface QuestionFilters {
@@ -249,6 +276,33 @@ export function suggestQuestionChecks(start: StartingLab, checks: AssignmentChec
   return apiFetch("/exams/questions/suggest-checks/", {
     method: "POST", body: JSON.stringify({ ...start, checks, solution_id: solutionId }),
   });
+}
+
+// ── Packet captures shown with questions ────────────────────────────────────
+
+/** The most packets a saved capture holds. */
+export const MAX_KEPT_PACKETS = 200;
+
+/** Keep packets of a running lab.  ``missing`` of them had already left its buffer. */
+export function saveCapture(sessionId: string, name: string, seqs: number[]): Promise<CaptureInfo & { missing: number }> {
+  return apiFetch(`/labs/simulations/${sessionId}/capture/save/`, { method: "POST", body: JSON.stringify({ name, seqs }) });
+}
+
+export function listCaptures(): Promise<CaptureInfo[]> {
+  return apiFetch("/exams/captures/");
+}
+
+export function deleteCapture(id: string): Promise<void> {
+  return apiFetch(captureHref(id), { method: "DELETE" });
+}
+
+/** Where a capture's packets are: for instructors, and for the student taking the exam. */
+export const captureHref = (id: string) => `/exams/captures/${id}/`;
+export const attemptCaptureHref = (attemptId: string, item: { position: number; capture: boolean }) =>
+  item.capture ? `/exams/attempts/${attemptId}/items/${item.position}/capture/` : null;
+
+export function getCapture(href: string): Promise<{ packets: KeptPacket[] }> {
+  return apiFetch(href);
 }
 
 export type BulkAction = "publish" | "draft" | "archive" | "share" | "unshare" | "delete";
@@ -526,6 +580,8 @@ export interface AttemptItem {
   prompt: string;
   exhibit: string;
   diagram: Diagram | null;
+  /** It shows packets, at ``attemptCaptureHref``. */
+  capture: boolean;
   /** AI answers: what the assistant was asked. */
   ai_request: string;
   options: { id: string; text: string }[];
@@ -618,6 +674,7 @@ export interface ExamLab {
   prompt: string;
   exhibit: string;
   diagram: Diagram | null;
+  capture: boolean;
   saved_at: string | null;
   topology: LabTopology;
   starter_devices: StarterDevice[];

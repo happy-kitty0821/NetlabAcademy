@@ -9,9 +9,10 @@ import { ArrowLeft, Check, CloudOff, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Markdown } from "@/components/ui/Markdown";
 import { DiagramView } from "@/components/exams/Diagram";
+import { PacketCapture } from "@/components/exams/PacketCapture";
 import { Exhibit } from "@/components/exams/QuestionView";
 import { formatWhen } from "@/lib/assignments-api";
-import type { ExamLab } from "@/lib/exams-api";
+import { attemptCaptureHref, type ExamLab } from "@/lib/exams-api";
 import type { ExamSaving } from "./useExamLab";
 
 export function ExamPanel({ exam, saving, leaving, onBack }: {
@@ -61,6 +62,7 @@ export function ExamPanel({ exam, saving, leaving, onBack }: {
 
       <Markdown>{exam.prompt}</Markdown>
       <DiagramView diagram={exam.diagram} />
+      <PacketCapture from={attemptCaptureHref(exam.attempt_id, exam)} />
       <Exhibit text={exam.exhibit} />
 
       <Button size="sm" data-ripple loading={leaving} onClick={onBack} className="w-full justify-center">

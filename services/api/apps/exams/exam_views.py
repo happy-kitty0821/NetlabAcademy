@@ -190,7 +190,8 @@ class ExamQuestionsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _data(self, exam):
-        rows = exam.exam_questions.select_related("question", "version")
+        rows = exam.exam_questions.select_related(
+            "question", "version__capture").defer("version__capture__packets")
         return Response([exam_question_data(eq) for eq in rows])
 
     def get(self, request, exam_id):
@@ -333,7 +334,8 @@ def _question_stats(exam: Exam, counting_ids: list) -> tuple[list[dict], list[di
     for item in items:
         by_question[item.exam_question_id].append(item)
     rows = []
-    for eq in exam.exam_questions.select_related("question", "version"):
+    for eq in exam.exam_questions.select_related(
+            "question", "version__capture").defer("version__capture__packets"):
         asked = by_question[eq.pk]
         picks, parts = {}, []
         if eq.version.kind == QuestionKind.LAB:

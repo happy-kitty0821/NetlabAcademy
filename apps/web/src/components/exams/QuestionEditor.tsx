@@ -11,7 +11,7 @@ import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { MarkdownField } from "@/components/ui/Markdown";
 import {
-  asStudent, createQuestion, DIFFICULTY_LABEL, KIND_LABEL, updateQuestion,
+  asStudent, captureHref, createQuestion, DIFFICULTY_LABEL, KIND_LABEL, updateQuestion,
   type AnswerOption, type Blueprint, type Question, type QuestionInput, type QuestionKind,
 } from "@/lib/exams-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
@@ -19,6 +19,7 @@ import { DiagramField } from "./Diagram";
 import { LabAnswer } from "./LabAnswer";
 import { AnswerRows, asKind, IconButton, withoutEmptyRows } from "./QuestionAnswers";
 import { LabCard } from "./LabCard";
+import { CaptureField } from "./PacketCapture";
 import { QuestionView } from "./QuestionView";
 
 const MAX_OPTIONS = 10;
@@ -26,11 +27,11 @@ const blank = (): AnswerOption => ({ text: "", correct: false });
 
 function initial(question?: Question): QuestionInput {
   if (question) {
-    const { kind, prompt, exhibit, diagram, options, targets, subnet, ai_request, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared } = question;
-    return { kind, prompt, exhibit, diagram, options, targets, subnet, ai_request, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared };
+    const { kind, prompt, exhibit, diagram, capture, options, targets, subnet, ai_request, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared } = question;
+    return { kind, prompt, exhibit, diagram, capture, options, targets, subnet, ai_request, lab, checks, explanation, shuffle, track, domain, topic, difficulty, status, shared };
   }
   return {
-    kind: "single", prompt: "", exhibit: "", diagram: null, ai_request: "", options: [blank(), blank(), blank(), blank()], targets: [],
+    kind: "single", prompt: "", exhibit: "", diagram: null, capture: null, ai_request: "", options: [blank(), blank(), blank(), blank()], targets: [],
     subnet: null, lab: null, checks: [], explanation: "",
     shuffle: true, track: "ccna-2.0", domain: "", topic: "", difficulty: "medium", status: "draft", shared: false,
   };
@@ -106,7 +107,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
     setBusy(true);
     setErrors({});
     // Empty rows at the end are just unused space in the form.
-    const data = { ...withoutEmptyRows(form), status };
+    const data = { ...withoutEmptyRows(form), capture_id: form.capture?.id ?? null, status };
     // In review, the status isn't the form's to change: the reviewer may have decided by now.
     const change = status === "review" ? { ...data, status: undefined } : data;
     try {
@@ -170,6 +171,7 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
       </label>
 
       <DiagramField diagram={form.diagram} error={errors.diagram} onChange={(diagram) => patch({ diagram })} />
+      <CaptureField capture={form.capture} error={errors.capture_id} onChange={(capture) => patch({ capture })} />
 
       {form.kind === "lab" && (
         <LabAnswer form={form} question={question} errors={errors} patch={patch} onDialog={onDialog} />
@@ -265,7 +267,8 @@ export function QuestionEditor({ question, blueprints, topics, onSaved, onClose 
           <div className="border-t border-line p-4">
             {form.prompt.trim() && (shown.options.length || form.kind === "lab") ? (
               // The numbers of a subnetting problem are only made when a student starts.
-              <QuestionView {...shown} exhibit={form.exhibit} diagram={form.diagram} answer={[]}
+              <QuestionView {...shown} exhibit={form.exhibit} diagram={form.diagram}
+                capture={form.capture && captureHref(form.capture.id)} answer={[]}
                 correct={form.kind === "subnet" ? null : shown.correct} explanation={form.explanation}>
                 {form.kind === "lab" && <LabCard />}
               </QuestionView>

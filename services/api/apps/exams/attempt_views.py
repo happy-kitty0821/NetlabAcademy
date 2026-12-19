@@ -11,6 +11,7 @@ Taking an exam, and looking at an attempt afterwards.
     POST  attempts/<id>/items/<position>/lab/    open a lab question's lab, or start it over
     GET   attempts/<id>/items/<position>/lab/    the student's lab, for the workspace
     PUT   attempts/<id>/items/<position>/lab/    save it, while the question is open
+    GET   attempts/<id>/items/<position>/capture/  the question's packets (``captures``)
     POST  attempts/<id>/next/                    one-way exams: leave the question for good
     POST  attempts/<id>/submit/                  hand it in
     POST  attempts/<id>/left/                    the student left the page
@@ -77,6 +78,8 @@ def _item_data(item, *, reveal: bool, change=None) -> dict:
         "prompt": kinds.fill_in(version.prompt, item.params),
         "exhibit": version.exhibit,
         "diagram": diagrams.for_student(version.diagram),
+        # Whether it shows packets; the page asks for them separately.
+        "capture": version.capture_id is not None,
         "options": [{"id": oid, "text": texts[oid]} for oid in item.option_order],
         "choose": (kinds.parts(version) if version.kind in kinds.PAIR_KINDS
                    else len(version.answer) if version.kind == QuestionKind.MULTIPLE else 1),
@@ -344,6 +347,7 @@ class AttemptLabView(APIView):
             "prompt": version.prompt,
             "exhibit": version.exhibit,
             "diagram": diagrams.for_student(version.diagram),
+            "capture": version.capture_id is not None,
             "saved_at": item.lab.saved_at,
             "topology": item.lab.topology,
             # The devices it started with, so the workspace can warn before one
