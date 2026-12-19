@@ -63,6 +63,7 @@ export function QuestionImport({ onImported, onClose }: {
       <p className="text-xs leading-relaxed text-fg-muted">
         Other types name themselves in the type column. <b>match</b>: write each option as “item =&gt; target”. <b>order</b>:
         list the items in the right order. <b>fill</b>: put the accepted answers under correct, with || between them.
+        Subnetting problems, labs and AI answers to judge can&apos;t be imported; write those with “New question”.
       </p>
       <div className="flex flex-wrap gap-2">
         <input ref={input} type="file" accept=".csv,text/csv" className="sr-only" aria-label="CSV file" tabIndex={-1}

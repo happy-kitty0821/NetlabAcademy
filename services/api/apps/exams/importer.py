@@ -17,7 +17,8 @@ Add many questions to the bank from a CSV file.
     * order: the options are the items, in the right order.
     * fill: ``correct`` has the accepted answers, with || between them.
 
-Subnetting problems are written in the question form.
+Subnetting problems, labs and AI answers to judge don't fit in a row: they
+are written in the question form.
 
 ``run()`` checks every row with the rules the question form uses and says
 what would happen; with ``commit=True`` it then adds the good rows.  Rows
@@ -65,6 +66,9 @@ _KINDS = {
     "order": QuestionKind.ORDER, "ordering": QuestionKind.ORDER, "putinorder": QuestionKind.ORDER,
     "fill": QuestionKind.BLANK, "blank": QuestionKind.BLANK, "fillintheblank": QuestionKind.BLANK,
 }
+
+#: Types the bank has, but a CSV row can't hold.
+_FORM_ONLY = {"subnet", "subnetting", "subnettingproblem", "lab", "aianswer", "judgeanaianswer"}
 
 
 def _key(text: str) -> str:
@@ -132,6 +136,8 @@ def _payload(row: dict) -> tuple[dict | None, str]:
     correct = get("correct")
     options = {x: get(f"option_{x}") for x in LETTERS if get(f"option_{x}")}
     kind = _KINDS.get(_key(get("kind")))
+    if _key(get("kind")) in _FORM_ONLY:
+        return None, "Subnetting problems, labs and AI answers can't be imported: write them with “New question”."
     if get("kind") and kind is None:
         return None, f"Unknown type “{get('kind')}”: use single, multiple, true_false, match, order or fill."
 

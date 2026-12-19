@@ -47,8 +47,8 @@ Use original content or content for which the platform has permission. Do not co
 | Track | Blueprint targeted | Notes |
 | :-- | :-- | :-- |
 | CCNA | 200-301 **v2.0** (first exam day 3 February 2027; v1.1 ends 2 February 2027) | Replaces the v1.1 target this spec was written for. Five domains: Network Infrastructure and Connectivity (25%), Switching and Network Access (25%), IP Routing (20%), Network Services and Security (20%), AI and Network Operations and Management (10%). About 29 topics, many of them "troubleshoot" or "diagnose". |
-| CCNP Enterprise core | ENCOR 350-401 v1.2 | Six domains: Architecture, Virtualization, Infrastructure, Network Assurance, Security, Automation and AI. Wireless was removed from the core exam in v1.2. |
-| CCNP Service Provider core | SPCOR 350-501 (current version) | Architecture, Networking, MPLS and Segment Routing, Services (L2VPN/L3VPN), Transport, QoS, Security, Automation and Assurance. |
+| CCNP Enterprise core | ENCOR 350-401 v1.2 | Six domains: Architecture (15%), Virtualization (10%), Infrastructure (30%), Network Assurance (10%), Security (20%), Automation and Artificial Intelligence (15%). Wireless was removed from the core exam in v1.2. |
+| CCNP Service Provider core | SPCOR 350-501 v1.1 | Five domains: Architecture (15%; includes transport, QoS models and security), Networking (30%), MPLS and Segment Routing (20%), Services (20%; L2VPN, L3VPN, multicast and QoS), Automation and Assurance (15%). |
 | Real-world equivalent | No exam | The same technology at production depth: multi-area / multi-level IGPs, full BGP policy, MPLS VPN services, redundancy, security hardening, monitoring and automation, as an engineer would run them. |
 
 Rules for these targets:

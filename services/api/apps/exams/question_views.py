@@ -120,6 +120,19 @@ class QuestionTopicsView(APIView):
         return Response(list(rows))
 
 
+class QuestionCountsView(APIView):
+    """How many questions of each status match the filters (leaving out a filter by status)."""
+
+    permission_classes = [IsInstructorOrAdmin]
+
+    def get(self, request):
+        params = request.query_params.copy()
+        params.pop("status", None)
+        rows = dict(filtered(visible_questions(request.user), params, request.user)
+                    .order_by().values_list("status").annotate(n=Count("id")))
+        return Response({"all": sum(rows.values()), **{s: rows.get(s, 0) for s in QuestionStatus.values}})
+
+
 class QuestionDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsInstructorOrAdmin]
     serializer_class = QuestionSerializer

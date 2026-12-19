@@ -357,7 +357,8 @@ class BlueprintTests(KindTestCase):
     def test_only_known_weights_and_kept_by_a_copy(self):
         self.exam(publish=False)
         exam = Exam.objects.get()
-        self.call(self.teacher, "patch", f"{exam.pk}/", {"blueprint": "spcor"}, 400)
+        self.call(self.teacher, "patch", f"{exam.pk}/", {"blueprint": "ccna-9.9"}, 400)
+        self.call(self.teacher, "patch", f"{exam.pk}/", {"blueprint": "spcor"})
         self.call(self.teacher, "patch", f"{exam.pk}/", {"blueprint": "ccna-2.0", "one_way": True})
         copy = self.call(self.teacher, "post", f"{exam.pk}/duplicate/", {}, 201)
         self.assertEqual((copy["blueprint"], copy["one_way"]), ("ccna-2.0", True))

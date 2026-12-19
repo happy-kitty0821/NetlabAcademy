@@ -125,6 +125,22 @@ class QuestionTests(ExamTestCase):
         self.assertEqual(self.call(self.teacher, "get", "questions/topics/"),
                          [{"topic": "Addressing", "questions": 1}, {"topic": "OSPF", "questions": 1}])
 
+    def test_counts_per_status_follow_the_other_filters(self):
+        self.question(**single(topic="OSPF"))
+        self.question(**single(topic="OSPF", status="draft"))
+        self.question(**multiple(topic="Addressing", status="archived"))
+        self.question(self.other_teacher, **single(topic="OSPF", status="draft"))     # not theirs to see
+        counts = lambda q="": self.call(self.teacher, "get", f"questions/counts/?{q}")  # noqa: E731
+        self.assertEqual(counts(), {"all": 3, "draft": 1, "review": 0, "published": 1, "archived": 1})
+        self.assertEqual(counts("topic=ospf&status=draft"),
+                         {"all": 2, "draft": 1, "review": 0, "published": 1, "archived": 0})
+        self.call(self.sam, "get", "questions/counts/", expect=403)
+
+    def test_the_blueprints_weigh_100_percent(self):
+        for blueprint in self.call(self.teacher, "get", "blueprints/"):
+            with self.subTest(blueprint=blueprint["id"]):
+                self.assertEqual(sum(d["weight"] for d in blueprint["domains"]), 100)
+
 
 CSV = """question,type,option_a,option_b,option_c,option_d,correct,explanation,topic,difficulty,track,domain
 "Which port does SSH use, by default?",,21,22,23,25,B,"TCP 22, not 23.",SSH,easy,ccna-2.0,4
@@ -180,6 +196,13 @@ class ImportTests(ExamTestCase):
         self.assertEqual([o["text"] for o in stored["DHCP?"].options], ["Discover", "Offer", "Request"])
         self.assertEqual(stored["Command?"].answer[0]["accept"], ["show run | include ip", "sh run | i ip"])
         self.assertEqual([f["type"] for f in stored["Hosts?"].config["fields"].values()], ["number"])
+
+    def test_types_that_need_the_form_say_so(self):
+        text = "question,type,a,b,correct\nWhich network?,subnetting problem,,,\nConfigure OSPF.,lab,,,\nOdd?,riddle,a,b,A\n"
+        subnet, lab, odd = self.upload(text)["rows"]
+        self.assertIn("can't be imported", subnet["error"])
+        self.assertIn("can't be imported", lab["error"])
+        self.assertIn("Unknown type", odd["error"])
 
     def test_semicolons_and_run_together_letters(self):
         text = "Question;Option A;Option B;Option C;Correct\nPick two, please;x;y;z;AC\n"

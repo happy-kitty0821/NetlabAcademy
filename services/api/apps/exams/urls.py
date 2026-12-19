@@ -17,6 +17,7 @@ urlpatterns = [
     path("blueprints/", questions.BlueprintView.as_view(), name="exam-blueprints"),
     path("questions/", questions.QuestionListCreateView.as_view(), name="question-list"),
     path("questions/topics/", questions.QuestionTopicsView.as_view(), name="question-topics"),
+    path("questions/counts/", questions.QuestionCountsView.as_view(), name="question-counts"),
     path("questions/bulk/", questions.QuestionBulkView.as_view(), name="question-bulk"),
     path("questions/import/", questions.QuestionImportView.as_view(), name="question-import"),
     path("questions/lab-devices/<uuid:lab_id>/", questions.QuestionLabDevicesView.as_view(),
