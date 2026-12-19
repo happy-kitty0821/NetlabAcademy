@@ -14,7 +14,7 @@ Taking an exam, and looking at an attempt afterwards.
     GET   attempts/<id>/items/<position>/capture/  the question's packets (``captures``)
     POST  attempts/<id>/next/                    one-way exams: leave the question for good
     POST  attempts/<id>/submit/                  hand it in
-    POST  attempts/<id>/left/                    the student left the page
+    POST  attempts/<id>/left/                    the student left the page, or tried to copy or paste
 
 Correct answers and explanations are only put in a response once the exam's
 feedback setting allows it.  A student only ever reaches their own attempts;
@@ -123,6 +123,11 @@ def _item_data(item, *, reveal: bool, change=None) -> dict:
     return data
 
 
+def _locks(exam) -> dict:
+    """What the pages the exam is taken on have to enforce."""
+    return {"lock_copy": exam.lock_copy, "lock_tabs": exam.lock_tabs, "lock_limit": exam.lock_limit}
+
+
 def attempt_data(request, attempt: ExamAttempt) -> dict:
     exam, now = attempt.exam, timezone.now()
     manager = can_manage(request.user, exam.course)
@@ -135,7 +140,7 @@ def attempt_data(request, attempt: ExamAttempt) -> dict:
             "id": str(exam.pk), "title": exam.title, "course_id": str(exam.course_id),
             "course_name": exam.course.name, "feedback": exam.feedback, "closes_at": exam.closes_at,
             "pass_percent": exam.pass_percent, "partial_credit": exam.partial_credit,
-            "one_way": exam.one_way, "blueprint": exam.blueprint,
+            "one_way": exam.one_way, "blueprint": exam.blueprint, **_locks(exam),
         },
         "student": PersonSerializer(attempt.student).data,
         "is_mine": attempt.student_id == request.user.pk,
@@ -152,6 +157,9 @@ def attempt_data(request, attempt: ExamAttempt) -> dict:
         # The grading history, for instructors, who may also change points.
         "changes": [],
         "can_grade": done and manager,
+        # What the exam's locks counted, for instructors.
+        "warning_log": ([{"what": w["what"], "at": w["at"]} for w in attempt.warning_log]
+                        if done and manager else []),
     }
     if not done:
         if exam.one_way:
@@ -339,6 +347,10 @@ class AttemptLabView(APIView):
             "course_id": str(attempt.exam.course_id),
             "question_count": attempt.items.count(),
             "one_way": attempt.exam.one_way,
+            # Its locks, while it is being taken.
+            "running": attempt.status == AttemptStatus.IN_PROGRESS,
+            **_locks(attempt.exam),
+            "warnings": attempt.warnings,
             "student": PersonSerializer(attempt.student).data,
             "is_mine": attempt.student_id == request.user.pk,
             "editable": editable,
@@ -468,14 +480,44 @@ class AttemptSubmitView(APIView):
         return Response(attempt_data(request, attempt))
 
 
+class LeftInput(serializers.Serializer):
+    what = serializers.ChoiceField(choices=list(engine.LOCKS), default="left")
+    # Made up by the page for each time, so a report sent again counts once.
+    key = serializers.CharField(max_length=40, required=False, default="")
+
+
 class AttemptLeftView(APIView):
+    """
+    The page says the student left it, or tried to copy or paste.  With the
+    exam's locks on, the answer is how many warnings they have, and whether
+    that was the last one and the attempt is handed in.
+
+    Browsers can't be trusted to say so, and can't stop anyone from using
+    another device: the count is a deterrent and a fact for the instructor.
+    """
+
     permission_classes = [IsAuthenticated]
 
     def post(self, request, attempt_id):
-        ExamAttempt.objects.filter(
-            pk=attempt_id, student=request.user, status=AttemptStatus.IN_PROGRESS,
-        ).update(times_left=F("times_left") + 1)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        data = LeftInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        submitted = False
+        with transaction.atomic():
+            attempt = attempts_with_details().select_for_update(of=("self",)).filter(
+                pk=attempt_id, student=request.user).first()
+            if attempt is None:
+                return Response(status=status.HTTP_204_NO_CONTENT)
+            now = timezone.now()
+            # After the deadline there is nothing left to hand in early.
+            if attempt.status == AttemptStatus.IN_PROGRESS and not (attempt.deadline and now >= attempt.deadline):
+                submitted = engine.warn(attempt, now=now, **data.validated_data)
+        if submitted:
+            notices.exam_submitted(attempt)
+        if not engine.has_locks(attempt.exam):
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        # Its labs are graded when the result is opened, which comes right after.
+        return Response({"warnings": attempt.warnings, "limit": attempt.exam.lock_limit,
+                         "submitted": attempt.status == AttemptStatus.SUBMITTED})
 
 
 class RunningConfigsView(APIView):

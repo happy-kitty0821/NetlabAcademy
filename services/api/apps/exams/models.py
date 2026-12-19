@@ -276,6 +276,15 @@ class Exam(models.Model):
     pass_percent = models.PositiveIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(100)])
 
+    # The exam page refuses copying and pasting (``lock_copy``), and minds the
+    # student leaving it for another tab or window (``lock_tabs``).  Each time
+    # is a warning; at ``lock_limit`` warnings the server hands the attempt in.
+    # Empty only warns.
+    lock_copy = models.BooleanField(default=False)
+    lock_tabs = models.BooleanField(default=False)
+    lock_limit = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(20)])
+
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -356,6 +365,11 @@ class ExamAttempt(models.Model):
     # Facts for the instructor, not evidence of anything by themselves.
     times_opened = models.PositiveIntegerField(default=0)
     times_left = models.PositiveIntegerField(default=0)
+    # What the exam's locks counted: how many warnings, when each was given and
+    # what for ([{"what", "at"}]), and whether they ended the attempt.
+    warnings = models.PositiveIntegerField(default=0)
+    warning_log = models.JSONField(default=list, blank=True)
+    locked_out = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["number"]

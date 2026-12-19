@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Edge } from "@xyflow/react";
 import type { DeviceNode } from "@/lib/convertFlowToTopology";
-import { reportLeft, saveExamLab, type ExamLab } from "@/lib/exams-api";
+import { saveExamLab, type ExamLab } from "@/lib/exams-api";
 import { canvasForSaving } from "@/lib/lab-api";
 import { withKeptState } from "@/lib/savedConfigs";
 import { getRunningConfigs, simulationGone, type DeviceKeptState } from "@/lib/simulation-api";
@@ -134,18 +134,13 @@ export function useExamLab({ exam, nodes, edges, sessionId, setNodes }: {
   // Leaving by the browser's Back button or a link still saves.
   useEffect(() => () => { void save(); }, [save]);
 
-  const attemptId = exam?.attempt_id;
+  // (Leaving the page is reported by useExamLock.)
   useEffect(() => {
-    if (!editable || !attemptId) return;
-    const left = () => { if (document.visibilityState === "hidden") reportLeft(attemptId).catch(() => undefined); };
+    if (!editable) return;
     const warn = (e: BeforeUnloadEvent) => { if (state !== "saved") e.preventDefault(); };
-    document.addEventListener("visibilitychange", left);
     window.addEventListener("beforeunload", warn);
-    return () => {
-      document.removeEventListener("visibilitychange", left);
-      window.removeEventListener("beforeunload", warn);
-    };
-  }, [editable, attemptId, state]);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [editable, state]);
 
   return { state, savedAt, closed, save };
 }

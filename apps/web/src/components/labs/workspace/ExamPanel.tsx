@@ -23,7 +23,7 @@ export function ExamPanel({ exam, saving, leaving, onBack }: {
 }) {
   const name = exam.student.full_name || exam.student.email;
   return (
-    <div className="space-y-4 p-4">
+    <div data-exam-question className={"space-y-4 p-4" + (exam.running && exam.lock_copy ? " select-none [&_input]:select-text" : "")}>
       <div>
         <h2 className="text-sm font-semibold text-fg">{exam.exam_title}</h2>
         <p className="text-[11px] text-fg-muted">

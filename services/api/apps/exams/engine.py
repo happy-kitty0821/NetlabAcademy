@@ -342,6 +342,41 @@ def finish(attempt: ExamAttempt, when: datetime, timed_out: bool = False) -> Non
         "status", "submitted_at", "timed_out", "earned", "possible", "percent"])
 
 
+#: What an exam's locks count, and the setting that says whether they do.
+LOCKS = {"left": "lock_tabs", "copy": "lock_copy", "paste": "lock_copy"}
+#: How many warnings are kept with their time; all of them are counted.
+MAX_LOGGED = 100
+
+
+def has_locks(exam: Exam) -> bool:
+    return exam.lock_copy or exam.lock_tabs
+
+
+def warn(attempt: ExamAttempt, what: str, now: datetime, key: str = "") -> bool:
+    """
+    The student left the exam page, or tried to copy or paste.  Counted as a
+    warning if the exam locks that; at the exam's limit the attempt is handed
+    in as it is, and True is returned.  ``attempt`` must be locked and running.
+    A page that got no reply reports again with the same ``key``: counted once.
+    """
+    exam = attempt.exam
+    if key and any(w.get("key") == key for w in attempt.warning_log):
+        return False
+    if what == "left":
+        attempt.times_left += 1
+        attempt.save(update_fields=["times_left"])
+    if not getattr(exam, LOCKS[what]):
+        return False
+    attempt.warnings += 1
+    if len(attempt.warning_log) < MAX_LOGGED:
+        attempt.warning_log.append({"what": what, "at": now.isoformat(), "key": key})
+    attempt.locked_out = exam.lock_limit is not None and attempt.warnings >= exam.lock_limit
+    attempt.save(update_fields=["warnings", "warning_log", "locked_out"])
+    if attempt.locked_out:
+        finish(attempt, now)
+    return attempt.locked_out
+
+
 def close_overdue(attempts, now: datetime | None = None) -> None:
     """Close those of ``attempts`` (a queryset) whose time is up."""
     now = now or timezone.now()

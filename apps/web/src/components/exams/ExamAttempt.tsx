@@ -25,13 +25,14 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   Check, ChevronLeft, ChevronRight, CloudOff, FileQuestion, Flag, ListChecks, LoaderCircle, Network, PencilLine, RotateCcw, Send,
+  ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { formatDue, formatWhen } from "@/lib/assignments-api";
 import {
-  attemptCaptureHref, checkItem, examHref, examLabHref, getAttempt, nextItem, openExamLab, plural, reportLeft, saveItem, scoreTone, submitAttempt, tookText,
-  type Attempt, type AttemptItem,
+  attemptCaptureHref, checkItem, examHref, examLabHref, getAttempt, nextItem, openExamLab, plural, saveItem, scoreTone, submitAttempt, tookText,
+  type Attempt, type AttemptItem, type Violation,
 } from "@/lib/exams-api";
 import { deleteSimulation, examRunningKey, loadRunningSession, storeRunningSession } from "@/lib/simulation-api";
 import { useStoredFlag } from "@/lib/use-stored-flag";
@@ -39,9 +40,11 @@ import { errorText } from "@/lib/users-api";
 import { Countdown } from "./Countdown";
 import { Topics } from "./ExamResults";
 import { ChangeHistory, ChangeNote, PointsDialog } from "./GradeChanges";
+import { hasLocks, LockChip, WarningDialog } from "./ExamLockNotice";
 import { LabCard, LabChecks } from "./LabCard";
 import { AnswerCheck, QuestionMap } from "./QuestionMap";
 import { pickOption, QuestionView } from "./QuestionView";
+import { useExamLock } from "./useExamLock";
 
 const RETRY_MS = 2500;
 const GRADING_MS = 3000;
@@ -184,14 +187,9 @@ function Runner({ attempt, startAt, onAttempt }: {
   // Warn before leaving only if something hasn't been saved.
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (pending.current.size || worker.current) e.preventDefault(); };
-    const left = () => { if (document.visibilityState === "hidden") reportLeft(attempt.id).catch(() => undefined); };
     window.addEventListener("beforeunload", warn);
-    document.addEventListener("visibilitychange", left);
-    return () => {
-      window.removeEventListener("beforeunload", warn);
-      document.removeEventListener("visibilitychange", left);
-    };
-  }, [attempt.id]);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   // ── Handing in
   const submit = useCallback(async () => {
@@ -206,7 +204,8 @@ function Runner({ attempt, startAt, onAttempt }: {
     }
   }, [attempt.id, flush, onAttempt]);
 
-  const timeUp = useCallback(async () => {
+  /** The time ran out, or the server handed it in: show what it has. */
+  const ended = useCallback(async (why: string) => {
     setSubmitting(true);
     for (;;) {
       if (gone.current) return;
@@ -222,11 +221,16 @@ function Runner({ attempt, startAt, onAttempt }: {
         onAttempt(fresh.status === "submitted" ? fresh : await submitAttempt(attempt.id));
         return;
       } catch (err) {
-        setError(`The time is up. ${errorText(err)} Trying again…`);
+        setError(`${why} ${errorText(err)} Trying again…`);
         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       }
     }
   }, [attempt.id, flush, onAttempt]);
+
+  const lock = useExamLock({
+    attemptId: attempt.id, locks: attempt.exam, warnings: attempt.warnings, active: attempt.is_mine && !submitting,
+    save: flush, onSubmitted: () => void ended("Your exam was submitted."),
+  });
 
   /** One-way exams: leave this question for good. */
   async function advance() {
@@ -306,6 +310,7 @@ function Runner({ attempt, startAt, onAttempt }: {
       await flush();
       // Once the answer is checked the lab can only be looked at.
       if (!item.checked) await openExamLab(attempt.id, item.position);
+      lock.allowLeaving();
       router.push(examLabHref(attempt.id, item.position));
     } catch (err) {
       setError(errorText(err));
@@ -424,17 +429,25 @@ function Runner({ attempt, startAt, onAttempt }: {
               {saved}
             </p>
           </div>
-          {attempt.seconds_left !== null && <Countdown key={`${attempt.deadline} ${attempt.seconds_left}`} seconds={attempt.seconds_left} onEnd={timeUp} />}
+          <div className="hidden sm:block"><LockChip locks={attempt.exam} count={lock.count} /></div>
+          {attempt.seconds_left !== null && <Countdown key={`${attempt.deadline} ${attempt.seconds_left}`} seconds={attempt.seconds_left} onEnd={() => void ended("The time is up.")} />}
           {finish && <div className="hidden shrink-0 sm:block">{finish}</div>}
         </div>
-        {finish && <div className="sm:hidden">{finish}</div>}
+        {(finish || hasLocks(attempt.exam)) && (
+          <div className="flex items-center gap-2 sm:hidden">
+            <LockChip locks={attempt.exam} count={lock.count} />
+            {finish && <div className="flex-1">{finish}</div>}
+          </div>
+        )}
         <div className="h-1 w-full overflow-hidden rounded-full bg-overlay" aria-hidden="true">
           <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${oneWay ? (100 * (attempt.position - 1)) / total : (100 * answered) / items.length}%` }} />
         </div>
       </header>
 
       {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+      {lock.warning && <WarningDialog what={lock.warning} count={lock.count} limit={attempt.exam.lock_limit} onClose={lock.dismiss} />}
 
+      <div data-exam-question className={attempt.exam.lock_copy ? NO_SELECT : undefined}>
       {looking ? (
         <AnswerCheck items={items} submitting={submitting} onGo={go} onBack={() => go(current)} onSubmit={() => void askSubmit()} />
       ) : (
@@ -510,10 +523,13 @@ function Runner({ attempt, startAt, onAttempt }: {
         )}
       </div>
       )}
+      </div>
     </div>
   );
 }
 
+/** The questions can't be selected or printed; what the student types can be. */
+const NO_SELECT = "select-none print:hidden [&_input]:select-text [&_textarea]:select-text";
 const KBD = "rounded border border-line bg-surface px-1 text-[10px] text-fg";
 
 function Verdict({ item }: { item: AttemptItem }) {
@@ -523,6 +539,30 @@ function Verdict({ item }: { item: AttemptItem }) {
 }
 
 // ── Review ───────────────────────────────────────────────────────────────────
+
+const WARNED: Record<Violation, string> = {
+  left: "Left the exam", copy: "Tried to copy a question", paste: "Tried to paste text",
+};
+
+/** Instructors: the warnings given during the attempt. */
+function WarningLog({ log }: { log: Attempt["warning_log"] }) {
+  return (
+    <details className="rounded-xl border border-line bg-panel">
+      <summary className="cursor-pointer px-4 py-2.5 text-sm font-semibold text-fg">{plural(log.length, "warning")} from the exam lock</summary>
+      <ol className="divide-y divide-line border-t border-line text-xs">
+        {log.map((w, n) => (
+          <li key={n} className="flex gap-3 px-4 py-2">
+            <span className="w-5 text-right tabular-nums text-fg-subtle">{n + 1}</span>
+            <span className="flex-1 text-fg">{WARNED[w.what]}</span>
+            <span className="tabular-nums text-fg-muted">
+              {new Date(w.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" })}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
 
 type Show = "all" | "wrong" | "flagged";
 const TOPICS_SHOWN = 6;
@@ -582,12 +622,24 @@ function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
           </p>
           <p className="mt-1 text-xs text-fg-muted">
             Submitted {formatWhen(attempt.submitted_at)} · took {tookText(attempt)}{attempt.timed_out && " · the time ran out"}
+            {!attempt.locked_out && attempt.warnings > 0 && ` · ${plural(attempt.warnings, "warning")} from the exam lock`}
           </p>
         </div>
         <Link href={back} data-ripple className="self-start rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg hover:bg-overlay sm:self-center">
           Back to the exam
         </Link>
       </section>
+
+      {attempt.locked_out && (
+        <p className="flex items-start gap-2.5 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-fg">
+          <ShieldAlert size={16} className="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
+          <span>
+            <b className="font-semibold">Submitted by the exam lock.</b> The exam was handed in at warning {attempt.warnings}, with the answers saved by then.
+            {attempt.is_mine && " If you think this was a mistake, talk to your instructor."}
+          </span>
+        </p>
+      )}
+      {attempt.warning_log.length > 0 && <WarningLog log={attempt.warning_log} />}
 
       {!attempt.released && (
         <p className="rounded-lg border border-line bg-panel px-4 py-3 text-sm text-fg-muted">

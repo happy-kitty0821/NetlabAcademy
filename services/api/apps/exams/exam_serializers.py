@@ -28,6 +28,9 @@ def attempt_summary(exam: Exam, attempt) -> dict:
         "deadline": attempt.deadline,
         "submitted_at": attempt.submitted_at,
         "timed_out": attempt.timed_out,
+        # Handed in by the exam's locks, at their last warning.
+        "locked_out": attempt.locked_out,
+        "warnings": attempt.warnings,
         # A lab's checks haven't run yet, so the score isn't known.
         "grading": engine.being_graded(attempt),
         "earned": attempt.earned,
@@ -81,7 +84,8 @@ class ExamSerializer(serializers.ModelSerializer):
             "id", "course_id", "course_name", "title", "instructions", "status", "published_at",
             "opens_at", "closes_at", "time_limit", "max_attempts", "score_policy",
             "draw_count", "blueprint", "one_way", "shuffle_questions", "shuffle_options", "partial_credit", "feedback",
-            "graded", "points", "pass_percent", "created_at", "updated_at",
+            "graded", "points", "pass_percent", "lock_copy", "lock_tabs", "lock_limit",
+            "created_at", "updated_at",
         ]
         read_only_fields = ["id", "published_at", "created_at", "updated_at"]
 
@@ -99,6 +103,8 @@ class ExamSerializer(serializers.ModelSerializer):
         if get("feedback") == Feedback.CLOSE and not get("closes_at"):
             raise serializers.ValidationError(
                 {"closes_at": ["Set when the exam closes, or show answers at another time."]})
+        if not get("lock_copy") and not get("lock_tabs"):
+            data["lock_limit"] = None       # nothing to count
         if exam is not None and exam.attempts.exists():
             changed = [f for f in FIXED_AFTER_START if f in data and data[f] != getattr(exam, f)]
             if changed:

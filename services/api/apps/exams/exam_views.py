@@ -280,7 +280,8 @@ class ExamDuplicateView(APIView):
             raise ValidationError({"detail": ["Restore the course before setting exams."]})
         rows = list(exam.exam_questions.filter(excluded=False))
         same = ("instructions", "time_limit", "max_attempts", "score_policy", "shuffle_questions",
-                "shuffle_options", "partial_credit", "blueprint", "one_way", "graded", "points", "pass_percent")
+                "shuffle_options", "partial_credit", "blueprint", "one_way", "graded", "points", "pass_percent",
+                "lock_copy", "lock_tabs", "lock_limit")
         with transaction.atomic():
             copy = Exam.objects.create(
                 course=course, created_by=request.user,

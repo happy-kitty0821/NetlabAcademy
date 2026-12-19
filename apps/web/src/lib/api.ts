@@ -64,11 +64,11 @@ export async function apiStream(path: string, signal: AbortSignal): Promise<Resp
 }
 
 /**
- * POST a JSON body and read a plain-text answer (a file to download), with
- * the user's token, renewing it once on 401 as apiFetch does.  Throws an
+ * POST a JSON body and get the answer unread (a file to download), with the
+ * user's token, renewing it once on 401 as apiFetch does.  Throws an
  * APIError on non-2xx responses.
  */
-export async function apiPostText(path: string, body: unknown): Promise<string> {
+async function postForFile(path: string, body: unknown): Promise<Response> {
   const send = () => {
     const token = getAccessToken();
     return fetch(`${BASE_URL}${path}`, {
@@ -86,7 +86,15 @@ export async function apiPostText(path: string, body: unknown): Promise<string> 
       error: { code: "unknown", message: response.statusText },
     }))) as APIError;
   }
-  return response.text();
+  return response;
+}
+
+export async function apiPostText(path: string, body: unknown): Promise<string> {
+  return (await postForFile(path, body)).text();
+}
+
+export async function apiPostBlob(path: string, body: unknown): Promise<Blob> {
+  return (await postForFile(path, body)).blob();
 }
 
 /** Dispatched on window when the session cannot be renewed. */

@@ -6,7 +6,7 @@
  * the score, and when correct answers are shown.
  */
 
-import { apiFetch } from "./api";
+import { apiFetch, apiPostBlob } from "./api";
 import type { AssignmentCheck, CheckSuggestions, StarterDevice } from "./assignments-api";
 import type { CoursePerson } from "./courses-api";
 import type { Diagram } from "./diagram";
@@ -311,6 +311,17 @@ export function bulkQuestions(ids: string[], action: BulkAction): Promise<{ upda
   return apiFetch("/exams/questions/bulk/", { method: "POST", body: JSON.stringify({ ids, action }) });
 }
 
+export type DownloadFormat = "pdf" | "xlsx";
+
+/** The chosen questions, or all that match the filters, as a file. */
+export function downloadQuestions(filters: QuestionFilters, ids: string[], format: DownloadFormat, answers: boolean): Promise<Blob> {
+  return apiPostBlob(`/exams/questions/download/?${questionQuery(filters)}`, { format, answers, ids });
+}
+
+export function downloadExamQuestions(examId: string, format: DownloadFormat, answers: boolean): Promise<Blob> {
+  return apiPostBlob(`/exams/${examId}/questions/download/`, { format, answers });
+}
+
 export interface QuestionImportResult {
   committed: boolean;
   counts: { add: number; skip: number; error: number };
@@ -339,6 +350,19 @@ export const FEEDBACK_LABEL: Record<Feedback, string> = {
   score: "Never (score and topics only)",
 };
 
+/** What the pages an exam is taken on refuse or mind (useExamLock). */
+export interface ExamLocks {
+  /** No copying the questions, no pasting text from elsewhere. */
+  lock_copy: boolean;
+  /** Leaving for another tab, window or page is a warning. */
+  lock_tabs: boolean;
+  /** The warning that hands the attempt in; null only warns. */
+  lock_limit: number | null;
+}
+
+/** What a warning is for. */
+export type Violation = "left" | "copy" | "paste";
+
 export interface AttemptSummary {
   id: string;
   number: number;
@@ -348,6 +372,9 @@ export interface AttemptSummary {
   submitted_at: string | null;
   /** The server closed it when the time ran out. */
   timed_out: boolean;
+  /** Handed in by the exam's locks, at their last warning. */
+  locked_out: boolean;
+  warnings: number;
   /** Handed in, but the checks on a lab in it haven't finished: no score yet. */
   grading: boolean;
   earned: number | null;
@@ -374,7 +401,7 @@ export interface MyExam {
   passed: boolean | null;
 }
 
-export interface ExamSettings {
+export interface ExamSettings extends ExamLocks {
   title: string;
   instructions: string;
   opens_at: string | null;
@@ -621,7 +648,7 @@ export interface AttemptItem {
 }
 
 export interface Attempt extends AttemptSummary {
-  exam: {
+  exam: ExamLocks & {
     id: string;
     title: string;
     course_id: string;
@@ -646,6 +673,8 @@ export interface Attempt extends AttemptSummary {
   /** Instructors: they may change points, and every change so far. */
   can_grade: boolean;
   changes: GradeChange[];
+  /** Instructors: when each warning was given, and what for. */
+  warning_log: { what: Violation; at: string }[];
 }
 
 export function startExam(id: string): Promise<{ id: string }> {
@@ -658,7 +687,11 @@ export function getAttempt(id: string, fromLab = false): Promise<Attempt> {
 }
 
 /** The student's lab for a lab question, as the workspace needs it. */
-export interface ExamLab {
+export interface ExamLab extends ExamLocks {
+  /** Warnings so far. */
+  warnings: number;
+  /** The attempt hasn't been handed in. */
+  running: boolean;
   attempt_id: string;
   position: number;
   exam_id: string;
@@ -728,8 +761,19 @@ export function changePoints(attemptId: string, position: number, points: number
   });
 }
 
-export function reportLeft(id: string): Promise<void> {
-  return apiFetch(`/exams/attempts/${id}/left/`, { method: "POST", keepalive: true });
+/**
+ * The student left the page, or tried to copy or paste.  ``key`` is new for
+ * each time: sent again after a lost reply, it counts once.  Nothing comes
+ * back when the exam has no locks.
+ */
+export function reportLeft(id: string, what: Violation, key: string): Promise<{
+  warnings: number;
+  limit: number | null;
+  submitted: boolean;
+} | undefined> {
+  return apiFetch(`/exams/attempts/${id}/left/`, {
+    method: "POST", body: JSON.stringify({ what, key }), keepalive: true,
+  });
 }
 
 // ── Words and links ──────────────────────────────────────────────────────────

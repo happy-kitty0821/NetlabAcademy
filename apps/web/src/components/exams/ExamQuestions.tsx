@@ -7,15 +7,16 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Library, Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Download, Library, Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { DialogFrame } from "@/components/courses/CourseDialogs";
 import { Button } from "@/components/ui/Button";
 import {
-  DIFFICULTY_LABEL, getBlueprints, getExamQuestions, KIND_LABEL, listQuestions, listTopics, plainText, plural, setExamQuestions,
+  DIFFICULTY_LABEL, downloadExamQuestions, getBlueprints, getExamQuestions, KIND_LABEL, listQuestions, listTopics, plainText, plural, setExamQuestions,
   type Blueprint, type Exam, type ExamQuestion, type Question, type QuestionFilters as Filters,
 } from "@/lib/exams-api";
 import { errorText } from "@/lib/users-api";
 import { BankQuestion } from "./BankQuestion";
+import { DownloadQuestions } from "./DownloadQuestions";
 import { QuestionFilters } from "./QuestionFilters";
 
 type Row = { question_id: string; points: number; latest?: boolean };
@@ -26,6 +27,7 @@ export function ExamQuestions({ exam, onChanged }: { exam: Exam; onChanged: () =
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [opened, setOpened] = useState<number | null>(null);
   const locked = Boolean(exam.counts && exam.counts.submitted + exam.counts.in_progress > 0);
 
@@ -80,6 +82,11 @@ export function ExamQuestions({ exam, onChanged }: { exam: Exam; onChanged: () =
             {exam.draw_count ? ` · each student gets ${Math.min(exam.draw_count, questions.length)}` : ""}
           </span>
         </p>
+        {questions.length > 0 && (
+          <Button size="sm" variant="secondary" data-ripple onClick={() => setDownloading(true)}>
+            <Download size={13} aria-hidden="true" /> Download
+          </Button>
+        )}
         {locked ? (
           <span className="inline-flex items-center gap-1.5 text-xs text-fg-muted">
             <Lock size={12} aria-hidden="true" /> Fixed: students have started
@@ -147,6 +154,12 @@ export function ExamQuestions({ exam, onChanged }: { exam: Exam; onChanged: () =
         </ol>
       )}
 
+      {downloading && (
+        <DownloadQuestions count={questions.length} name={exam.title} onClose={() => setDownloading(false)}
+          what={exam.draw_count && exam.draw_count < questions.length
+            ? `Every question of ${exam.title}. Each student gets ${exam.draw_count} of them.` : `Every question of ${exam.title}, in its order.`}
+          download={(format, answers) => downloadExamQuestions(exam.id, format, answers)} />
+      )}
       {adding && (
         <QuestionPicker taken={new Set(rows.map((r) => r.question_id))} onClose={() => setAdding(false)}
           onAdd={async (ids) => {

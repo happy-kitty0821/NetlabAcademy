@@ -18,8 +18,8 @@ import {
 } from "@/lib/exams-api";
 import { errorText, fieldErrors } from "@/lib/users-api";
 
-type Form = Omit<ExamSettings, "time_limit" | "max_attempts" | "draw_count" | "points" | "pass_percent"> &
-  Record<"time_limit" | "max_attempts" | "draw_count" | "points" | "pass_percent", string>;
+type NumberField = "time_limit" | "max_attempts" | "draw_count" | "points" | "pass_percent" | "lock_limit";
+type Form = Omit<ExamSettings, NumberField> & Record<NumberField, string>;
 
 const PRESETS: { label: string; text: string; values: Partial<Form> }[] = [
   { label: "Exam", text: "Timed, one attempt, graded",
@@ -36,7 +36,7 @@ const PRESETS: { label: string; text: string; values: Partial<Form> }[] = [
 ];
 
 /** Errors shown under their own field; any other goes at the bottom. */
-const SHOWN_AT_FIELD = new Set(["title", "opens_at", "closes_at", "time_limit", "max_attempts", "draw_count", "points", "pass_percent"]);
+const SHOWN_AT_FIELD = new Set(["title", "opens_at", "closes_at", "time_limit", "max_attempts", "draw_count", "points", "pass_percent", "lock_limit"]);
 
 const text = (n: number | null | undefined) => (n == null ? "" : String(n));
 
@@ -64,6 +64,9 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
     graded: exam?.graded ?? true,
     points: text(exam?.points ?? 100),
     pass_percent: text(exam?.pass_percent),
+    lock_copy: exam?.lock_copy ?? false,
+    lock_tabs: exam?.lock_tabs ?? false,
+    lock_limit: exam ? text(exam.lock_limit) : "3",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -76,6 +79,7 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
   const chosen = weighted.find((b) => b.id === form.blueprint);
 
   const patch = (changes: Partial<Form>) => setForm((f) => ({ ...f, ...changes }));
+  const locked = form.lock_copy || form.lock_tabs;
   const started = Boolean(exam?.counts && exam.counts.submitted + exam.counts.in_progress > 0);
 
   async function save() {
@@ -92,6 +96,7 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
       draw_count: number(form.draw_count),
       pass_percent: number(form.pass_percent),
       points: number(form.points) ?? 100,
+      lock_limit: locked ? number(form.lock_limit) : null,
     };
     // Fixed once someone has started; sending them back unchanged is pointless.
     if (started) { delete data.draw_count; delete data.partial_credit; delete data.blueprint; delete data.one_way; }
@@ -104,7 +109,7 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
     }
   }
 
-  const numberField = (name: "time_limit" | "max_attempts" | "draw_count" | "points" | "pass_percent",
+  const numberField = (name: NumberField,
     label: string, placeholder: string, max: number, disabled = false) => (
     <label className="flex flex-col gap-1">
       <span className={LABEL}>{label}</span>
@@ -114,7 +119,7 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
       {errors[name] && <span role="alert" className="text-[11px] text-danger">{errors[name]}</span>}
     </label>
   );
-  const check = (name: "shuffle_questions" | "shuffle_options" | "partial_credit" | "graded" | "one_way", label: string, disabled = false) => (
+  const check = (name: "shuffle_questions" | "shuffle_options" | "partial_credit" | "graded" | "one_way" | "lock_copy" | "lock_tabs", label: string, disabled = false) => (
     <label className={"flex items-start gap-2 text-xs " + (disabled ? "text-fg-subtle" : "text-fg")}>
       <input type="checkbox" className="mt-0.5" checked={form[name]} disabled={disabled}
         onChange={(e) => patch({ [name]: e.target.checked })} />
@@ -211,6 +216,22 @@ export function ExamFormDialog({ courseId, exam, onSaved, onClose }: {
         {check("graded", "Count it in the gradebook")}
       </div>
       {form.graded && <div className="sm:w-1/2 sm:pr-1.5">{numberField("points", "Points in the gradebook", "100", 1000)}</div>}
+
+      <fieldset className="space-y-2.5 rounded-lg border border-line p-3">
+        <legend className={LABEL + " px-1"}>Exam lock</legend>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {check("lock_copy", "Block copying the questions and pasting text from elsewhere")}
+          {check("lock_tabs", "Warn students who leave for another tab, window or page")}
+        </div>
+        {locked && (
+          <div className="sm:w-1/2 sm:pr-1.5">{numberField("lock_limit", "Submit the exam at this many warnings", "Never, only warn", 20)}</div>
+        )}
+        <p className="text-[11px] text-fg-muted">
+          {locked
+            ? "Each blocked copy or paste and each time away is one warning. You see them in the results. A browser can't stop someone from using a phone or another computer, so treat warnings as a reason to ask, not as proof."
+            : "Off: you still see how often each student left the page."}
+        </p>
+      </fieldset>
 
       {started && (
         <p className="text-[11px] text-fg-muted">
