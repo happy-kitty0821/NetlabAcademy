@@ -12,8 +12,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  Award, CheckCircle2, ChevronRight, CircleAlert, ClipboardCheck, Clock, Copy, Eye, EyeOff, FileQuestion, Pencil, Play, RotateCcw, Save, Send,
-  SlidersHorizontal, Target, Trash2, Users, type LucideIcon,
+  Award, CalendarClock, CheckCircle2, ChevronRight, CircleAlert, CircleDashed, ClipboardCheck, Clock, Copy, Eye, EyeOff, FileQuestion,
+  ListChecks, Lock, Pencil, Play, RotateCcw, Save, Send, SlidersHorizontal, Target, Trash2, Users, type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -26,6 +26,7 @@ import {
 } from "@/lib/exams-api";
 import { errorText } from "@/lib/users-api";
 import { ExamFormDialog } from "./ExamFormDialog";
+import { hasLocks, lockRules } from "./ExamLockNotice";
 import { ExamQuestions } from "./ExamQuestions";
 import { ExamResults } from "./ExamResults";
 
@@ -109,7 +110,80 @@ function RailFacts({ title, icon: Icon, action, facts }: {
   );
 }
 
+/** The strip of facts under an exam's title. */
+function FactStrip({ children }: { children: React.ReactNode }) {
+  return <dl className="grid grid-cols-2 gap-px border-t border-line bg-line lg:grid-cols-4">{children}</dl>;
+}
+
+function Fact({ icon: Icon, label, value, detail }: { icon: LucideIcon; label: string; value: React.ReactNode; detail?: string }) {
+  return (
+    <div className="flex items-start gap-3 bg-panel px-4 py-3.5 sm:px-5">
+      <Icon size={16} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
+      <div className="min-w-0">
+        <dt className="text-[11px] text-fg-muted">{label}</dt>
+        <dd className="text-sm font-semibold tabular-nums text-fg">
+          {value}
+          {detail && <span className="block text-[11px] font-normal text-fg-muted">{detail}</span>}
+        </dd>
+      </div>
+    </div>
+  );
+}
+
 // ── Managers ─────────────────────────────────────────────────────────────────
+
+/** Where the exam stands for students, in a word, and when that changes. */
+function phaseOf(exam: Exam): { label: string; tone: string; bar: string; text: string } {
+  const now = Date.now();
+  if (exam.status === "draft") {
+    return { label: "Draft", tone: "bg-warn/10 text-warn", bar: "bg-warn", text: "Students can't see it yet." };
+  }
+  if (exam.opens_at && Date.parse(exam.opens_at) > now) {
+    return { label: "Scheduled", tone: "bg-accent-subtle text-accent", bar: "bg-accent", text: `Opens ${formatDue(exam.opens_at)}.` };
+  }
+  if (exam.closes_at && Date.parse(exam.closes_at) <= now) {
+    return { label: "Closed", tone: "bg-overlay text-fg-muted", bar: "bg-fg-subtle", text: `Closed ${formatDue(exam.closes_at)}.` };
+  }
+  return {
+    label: "Open", tone: "bg-ok/10 text-ok", bar: "bg-ok",
+    text: exam.closes_at ? `Students can take it until ${formatDue(exam.closes_at)}.` : "Students can take it. It has no closing date.",
+  };
+}
+
+/** A draft: what is still worth a look before students see it. */
+function ReadyCard({ exam, onSettings }: { exam: Exam; onSettings: () => void }) {
+  const added = exam.bank_count ?? 0;
+  const few = exam.draw_count !== null && added > 0 && exam.draw_count > added;
+  const steps: [boolean, string, string, boolean][] = [
+    [added > 0 && !few, added ? `${plural(added, "question")} added` : "Add questions",
+      few ? `Each student should get ${exam.draw_count}, so add ${exam.draw_count! - added} more.` : added ? "" : "At least one is needed to publish.", false],
+    [exam.time_limit !== null, exam.time_limit ? `${minutesText(exam.time_limit)} to finish` : "No time limit", "", true],
+    [exam.closes_at !== null, exam.closes_at ? `Closes ${formatDue(exam.closes_at)}` : "No closing date", "", true],
+    [hasLocks(exam), hasLocks(exam) ? "Exam lock is on" : "Exam lock is off", hasLocks(exam) ? "" : "Students can copy questions and switch tabs freely.", true],
+  ];
+  return (
+    <section className={CARD + " p-4"} aria-labelledby="ready-title">
+      <h2 id="ready-title" className="flex items-center gap-2 text-sm font-semibold text-fg">
+        <ListChecks size={14} className="text-accent" aria-hidden="true" /> Before you publish
+      </h2>
+      <ul className="mt-3 space-y-2.5">
+        {steps.map(([done, text, hint, setting]) => (
+          <li key={text} className="flex items-start gap-2.5 text-xs">
+            {done ? <CheckCircle2 size={15} className="shrink-0 text-ok" aria-label="Done" />
+              : <CircleDashed size={15} className={"shrink-0 " + (setting ? "text-fg-subtle" : "text-warn")} aria-label={setting ? "Not set" : "To do"} />}
+            <span className="min-w-0 flex-1">
+              <span className="font-medium text-fg">{text}</span>
+              {hint && <span className="block text-[11px] text-fg-muted">{hint}</span>}
+            </span>
+            {setting && !done && (
+              <button type="button" onClick={onSettings} aria-label={`Change: ${text}`} className="font-medium text-accent hover:underline">Set</button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam) => void; reload: () => Promise<void> }) {
   const router = useRouter();
@@ -121,6 +195,8 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const draft = exam.status === "draft";
+  const phase = phaseOf(exam);
+  const locks = hasLocks(exam);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -147,6 +223,7 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
         { label: "Time limit", value: exam.time_limit ? minutesText(exam.time_limit) : "none" },
         { label: "Opens", value: exam.opens_at ? formatDue(exam.opens_at) : "now" },
         { label: "Closes", value: exam.closes_at ? formatDue(exam.closes_at) : "never" },
+        { label: "Exam lock", value: locks ? "on" : "off" },
       ],
     });
     if (ok) await run(async () => onExam(await updateExam(exam.id, { status: "published" })));
@@ -170,21 +247,16 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
   return (
     <>
       <section className={CARD + " overflow-hidden"}>
-        <div className={"h-1 " + (draft ? "bg-warn" : "bg-accent")} aria-hidden="true" />
-        <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start">
+        <div className={"h-1 " + phase.bar} aria-hidden="true" />
+        <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-start">
           <span className="hidden size-12 shrink-0 items-center justify-center rounded-xl bg-accent-subtle text-accent sm:inline-flex">
             <FileQuestion size={22} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
-            <span className={"inline-block rounded-md px-2 py-0.5 text-xs font-medium " +
-              (draft ? "bg-warn/10 text-warn" : "bg-ok/10 text-ok")}>
-              {draft ? "Draft: students can't see it" : "Published"}
-            </span>
-            <h1 className="mt-1.5 text-xl font-semibold text-fg sm:text-2xl">{exam.title}</h1>
-            <p className="mt-1 text-xs text-fg-muted">
-              {plural(exam.question_count, "question")} each
-              {exam.time_limit ? ` · ${minutesText(exam.time_limit)}` : " · no time limit"}
-              {exam.graded ? ` · ${plural(exam.points, "point")}` : " · practice"}
+            <h1 className="text-xl font-semibold text-fg sm:text-2xl">{exam.title}</h1>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
+              <span className={"rounded-md px-2 py-0.5 font-medium " + phase.tone}>{phase.label}</span>
+              {phase.text}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -217,6 +289,15 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
             </Button>
           </div>
         </div>
+        <FactStrip>
+          <Fact icon={FileQuestion} label="Questions each" value={exam.question_count}
+            detail={exam.bank_count && exam.bank_count > exam.question_count ? `drawn from ${exam.bank_count}` : undefined} />
+          <Fact icon={Clock} label="Time limit" value={exam.time_limit ? minutesText(exam.time_limit) : "None"} />
+          <Fact icon={Award} label="Worth" value={exam.graded ? plural(exam.points, "point") : "Practice"}
+            detail={exam.pass_percent ? `${exam.pass_percent}% to pass` : undefined} />
+          <Fact icon={Lock} label="Exam lock" value={locks ? "On" : "Off"}
+            detail={!locks ? undefined : exam.lock_limit === null ? "only warns" : `submits at ${plural(exam.lock_limit, "warning")}`} />
+        </FactStrip>
       </section>
       {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
@@ -250,18 +331,17 @@ function ManagerView({ exam, onExam, reload }: { exam: Exam; onExam: (exam: Exam
       </div>
 
       <aside className="space-y-5 lg:sticky lg:top-4" aria-label="Exam summary">
+        {draft && <ReadyCard exam={exam} onSettings={() => setEditing(true)} />}
         {!draft && counts && <ClassCard counts={counts} />}
         <RailFacts title="Settings" icon={SlidersHorizontal} facts={[
           ["Opens", exam.opens_at ? formatDue(exam.opens_at) : "When published"],
           ["Closes", exam.closes_at ? formatDue(exam.closes_at) : "Never"],
-          ["Time limit", exam.time_limit ? minutesText(exam.time_limit) : "None"],
           ["Attempts", exam.max_attempts ? `${exam.max_attempts}${exam.max_attempts > 1 ? `, ${exam.score_policy} counts` : ""}` : `No limit, ${exam.score_policy} counts`],
-          ["Questions each", exam.question_count],
           ...(exam.blueprint ? [["Mix", "By domain weight"] as [string, string]] : []),
           ["Going back", exam.one_way ? "Not allowed" : "Allowed"],
           ["Answers shown", FEEDBACK_LABEL[exam.feedback]],
-          ["Gradebook", exam.graded ? plural(exam.points, "point") : "Practice, not graded"],
-          ["Pass mark", exam.pass_percent ? `${exam.pass_percent}%` : "None"],
+          ["Copy and paste", exam.lock_copy ? "Blocked" : "Allowed"],
+          ["Leaving the page", exam.lock_tabs ? "Gives a warning" : "Only counted"],
         ]} action={
           <button type="button" data-ripple disabled={busy} onClick={() => setEditing(true)}
             className="rounded-md px-1.5 py-0.5 text-xs font-medium text-accent hover:bg-accent-subtle disabled:opacity-50">
@@ -323,15 +403,14 @@ const WHEN_ANSWERS: Record<Exam["feedback"], string> = {
   score: "You'll see your score and how you did on each topic, but not the correct answers.",
 };
 
-function Fact({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: React.ReactNode }) {
+function Rule({ rule: [Icon, text], warn }: { rule: [LucideIcon, string]; warn?: boolean }) {
   return (
-    <div className="flex items-center gap-2.5 bg-panel px-4 py-3 sm:px-5">
-      <Icon size={16} className="shrink-0 text-accent" aria-hidden="true" />
-      <div className="flex min-w-0 flex-col-reverse">
-        <dt className="text-[11px] text-fg-muted">{label}</dt>
-        <dd className="text-sm font-semibold tabular-nums text-fg">{value}</dd>
-      </div>
-    </div>
+    <li className="flex items-start gap-3">
+      <span className={"inline-flex size-8 shrink-0 items-center justify-center rounded-lg " + (warn ? "bg-warn/10 text-warn" : "bg-accent-subtle text-accent")}>
+        <Icon size={15} aria-hidden="true" />
+      </span>
+      <span className="pt-1.5">{text}</span>
+    </li>
   );
 }
 
@@ -340,6 +419,8 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const locks = hasLocks(exam);
+  const running = mine.attempts.find((a) => a.id === mine.open_attempt_id);
 
   // Turns into "open" (or "closed") by itself while the page is showing.
   useEffect(() => {
@@ -352,12 +433,14 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
   }, [exam.opens_at, mine.closes_at, mine.state, reload]);
 
   async function start() {
-    if (!mine.open_attempt_id && (mine.time_limit || mine.max_attempts)) {
+    if (!mine.open_attempt_id && (mine.time_limit || mine.max_attempts || locks)) {
       const ok = await confirm({
         title: `Start ${exam.title}?`,
-        message: mine.time_limit
+        message: (mine.time_limit
           ? "The clock starts now and keeps running even if you close the page."
-          : "Your answers are saved as you go, so you can close the page and come back.",
+          : exam.lock_tabs ? "Your answers are saved as you go."
+          : "Your answers are saved as you go, so you can close the page and come back.")
+          + (exam.lock_tabs ? " Close what you don't need first: leaving the exam's page gives you a warning." : ""),
         confirmLabel: "Start",
         tone: "accent",
         from: { label: "You", icon: Play },
@@ -367,6 +450,7 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
           ...(exam.one_way ? [{ label: "Going back", value: "Not allowed" }] : []),
           ...(mine.time_limit ? [{ label: "Time", value: minutesText(mine.time_limit) }] : []),
           ...(mine.attempts_left !== null ? [{ label: "Attempts left", value: mine.attempts_left }] : []),
+          ...(locks && exam.lock_limit !== null ? [{ label: "Submits by itself", value: `at ${plural(exam.lock_limit, "warning")}` }] : []),
         ],
       });
       if (!ok) return;
@@ -388,7 +472,7 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
     ...(mine.time_limit ? [[Clock, "When the time runs out, the exam is submitted with the answers you have saved."] as [LucideIcon, string]] : []),
     [ClipboardCheck, WHEN_ANSWERS[exam.feedback]],
     ...(mine.max_attempts !== 1 ? [[Award, `Your ${exam.score_policy} attempt counts.`] as [LucideIcon, string]] : []),
-    [Eye, "Your instructor can see how often you open the exam and switch away from its page."],
+    ...(locks ? [] : [[Eye, "Your instructor can see how often you open the exam and switch away from its page."] as [LucideIcon, string]]),
   ];
   const tone = scoreTone(mine.percent);
   const why = mine.open_attempt_id || mine.can_start ? null
@@ -414,12 +498,12 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
             </p>
           </div>
         </div>
-        <dl className="grid grid-cols-2 gap-px border-t border-line bg-line sm:grid-cols-4">
+        <FactStrip>
           <Fact icon={FileQuestion} label="Questions" value={exam.question_count} />
           <Fact icon={Clock} label="Time limit" value={mine.time_limit ? minutesText(mine.time_limit) : "None"} />
           <Fact icon={RotateCcw} label="Attempts left" value={mine.attempts_left === null ? "No limit" : `${mine.attempts_left} of ${mine.max_attempts}`} />
           <Fact icon={Target} label="To pass" value={exam.pass_percent ? `${exam.pass_percent}%` : "No pass mark"} />
-        </dl>
+        </FactStrip>
       </section>
       {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
@@ -435,6 +519,15 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
                 {mine.passed !== null && (mine.passed ? " · passed" : " · not passed")}
               </p>
             </div>
+          )}
+          {mine.open_attempt_id && (
+            <p className="flex items-start gap-2 rounded-lg border border-accent/25 bg-accent-subtle px-3 py-2.5 text-xs text-fg">
+              <CalendarClock size={14} className="mt-px shrink-0 text-accent" aria-hidden="true" />
+              <span>
+                <b className="font-semibold">In progress.</b>{" "}
+                {running?.deadline ? `The clock is running: it ends ${formatDue(running.deadline)}.` : "Your answers so far are saved."}
+              </span>
+            </p>
           )}
           {(mine.open_attempt_id || mine.can_start) ? (
             <Button data-ripple loading={busy} onClick={() => void start()} className="w-full justify-center">
@@ -457,14 +550,21 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
             <span><b>No going back.</b> You get one question at a time. Once you go on to the next one, you can&apos;t return to it.</span>
           </p>
         )}
-        <ul className={"max-w-4xl space-y-2.5 text-sm text-fg-muted " + (exam.instructions && !exam.one_way ? "border-t border-line pt-3" : "")}>
-          {rules.map(([Icon, text]) => (
-            <li key={text} className="flex items-start gap-2.5">
-              <Icon size={15} className="mt-1 shrink-0 text-accent" aria-hidden="true" /> <span>{text}</span>
-            </li>
-          ))}
+        <ul className={"grid grid-cols-1 gap-x-8 gap-y-3.5 text-sm text-fg-muted xl:grid-cols-2 " + (exam.instructions && !exam.one_way ? "border-t border-line pt-4" : "")}>
+          {rules.map((rule) => <Rule key={rule[1]} rule={rule} />)}
         </ul>
       </section>
+
+      {locks && (
+        <section className={CARD + " overflow-hidden"} aria-labelledby="exam-lock-title">
+          <h2 id="exam-lock-title" className="flex items-center gap-2 border-b border-line bg-warn/5 px-5 py-3 text-sm font-semibold text-fg">
+            <Lock size={14} className="text-warn" aria-hidden="true" /> This exam is locked while you take it
+          </h2>
+          <ul className="space-y-3.5 p-5 text-sm text-fg-muted">
+            {lockRules(exam).map((rule) => <Rule key={rule[1]} rule={rule} warn />)}
+          </ul>
+        </section>
+      )}
 
       {mine.attempts.some((a) => a.status === "submitted") && (
         <section className="rounded-xl border border-line bg-panel" aria-labelledby="attempts-title">
@@ -481,7 +581,7 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
                       )}
                     </p>
                     <p className="text-[11px] text-fg-muted">
-                      {formatWhen(a.submitted_at)} · took {tookText(a)}{a.timed_out && " · time ran out"}
+                      {formatWhen(a.submitted_at)} · took {tookText(a)}{a.timed_out && " · time ran out"}{a.locked_out && " · submitted by the exam lock"}
                     </p>
                   </div>
                   <span className={"text-sm font-semibold tabular-nums " + scoreTone(a.percent).text}>{a.grading ? "Being graded" : `${a.percent}%`}</span>

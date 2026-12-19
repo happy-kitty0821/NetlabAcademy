@@ -30,6 +30,12 @@ psycopg2-binary==2.9.10
 # ── Media / file handling ─────────────────────────────────────────────────────
 pillow==11.1.0
 
+# ── Downloads (questions as PDF and Excel) ────────────────────────────────────
+reportlab==4.4.3
+charset-normalizer==3.5.3
+openpyxl==3.1.5
+et_xmlfile==2.0.0
+
 # ── System usage (admin Live labs: CPU and memory, any OS) ─────────────────────
 psutil==7.2.2
 

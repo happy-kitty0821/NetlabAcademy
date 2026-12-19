@@ -15,16 +15,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, FileQuestion, FileUp, Plus, Trash2, X,
+  CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Download, FileQuestion, FileUp, Plus, Trash2, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useAuth } from "@/lib/auth-context";
 import {
-  bulkQuestions, countQuestions, duplicateQuestion, getBlueprints, getQuestion, listQuestions, listTopics, plural, questionQuery,
+  bulkQuestions, countQuestions, downloadQuestions, duplicateQuestion, getBlueprints, getQuestion, listQuestions, listTopics, plural, questionQuery,
   type Blueprint, type BulkAction, type Question, type QuestionCounts, type QuestionFilters as Filters, type QuestionStatus,
 } from "@/lib/exams-api";
 import { errorText } from "@/lib/users-api";
+import { DownloadQuestions } from "./DownloadQuestions";
 import { QuestionEditor } from "./QuestionEditor";
 import { QuestionFilters } from "./QuestionFilters";
 import { QuestionImport } from "./QuestionImport";
@@ -65,6 +66,7 @@ export function QuestionBank() {
   const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState<Question | "new" | null>(null);
   const [importing, setImporting] = useState(false);
+  const [downloading, setDownloading] = useState<"selected" | "all" | null>(null);
   const [reviewing, setReviewing] = useState<Question | null>(null);
   // How many questions wait for this user's review.
   const [waiting, setWaiting] = useState(0);
@@ -176,9 +178,12 @@ export function QuestionBank() {
           <h1 className="text-xl font-semibold text-fg">Question bank</h1>
           <p className="text-xs text-fg-muted">Write questions here, then use them in any of your courses&apos; exams.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" data-ripple onClick={() => setImporting(true)}>
             <FileUp size={13} aria-hidden="true" /> Import
+          </Button>
+          <Button size="sm" variant="secondary" data-ripple disabled={!total} onClick={() => setDownloading("all")}>
+            <Download size={13} aria-hidden="true" /> Download
           </Button>
           <Button size="sm" data-ripple onClick={() => setEditing("new")}>
             <Plus size={13} aria-hidden="true" /> New question
@@ -240,6 +245,10 @@ export function QuestionBank() {
             </label>
             {selected.size > 0 && (
               <div className="flex flex-wrap gap-1 sm:ml-auto">
+                <button type="button" data-ripple onClick={() => setDownloading("selected")}
+                  className="rounded-md border border-line bg-panel px-2 py-1 font-medium text-fg hover:bg-overlay">
+                  Download
+                </button>
                 {BULK.map(([action, label]) => (
                   <button key={action} type="button" data-ripple disabled={busy} onClick={() => void bulk(action)}
                     className={"rounded-md border border-line bg-panel px-2 py-1 font-medium hover:bg-overlay disabled:opacity-50 " +
@@ -314,6 +323,13 @@ export function QuestionBank() {
       {reviewing && (
         <QuestionReview key={reviewing.id} question={reviewing} onClose={() => setReviewing(null)}
           onDone={(_, text) => { setReviewing(null); setNotice(text); void load(); }} />
+      )}
+      {downloading && (
+        <DownloadQuestions name="question-bank" onClose={() => setDownloading(null)}
+          count={downloading === "selected" ? selected.size : total}
+          what={downloading === "selected" ? "The questions you selected."
+            : filtering ? "Every question the filters show, on all pages." : "Every question you can see in the bank."}
+          download={(format, answers) => downloadQuestions(filters, downloading === "selected" ? [...selected] : [], format, answers)} />
       )}
       {importing && (
         <QuestionImport onClose={() => setImporting(false)}

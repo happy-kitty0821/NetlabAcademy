@@ -39,7 +39,7 @@ import {
   type LabAssignment, type LabFolder,
 } from "@/lib/lab-api";
 import { assignmentHref, submitAssignment } from "@/lib/assignments-api";
-import { attemptHref, getExamLab, type ExamLab } from "@/lib/exams-api";
+import { attemptHref, getExamLab, type ExamLab, type ExamLocks } from "@/lib/exams-api";
 import type {
   LabUpdates, LiveState, PortLiveState, SyslogEntry, TopologyDocument, TraceEvent,
 } from "@/lib/simulation-api";
@@ -56,6 +56,8 @@ import { AssignmentPanel }  from "@/components/labs/workspace/AssignmentPanel";
 import { ExamPanel }        from "@/components/labs/workspace/ExamPanel";
 import { useExamLab }       from "@/components/labs/workspace/useExamLab";
 import { Countdown }        from "@/components/exams/Countdown";
+import { hasLocks, LockChip, WarningDialog } from "@/components/exams/ExamLockNotice";
+import { useExamLock }      from "@/components/exams/useExamLock";
 import { useConfirm, type ConfirmOptions } from "@/components/ui/ConfirmDialog";
 import { FilePlus2, LayoutGrid, Network, Send, Trash2 } from "lucide-react";
 
@@ -147,6 +149,8 @@ function examFromUrl(): { attempt: string; question: number } | null {
   const question = Number(params.get("question"));
   return isLabId(attempt) && Number.isInteger(question) && question > 0 ? { attempt, question } : null;
 }
+
+const NO_LOCKS: ExamLocks = { lock_copy: false, lock_tabs: false, lock_limit: null };
 
 const snapshot = (nodes: DeviceNode[], edges: Edge[]) =>
   JSON.stringify(canvasForSaving(nodes, edges));
@@ -915,6 +919,7 @@ export default function WorkspacePage() {
   const [leaving, setLeaving] = useState(false);
   const { save: saveExam } = examSaving;
   const examClosed = examSaving.closed !== null;
+  const allowLeavingRef = useRef<(allowed?: boolean) => void>(() => {});
   const backToExam = useCallback(async (timeUp = false) => {
     if (!exam) return;
     setLeaving(true);
@@ -926,8 +931,16 @@ export default function WorkspacePage() {
       return;
     }
     await endSession();
+    allowLeavingRef.current();
     router.push(`${attemptHref(exam.course_id, exam.exam_id, exam.attempt_id)}?question=${exam.position}`);
   }, [exam, saveExam, examClosed, endSession, router]);
+
+  const examLock = useExamLock({
+    attemptId: exam?.attempt_id, locks: exam ?? NO_LOCKS, warnings: exam?.warnings ?? 0,
+    active: Boolean(exam?.running && exam.is_mine) && !examClosed,
+    save: saveExam, onSubmitted: () => void backToExam(true),
+  });
+  useEffect(() => { allowLeavingRef.current = examLock.allowLeaving; }, [examLock.allowLeaving]);
 
   // Wipe: stop, reset every device to factory settings (no saved
   // configuration), and clear the lab log and packet trace.
@@ -1089,6 +1102,14 @@ export default function WorkspacePage() {
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-fg-muted">
                 Time left <Countdown seconds={exam.seconds_left} onEnd={() => void backToExam(true)} />
               </div>
+            )}
+            {exam?.running && hasLocks(exam) && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2 text-xs text-fg-muted">
+                Exam lock <LockChip locks={exam} count={examLock.count} />
+              </div>
+            )}
+            {exam && examLock.warning && (
+              <WarningDialog what={examLock.warning} count={examLock.count} limit={exam.lock_limit} onClose={examLock.dismiss} />
             )}
             <div role="tablist" aria-label="Side panel" className="flex shrink-0 border-b border-line text-xs font-medium">
               {(["assignment", "inspector"] as const).map((t) => (

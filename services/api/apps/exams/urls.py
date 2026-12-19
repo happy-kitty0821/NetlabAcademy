@@ -7,7 +7,7 @@ The question bank, exams and attempts, mounted at /api/v1/exams/.
 from django.urls import path
 
 from . import attempt_views as attempts
-from . import captures
+from . import captures, downloads
 from . import exam_views as exams
 from . import grade_views as grades
 from . import question_views as questions
@@ -27,6 +27,7 @@ urlpatterns = [
          name="question-clean-checks"),
     path("questions/suggest-checks/", questions.QuestionSuggestChecksView.as_view(),
          name="question-suggest-checks"),
+    path("questions/download/", downloads.BankDownloadView.as_view(), name="question-download"),
     path("questions/reviewers/", reviews.ReviewersView.as_view(), name="question-reviewers"),
     path("questions/<uuid:question_id>/review/", reviews.QuestionReviewView.as_view(),
          name="question-review"),
@@ -59,6 +60,8 @@ urlpatterns = [
     path("<uuid:exam_id>/questions/", exams.ExamQuestionsView.as_view(), name="exam-questions"),
     path("<uuid:exam_id>/questions/<int:item_id>/exclude/", exams.ExamQuestionExcludeView.as_view(),
          name="exam-question-exclude"),
+    path("<uuid:exam_id>/questions/download/", downloads.ExamDownloadView.as_view(),
+         name="exam-questions-download"),
     path("<uuid:exam_id>/duplicate/", exams.ExamDuplicateView.as_view(), name="exam-duplicate"),
     path("<uuid:exam_id>/results/", exams.ExamResultsView.as_view(), name="exam-results"),
     path("<uuid:exam_id>/allowances/<uuid:student_id>/", exams.ExamAllowanceView.as_view(),

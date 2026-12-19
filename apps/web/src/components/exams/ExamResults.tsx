@@ -253,6 +253,8 @@ function StudentRow({ exam, row: r, onAllow }: { exam: Exam; row: StudentResult;
               {t.submitted_at && <span>{formatWhen(t.submitted_at)}, took {tookText(t)}</span>}
               {t.changed && <span className="text-warn">points changed by hand</span>}
               {t.timed_out && <span>time ran out</span>}
+              {t.locked_out ? <span className="font-medium text-danger">submitted by the exam lock after {plural(t.warnings, "warning")}</span>
+                : t.warnings > 0 && <span className="font-medium text-warn">{plural(t.warnings, "warning")}</span>}
               {t.times_left > 0 && <span title="How often the student switched to another tab or window">left the page {t.times_left}×</span>}
               {t.times_opened > 1 && <span title="Includes reloading the page">opened {t.times_opened}×</span>}
             </li>
