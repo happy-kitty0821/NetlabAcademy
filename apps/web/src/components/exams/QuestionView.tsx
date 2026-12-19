@@ -24,6 +24,13 @@ import { TypedFields } from "./TypedFields";
 const LETTERS = "ABCDEFGHIJ";
 const NUMBER_WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 
+/** The answer after picking an option: clicked, or by its number on the keyboard. */
+export function pickOption(kind: QuestionKind, choose: number, answer: string[], id: string): string[] {
+  if (kind !== "multiple") return [id];
+  if (answer.includes(id)) return answer.filter((a) => a !== id);
+  return answer.length < choose ? [...answer, id] : answer;
+}
+
 export function Exhibit({ text }: { text: string }) {
   if (!text) return null;
   return (
@@ -75,10 +82,7 @@ export function QuestionView({
   const judging = kind === "ai_answer";
 
   function pick(id: string) {
-    if (!onChange) return;
-    if (!multiple) onChange([id]);
-    else if (answer.includes(id)) onChange(answer.filter((a) => a !== id));
-    else if (!full) onChange([...answer, id]);
+    onChange?.(pickOption(kind, choose, answer, id));
   }
 
   return (
@@ -110,6 +114,11 @@ export function QuestionView({
       {!placing && !typing && !judging && kind !== "lab" && <fieldset className="space-y-2" disabled={disabled || !onChange}>
         <legend className="mb-2 text-xs font-medium text-fg-muted">
           {multiple ? `Choose ${NUMBER_WORDS[choose] ?? choose}.` : kind === "true_false" ? "True or false?" : "Choose one."}
+          {multiple && onChange && !correct && answer.length > 0 && (
+            <span className="ml-1 font-normal tabular-nums" aria-live="polite">
+              {answer.length} of {choose} chosen{full && options.length > choose ? ". To change one, click it again first." : "."}
+            </span>
+          )}
         </legend>
         {options.map((o, i) => {
           const chosen = answer.includes(o.id);

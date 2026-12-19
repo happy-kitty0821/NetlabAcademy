@@ -7,8 +7,9 @@ A question stores the blueprint's id and the domain's id ("ccna-2.0" and
 "3").  When Cisco revises a blueprint, add a new entry with a new id and
 leave the old one alone: questions and past results refer to it.
 
-The domains and weights come from PROJECT_SPEC.md section 1.3.  ``weight`` is
-None where the spec doesn't record one.
+The domains and weights are the ones in Cisco's exam topics documents (see
+PROJECT_SPEC.md section 1.3).  ``weight`` is a percentage, or None for a
+blueprint whose weights aren't known; an exam can't be drawn by those.
 """
 
 from __future__ import annotations
@@ -29,23 +30,23 @@ BLUEPRINTS: list[dict] = [
         "id": "encor-1.2",
         "name": "CCNP ENCOR 350-401 v1.2",
         "domains": [
-            {"id": "1", "name": "Architecture", "weight": None},
-            {"id": "2", "name": "Virtualization", "weight": None},
-            {"id": "3", "name": "Infrastructure", "weight": None},
-            {"id": "4", "name": "Network Assurance", "weight": None},
-            {"id": "5", "name": "Security", "weight": None},
-            {"id": "6", "name": "Automation and AI", "weight": None},
+            {"id": "1", "name": "Architecture", "weight": 15},
+            {"id": "2", "name": "Virtualization", "weight": 10},
+            {"id": "3", "name": "Infrastructure", "weight": 30},
+            {"id": "4", "name": "Network Assurance", "weight": 10},
+            {"id": "5", "name": "Security", "weight": 20},
+            {"id": "6", "name": "Automation and Artificial Intelligence", "weight": 15},
         ],
     },
     {
         "id": "spcor",
-        "name": "CCNP SPCOR 350-501",
+        "name": "CCNP SPCOR 350-501 v1.1",
         "domains": [
-            {"id": "1", "name": "Architecture", "weight": None},
-            {"id": "2", "name": "Networking", "weight": None},
-            {"id": "3", "name": "MPLS and Segment Routing", "weight": None},
-            {"id": "4", "name": "Services", "weight": None},
-            {"id": "5", "name": "Automation and Assurance", "weight": None},
+            {"id": "1", "name": "Architecture", "weight": 15},
+            {"id": "2", "name": "Networking", "weight": 30},
+            {"id": "3", "name": "MPLS and Segment Routing", "weight": 20},
+            {"id": "4", "name": "Services", "weight": 20},
+            {"id": "5", "name": "Automation and Assurance", "weight": 15},
         ],
     },
 ]

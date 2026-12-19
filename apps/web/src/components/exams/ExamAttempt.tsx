@@ -10,6 +10,9 @@
  * the page asks the server again (the instructor may have given more time)
  * before it submits.
  *
+ * Submitting goes through a list of every question, so a blank or flagged
+ * one is seen in time.
+ *
  * In a one-way exam the server only ever sends the question the student is
  * at; going on to the next one is final.
  *
@@ -21,7 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  Check, ChevronLeft, ChevronRight, CloudOff, FileQuestion, Flag, LoaderCircle, Network, PencilLine, RotateCcw, Send,
+  Check, ChevronLeft, ChevronRight, CloudOff, FileQuestion, Flag, ListChecks, LoaderCircle, Network, PencilLine, RotateCcw, Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -31,12 +34,14 @@ import {
   type Attempt, type AttemptItem,
 } from "@/lib/exams-api";
 import { deleteSimulation, examRunningKey, loadRunningSession, storeRunningSession } from "@/lib/simulation-api";
+import { useStoredFlag } from "@/lib/use-stored-flag";
 import { errorText } from "@/lib/users-api";
 import { Countdown } from "./Countdown";
 import { Topics } from "./ExamResults";
 import { ChangeHistory, ChangeNote, PointsDialog } from "./GradeChanges";
 import { LabCard, LabChecks } from "./LabCard";
-import { QuestionView } from "./QuestionView";
+import { AnswerCheck, QuestionMap } from "./QuestionMap";
+import { pickOption, QuestionView } from "./QuestionView";
 
 const RETRY_MS = 2500;
 const GRADING_MS = 3000;
@@ -119,6 +124,9 @@ function Runner({ attempt, startAt, onAttempt }: {
   const oneWay = attempt.exam.one_way;
   const total = attempt.question_count;
   const [error, setError] = useState<string | null>(null);
+  // Looking over every answer, before submitting.
+  const [looking, setLooking] = useState(false);
+  const [keys, setKeys] = useStoredFlag("netlab_exam_keys", true);
   const questionRef = useRef<HTMLDivElement>(null);
 
   // ── Saving: what still has to reach the server, newest change per question.
@@ -348,7 +356,16 @@ function Runner({ attempt, startAt, onAttempt }: {
     }
   }
 
+  function look() {
+    setLooking(true);
+    requestAnimationFrame(() => {
+      document.getElementById("main-content")?.scrollTo({ top: 0 });
+      document.getElementById("answer-check-title")?.focus({ preventScroll: true });
+    });
+  }
+
   function go(index: number) {
+    setLooking(false);
     setCurrent(index);
     // Screen readers start at the new question; everyone sees its top.
     requestAnimationFrame(() => {
@@ -359,25 +376,58 @@ function Runner({ attempt, startAt, onAttempt }: {
 
   const item = items[current];
   const answered = items.filter((i) => i.answer.length).length;
+  const locked = submitting || checking || moving || item.checked;
+
+  // 1 to 9 pick an option, N and P turn the page, F flags.
+  useEffect(() => {
+    if (!keys || oneWay || looking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || submitting) return;
+      if (e.target instanceof Element && e.target.closest("textarea, select, [contenteditable=true], input:not([type=radio]):not([type=checkbox])")) return;
+      if (document.querySelector("[role=dialog], [role=alertdialog]")) return;
+      const key = e.key.toLowerCase();
+      const option = ["single", "multiple", "true_false"].includes(item.kind) && !locked ? item.options[Number(key) - 1] : undefined;
+      if (option) change(item.position, { answer: pickOption(item.kind, item.choose, item.answer, option.id) });
+      else if (key === "n" && current < items.length - 1) go(current + 1);
+      else if (key === "p" && current > 0) go(current - 1);
+      else if (key === "f") change(item.position, { flagged: !item.flagged });
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const saved = saving === "offline" ? (
+    <span className="inline-flex items-center gap-1 font-medium text-danger"><CloudOff size={11} aria-hidden="true" /> Not saved, trying again</span>
+  ) : saving === "saving" ? (
+    <span className="inline-flex items-center gap-1"><LoaderCircle size={11} className="animate-spin" aria-hidden="true" /> Saving</span>
+  ) : <span className="inline-flex items-center gap-1 text-ok"><Check size={11} aria-hidden="true" /> Saved</span>;
+  const finish = oneWay ? (
+    <Button size="sm" variant="secondary" data-ripple loading={submitting} className="w-full" onClick={() => void askSubmit()}>
+      <Send size={13} aria-hidden="true" /> End exam
+    </Button>
+  ) : !looking && (
+    <Button size="sm" data-ripple loading={submitting} className="w-full" onClick={look}>
+      <ListChecks size={13} aria-hidden="true" /> Review and submit
+    </Button>
+  );
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
-      <header className="sticky -top-6 z-20 -mx-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-panel px-4 py-3 shadow-sm">
-        <div className="min-w-0 flex-1 basis-40">
-          <h1 className="truncate text-sm font-semibold text-fg">{attempt.exam.title}</h1>
-          <p className="flex items-center gap-2 text-[11px] text-fg-muted" aria-live="polite">
-            <span className="tabular-nums">{oneWay ? `Question ${attempt.position} of ${total}` : `${answered} of ${items.length} answered`}</span>
-            {saving === "offline" ? (
-              <span className="inline-flex items-center gap-1 font-medium text-danger"><CloudOff size={11} aria-hidden="true" /> Not saved, trying again</span>
-            ) : saving === "saving" ? (
-              <span className="inline-flex items-center gap-1"><LoaderCircle size={11} className="animate-spin" aria-hidden="true" /> Saving</span>
-            ) : <span className="inline-flex items-center gap-1 text-ok"><Check size={11} aria-hidden="true" /> Saved</span>}
-          </p>
+    <div className="mx-auto max-w-6xl space-y-4">
+      <header className="sticky -top-6 z-20 space-y-2 rounded-xl border border-line bg-panel px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-sm font-semibold text-fg">{attempt.exam.title}</h1>
+            <p className="flex flex-wrap items-center gap-x-2 text-[11px] text-fg-muted" aria-live="polite">
+              <span className="tabular-nums">{oneWay ? `Question ${attempt.position} of ${total}` : `${answered} of ${items.length} answered`}</span>
+              {saved}
+            </p>
+          </div>
+          {attempt.seconds_left !== null && <Countdown key={`${attempt.deadline} ${attempt.seconds_left}`} seconds={attempt.seconds_left} onEnd={timeUp} />}
+          {finish && <div className="hidden shrink-0 sm:block">{finish}</div>}
         </div>
-        {attempt.seconds_left !== null && <Countdown key={`${attempt.deadline} ${attempt.seconds_left}`} seconds={attempt.seconds_left} onEnd={timeUp} />}
-        <Button size="sm" data-ripple loading={submitting} onClick={() => void askSubmit()}>
-          <Send size={13} aria-hidden="true" /> {oneWay ? "End exam" : "Submit"}
-        </Button>
+        {finish && <div className="sm:hidden">{finish}</div>}
         <div className="h-1 w-full overflow-hidden rounded-full bg-overlay" aria-hidden="true">
           <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${oneWay ? (100 * (attempt.position - 1)) / total : (100 * answered) / items.length}%` }} />
         </div>
@@ -385,9 +435,12 @@ function Runner({ attempt, startAt, onAttempt }: {
 
       {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
-      <div className={"grid grid-cols-1 items-start gap-4 " + (oneWay ? "" : "lg:grid-cols-[minmax(0,1fr)_15rem]")}>
+      {looking ? (
+        <AnswerCheck items={items} submitting={submitting} onGo={go} onBack={() => go(current)} onSubmit={() => void askSubmit()} />
+      ) : (
+      <div className={"grid grid-cols-1 items-start gap-4 " + (oneWay ? "" : "lg:grid-cols-[minmax(0,1fr)_16rem]")}>
         <section className="rounded-xl border border-line bg-panel">
-          <div ref={questionRef} tabIndex={-1} className="scroll-mt-24 p-5 outline-none" aria-label={`Question ${oneWay ? attempt.position : current + 1} of ${total}`}>
+          <div ref={questionRef} tabIndex={-1} className="scroll-mt-28 p-5 outline-none!" aria-label={`Question ${oneWay ? attempt.position : current + 1} of ${total}`}>
             <div className="mb-4 flex items-center gap-3">
               <h2 className="flex-1 text-xs font-semibold uppercase tracking-wide text-fg-muted">
                 Question {oneWay ? attempt.position : current + 1} of {total}
@@ -404,7 +457,7 @@ function Runner({ attempt, startAt, onAttempt }: {
               diagram={item.diagram} aiRequest={item.ai_request} notes={item.result?.notes}
               choose={item.choose} targets={item.targets} many={item.many} fields={item.fields} answer={item.answer}
               correct={item.result?.correct} right={item.result?.right} explanation={item.result?.explanation}
-              disabled={submitting || checking || moving || item.checked}
+              disabled={locked}
               onChange={item.checked ? undefined : (answer) => change(item.position, { answer })}>
               {item.lab && (
                 <LabCard opened={item.lab.opened} savedAt={item.lab.saved_at} done={item.checked} busy={opening}
@@ -414,7 +467,7 @@ function Runner({ attempt, startAt, onAttempt }: {
             </QuestionView>
             {item.result && <Verdict item={item} />}
           </div>
-          <div className="flex items-center gap-2 border-t border-line px-5 py-3">
+          <div className="sticky -bottom-6 z-10 flex items-center gap-2 rounded-b-xl border-t border-line bg-panel px-5 py-3">
             {!oneWay && <Button size="sm" variant="secondary" data-ripple disabled={current === 0} onClick={() => go(current - 1)}>
               <ChevronLeft size={13} aria-hidden="true" /> Previous
             </Button>}
@@ -434,15 +487,34 @@ function Runner({ attempt, startAt, onAttempt }: {
             ) : current < items.length - 1 ? (
               <Button size="sm" data-ripple onClick={() => go(current + 1)}>Next <ChevronRight size={13} aria-hidden="true" /></Button>
             ) : (
-              <Button size="sm" data-ripple loading={submitting} onClick={() => void askSubmit()}>Submit</Button>
+              <Button size="sm" data-ripple loading={submitting} onClick={look}>Review and submit</Button>
             )}
           </div>
         </section>
-        {!oneWay && <Navigator items={items} current={current} onGo={go} />}
+        {!oneWay && (
+          // On a phone "Review and submit" has the same list, always within reach.
+          <div className="hidden lg:sticky lg:top-20 lg:block">
+            <QuestionMap items={items} current={current} onGo={go}>
+              <label className="mt-3 flex items-start gap-2 border-t border-line pt-3 text-[11px] text-fg-muted">
+                <input type="checkbox" className="mt-0.5" checked={keys} onChange={(e) => setKeys(e.target.checked)} />
+                <span>
+                  Keyboard keys
+                  <span className="mt-1 block leading-relaxed">
+                    <kbd className={KBD}>1</kbd>–<kbd className={KBD}>9</kbd> choose, <kbd className={KBD}>N</kbd> next,{" "}
+                    <kbd className={KBD}>P</kbd> previous, <kbd className={KBD}>F</kbd> flag
+                  </span>
+                </span>
+              </label>
+            </QuestionMap>
+          </div>
+        )}
       </div>
+      )}
     </div>
   );
 }
+
+const KBD = "rounded border border-line bg-surface px-1 text-[10px] text-fg";
 
 function Verdict({ item }: { item: AttemptItem }) {
   const credit = item.result?.credit ?? 0;
@@ -450,48 +522,16 @@ function Verdict({ item }: { item: AttemptItem }) {
   return <p role="status" className={"mt-3 text-sm font-semibold " + tone}>{text}</p>;
 }
 
-function Navigator({ items, current, onGo }: { items: AttemptItem[]; current: number; onGo: (index: number) => void }) {
-  return (
-    <nav aria-label="Questions" className="rounded-xl border border-line bg-panel p-4 lg:sticky lg:top-20">
-      <ol className="grid grid-cols-[repeat(auto-fill,minmax(2.25rem,1fr))] gap-1.5">
-        {items.map((i, n) => {
-          const done = i.answer.length >= i.choose;
-          const part = !done && i.answer.length > 0;
-          const state = i.result ? ((i.result.credit ?? 0) === 1 ? "right" : "not right") : done ? "answered" : part ? "partly answered" : "not answered";
-          return (
-            <li key={i.position}>
-              <button type="button" onClick={() => onGo(n)} aria-current={n === current ? "step" : undefined} data-ripple
-                aria-label={`Question ${n + 1}, ${state}${i.flagged ? ", flagged" : ""}`}
-                className={"relative h-9 w-full rounded-md border text-xs font-medium tabular-nums " +
-                  (i.result
-                    ? (i.result.credit ?? 0) === 1 ? "border-ok/40 bg-ok/10 text-ok" : "border-danger/40 bg-danger/10 text-danger"
-                    : done ? "border-accent/40 bg-accent-subtle text-accent"
-                    : part ? "border-dashed border-accent text-accent" : "border-line text-fg-muted hover:bg-overlay") +
-                  (n === current ? " ring-2 ring-accent ring-offset-1" : "")}>
-                {n + 1}
-                {i.flagged && <Flag size={10} className="absolute right-0.5 top-0.5 fill-warn text-warn" aria-hidden="true" />}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-      <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-fg-muted" aria-hidden="true">
-        <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-sm border border-accent/40 bg-accent-subtle" /> Answered</span>
-        <span className="inline-flex items-center gap-1"><span className="size-2.5 rounded-sm border border-line" /> Not yet</span>
-        <span className="inline-flex items-center gap-1"><Flag size={10} className="fill-warn text-warn" /> Flagged</span>
-      </p>
-    </nav>
-  );
-}
-
 // ── Review ───────────────────────────────────────────────────────────────────
 
 type Show = "all" | "wrong" | "flagged";
+const TOPICS_SHOWN = 6;
 
 function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt: Attempt) => void }) {
   const { exam, items } = attempt;
   const router = useRouter();
   const [show, setShow] = useState<Show>("all");
+  const [allTopics, setAllTopics] = useState(false);
   // Instructors: the question whose points are being changed.
   const [changing, setChanging] = useState<AttemptItem | null>(null);
   const tone = scoreTone(attempt.percent);
@@ -501,12 +541,22 @@ function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
     flagged: items.filter((i) => i.flagged),
   }), [items]);
   const back = examHref(exam.course_id, exam.id);
+
+  function jump(index: number) {
+    const item = items[index];
+    if (!groups[show].includes(item)) setShow("all");
+    requestAnimationFrame(() => {
+      const card = document.getElementById(`question-${item.position}`);
+      card?.focus({ preventScroll: true });
+      card?.scrollIntoView({ block: "start" });
+    });
+  }
   // After handing in, the page may still be scrolled down to the last question.
   const topRef = useRef<HTMLDivElement>(null);
   useEffect(() => { topRef.current?.scrollIntoView({ block: "start" }); }, []);
 
   return (
-    <div ref={topRef} className="mx-auto max-w-4xl scroll-mt-6 space-y-5">
+    <div ref={topRef} className="mx-auto max-w-6xl scroll-mt-6 space-y-5">
       <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-fg-muted">
         <Link href={`/courses/${exam.course_id}`} className="truncate hover:text-fg">{exam.course_name}</Link>
         <ChevronRight size={12} className="shrink-0 text-fg-subtle" aria-hidden="true" />
@@ -547,6 +597,7 @@ function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
         </p>
       )}
 
+      <div className={"grid grid-cols-1 items-start gap-5 " + (attempt.domains.length && attempt.topics.length ? "md:grid-cols-2" : "")}>
       {attempt.domains.length > 0 && (
         <section className="rounded-xl border border-line bg-panel p-4" aria-labelledby="domains-title">
           <h2 id="domains-title" className="mb-3 text-sm font-semibold text-fg">Score by domain</h2>
@@ -557,14 +608,22 @@ function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
       {attempt.topics.length > 0 && (
         <section className="rounded-xl border border-line bg-panel p-4" aria-labelledby="topics-title">
           <h2 id="topics-title" className="mb-3 text-sm font-semibold text-fg">Topics, weakest first</h2>
-          <Topics topics={attempt.topics} />
+          <Topics topics={allTopics ? attempt.topics : attempt.topics.slice(0, TOPICS_SHOWN)} />
+          {attempt.topics.length > TOPICS_SHOWN && (
+            <button type="button" aria-expanded={allTopics} onClick={() => setAllTopics(!allTopics)} className="mt-3 text-xs font-medium text-accent hover:underline">
+              {allTopics ? "Show only the weakest" : `Show all ${attempt.topics.length} topics`}
+            </button>
+          )}
         </section>
       )}
+      </div>
 
       <ChangeHistory changes={attempt.changes} />
 
       {attempt.released && (
-        <>
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
+          <div className="lg:sticky lg:top-0 lg:order-last"><QuestionMap items={items} onGo={jump} /></div>
+          <div className="min-w-0 space-y-4">
           <div role="group" aria-label="Which questions" className="inline-flex rounded-lg border border-line bg-overlay p-0.5">
             {([["all", "All"], ["wrong", "To review"], ["flagged", "Flagged"]] as const).map(([id, label]) => (
               <button key={id} type="button" aria-pressed={show === id} onClick={() => setShow(id)}
@@ -588,7 +647,7 @@ function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
                 : i.answer.length ? ["Wrong", "border-danger/25 bg-danger/10 text-danger"]
                 : ["Not answered", "border-danger/25 bg-danger/10 text-danger"];
               return (
-                <li key={i.position} className="rounded-xl border border-line bg-panel p-5">
+                <li key={i.position} id={`question-${i.position}`} tabIndex={-1} className="scroll-mt-4 rounded-xl border border-line bg-panel p-5 outline-none!">
                   <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-fg-muted">
                     <span className="font-semibold uppercase tracking-wide">Question {i.position}</span>
                     <span className={"rounded-full border px-2 py-0.5 font-medium " + color}>{label}</span>
@@ -617,7 +676,8 @@ function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
               );
             })}
           </ol>
-        </>
+          </div>
+        </div>
       )}
       {changing && (
         <PointsDialog attempt={attempt} item={changing} onClose={() => setChanging(null)}

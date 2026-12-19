@@ -12,7 +12,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  CheckCircle2, ChevronRight, Copy, EyeOff, FileQuestion, Pencil, Play, Send, SlidersHorizontal, Trash2, Users,
+  Award, CheckCircle2, ChevronRight, CircleAlert, ClipboardCheck, Clock, Copy, Eye, EyeOff, FileQuestion, Pencil, Play, RotateCcw, Save, Send,
+  SlidersHorizontal, Target, Trash2, Users, type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -322,6 +323,18 @@ const WHEN_ANSWERS: Record<Exam["feedback"], string> = {
   score: "You'll see your score and how you did on each topic, but not the correct answers.",
 };
 
+function Fact({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-2.5 bg-panel px-4 py-3 sm:px-5">
+      <Icon size={16} className="shrink-0 text-accent" aria-hidden="true" />
+      <div className="flex min-w-0 flex-col-reverse">
+        <dt className="text-[11px] text-fg-muted">{label}</dt>
+        <dd className="text-sm font-semibold tabular-nums text-fg">{value}</dd>
+      </div>
+    </div>
+  );
+}
+
 function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload: () => Promise<void> }) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -370,6 +383,13 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
     }
   }
 
+  const rules: [LucideIcon, string][] = [
+    ...(exam.one_way ? [] : [[Save, "Your answers are saved as you choose them. You can change them until you submit."] as [LucideIcon, string]]),
+    ...(mine.time_limit ? [[Clock, "When the time runs out, the exam is submitted with the answers you have saved."] as [LucideIcon, string]] : []),
+    [ClipboardCheck, WHEN_ANSWERS[exam.feedback]],
+    ...(mine.max_attempts !== 1 ? [[Award, `Your ${exam.score_policy} attempt counts.`] as [LucideIcon, string]] : []),
+    [Eye, "Your instructor can see how often you open the exam and switch away from its page."],
+  ];
   const tone = scoreTone(mine.percent);
   const why = mine.open_attempt_id || mine.can_start ? null
     : mine.state === "upcoming" ? `Opens ${formatDue(exam.opens_at)}.`
@@ -390,12 +410,16 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
             </p>
             <h1 className="text-xl font-semibold text-fg sm:text-2xl">{exam.title}</h1>
             <p className="mt-1 text-xs text-fg-muted">
-              {plural(exam.question_count, "question")}
-              {mine.time_limit ? ` · ${minutesText(mine.time_limit)}` : " · no time limit"}
-              {mine.closes_at && ` · closes ${formatDue(mine.closes_at)}`}
+              {mine.state === "upcoming" && exam.opens_at ? `Opens ${formatDue(exam.opens_at)}` : mine.closes_at ? `Closes ${formatDue(mine.closes_at)}` : "No closing date"}
             </p>
           </div>
         </div>
+        <dl className="grid grid-cols-2 gap-px border-t border-line bg-line sm:grid-cols-4">
+          <Fact icon={FileQuestion} label="Questions" value={exam.question_count} />
+          <Fact icon={Clock} label="Time limit" value={mine.time_limit ? minutesText(mine.time_limit) : "None"} />
+          <Fact icon={RotateCcw} label="Attempts left" value={mine.attempts_left === null ? "No limit" : `${mine.attempts_left} of ${mine.max_attempts}`} />
+          <Fact icon={Target} label="To pass" value={exam.pass_percent ? `${exam.pass_percent}%` : "No pass mark"} />
+        </dl>
       </section>
       {error && <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
 
@@ -421,30 +445,24 @@ function StudentView({ exam, mine, reload }: { exam: Exam; mine: MyExam; reload:
             <p className="rounded-lg bg-overlay px-3 py-2.5 text-center text-xs text-fg-muted">{why}</p>
           )}
         </section>
-        <RailFacts title="Rules" icon={SlidersHorizontal} facts={[
-          ["Questions", exam.question_count],
-          ...(exam.one_way ? [["Going back", "Not allowed"] as [string, string]] : []),
-          ["Time limit", mine.time_limit ? minutesText(mine.time_limit) : "None"],
-          ["Attempts left", mine.attempts_left === null ? "No limit" : `${mine.attempts_left} of ${mine.max_attempts}`],
-          ...(mine.state === "upcoming" && exam.opens_at ? [["Opens", formatDue(exam.opens_at)] as [string, string]] : []),
-          ["Closes", mine.closes_at ? formatDue(mine.closes_at) : "Never"],
-          ...(exam.pass_percent ? [["Pass mark", `${exam.pass_percent}%`] as [string, string]] : []),
-        ]} />
       </aside>
 
       <div className="min-w-0 space-y-5">
       <section className={CARD + " space-y-3 p-5"} aria-labelledby="exam-instructions-title">
         <h2 id="exam-instructions-title" className="text-sm font-semibold text-fg">Before you start</h2>
         {exam.instructions && <Markdown className="max-w-4xl">{exam.instructions}</Markdown>}
-        <ul className={"max-w-4xl list-disc space-y-1 pl-5 text-xs text-fg-muted " + (exam.instructions ? "border-t border-line pt-3" : "")}>
-          <li>{exam.one_way
-            ? "You get one question at a time. Once you go on to the next one, you can't go back to it."
-            : "Your answers are saved as you choose them. You can change them until you submit."}</li>
-          {mine.time_limit && <li>When the time runs out, the exam is submitted with the answers you have saved.</li>}
-          <li>{WHEN_ANSWERS[exam.feedback]}</li>
-          {exam.pass_percent && <li>You need {exam.pass_percent}% to pass.</li>}
-          {mine.max_attempts !== 1 && <li>Your {exam.score_policy} attempt counts.</li>}
-          <li>Your instructor can see how often you open the exam and switch away from its page.</li>
+        {exam.one_way && (
+          <p className="flex items-start gap-2.5 rounded-lg border border-warn/30 bg-warn/5 px-3.5 py-2.5 text-sm text-fg">
+            <CircleAlert size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
+            <span><b>No going back.</b> You get one question at a time. Once you go on to the next one, you can&apos;t return to it.</span>
+          </p>
+        )}
+        <ul className={"max-w-4xl space-y-2.5 text-sm text-fg-muted " + (exam.instructions && !exam.one_way ? "border-t border-line pt-3" : "")}>
+          {rules.map(([Icon, text]) => (
+            <li key={text} className="flex items-start gap-2.5">
+              <Icon size={15} className="mt-1 shrink-0 text-accent" aria-hidden="true" /> <span>{text}</span>
+            </li>
+          ))}
         </ul>
       </section>
 

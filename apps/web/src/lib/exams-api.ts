@@ -176,10 +176,22 @@ export function getBlueprints(): Promise<Blueprint[]> {
   return blueprints;
 }
 
-export function listQuestions(filters: QuestionFilters = {}): Promise<PaginatedResponse<Question>> {
+/** The filters in use, as a query string. */
+export function questionQuery(filters: QuestionFilters): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) if (value) params.set(key, String(value));
-  return apiFetch(`/exams/questions/?${params}`);
+  return params.toString();
+}
+
+export function listQuestions(filters: QuestionFilters = {}): Promise<PaginatedResponse<Question>> {
+  return apiFetch(`/exams/questions/?${questionQuery(filters)}`);
+}
+
+export type QuestionCounts = Record<"all" | QuestionStatus, number>;
+
+/** How many questions of each status match, whatever status the filters name. */
+export function countQuestions(filters: QuestionFilters): Promise<QuestionCounts> {
+  return apiFetch(`/exams/questions/counts/?${questionQuery(filters)}`);
 }
 
 export function listTopics(): Promise<{ topic: string; questions: number }[]> {
