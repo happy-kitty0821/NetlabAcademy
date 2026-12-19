@@ -16,12 +16,13 @@ import { DialogFrame, FIELD, LABEL } from "@/components/courses/CourseDialogs";
 import { Button } from "@/components/ui/Button";
 import { formatWhen, fromLocalInput, toLocalInput } from "@/lib/assignments-api";
 import {
-  attemptHref, excludeQuestion, getResults, plainText, plural, removeAllowance, scoreTone, setAllowance, tookText,
+  attemptHref, captureHref, excludeQuestion, getResults, plainText, plural, removeAllowance, scoreTone, setAllowance, tookText,
   type Exam, type ExamResults as Results, type QuestionResult, type StudentResult, type TopicResult,
 } from "@/lib/exams-api";
 import { saveCsv } from "@/lib/gradebook-api";
 import { errorText } from "@/lib/users-api";
 import { DiagramView } from "./Diagram";
+import { PacketCapture } from "./PacketCapture";
 import { Exhibit } from "./QuestionView";
 
 const STATE = {
@@ -286,6 +287,7 @@ function QuestionRow({ question: q, onExclude }: { question: QuestionResult; onE
       {open && (
         <div className="space-y-3 border-t border-line bg-surface px-4 py-4 sm:px-12">
           <DiagramView diagram={q.diagram} />
+          <PacketCapture from={q.capture && captureHref(q.capture.id)} />
           <Exhibit text={q.exhibit} />
           {q.parts.length > 0 ? <Parts question={q} /> : <ul className="space-y-2">
             {q.options.map((o) => {

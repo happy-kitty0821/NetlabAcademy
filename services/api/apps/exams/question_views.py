@@ -17,7 +17,8 @@ The question bank, for instructors and administrators only.
     DELETE questions/<id>/             delete it, if no exam uses it
     POST   questions/<id>/duplicate/   your own draft copy
 
-Having a question reviewed is in ``review_views``.
+Having a question reviewed is in ``review_views``, packet captures are in
+``captures``.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from apps.accounts.permissions import IsInstructorOrAdmin
 
 from apps.courses import checks as lab_checks
 
-from . import importer, labs
+from . import captures, importer, labs
 from .blueprints import BLUEPRINTS
 from .models import Difficulty, Question, QuestionKind, QuestionStatus
 from .question_serializers import CONTENT_FIELDS, QuestionSerializer, can_edit, save_version
@@ -52,7 +53,7 @@ def visible_questions(user):
 
 
 def with_details(qs):
-    return qs.select_related("author", "reviewer", "current").prefetch_related(
+    return qs.select_related("author", "reviewer", "current__capture").defer("current__capture__packets").prefetch_related(
         "reviews__by", "reviews__reviewer", "reviews__version").annotate(
         exam_count=Count("exam_uses", distinct=True))
 
@@ -157,6 +158,7 @@ class QuestionDetailView(generics.RetrieveUpdateDestroyAPIView):
                 "An exam uses this question, so it can't be deleted. Archive it instead."]})
         question.delete()
         labs.drop_unused()
+        captures.drop_unused()
 
 
 class QuestionDuplicateView(APIView):
@@ -263,6 +265,7 @@ class QuestionBulkView(APIView):
             chosen = list(qs.filter(exam_uses__isnull=True).values_list("pk", flat=True))
             Question.objects.filter(pk__in=chosen).delete()
             labs.drop_unused()
+            captures.drop_unused()
             done = len(chosen)
         else:
             done = qs.update(**BulkSerializer.ACTIONS[action])

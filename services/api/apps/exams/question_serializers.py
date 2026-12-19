@@ -14,13 +14,13 @@ from rest_framework import serializers
 from apps.accounts.models import Role
 from apps.courses.serializers import PersonSerializer
 
-from . import kinds, labs
+from . import captures, kinds, labs
 from .blueprints import TRACK_IDS, is_domain
 from .diagrams import DiagramSerializer
 from .models import Question, QuestionKind, QuestionStatus, QuestionVersion, ReviewAction
 
 MIN_OPTIONS, MAX_OPTIONS = 2, 10
-CONTENT_FIELDS = ("kind", "prompt", "exhibit", "diagram", "options", "answer", "config", "starting_lab",
+CONTENT_FIELDS = ("kind", "prompt", "exhibit", "diagram", "capture", "options", "answer", "config", "starting_lab",
                   "explanation", "shuffle")
 
 
@@ -120,6 +120,7 @@ def version_data(version: QuestionVersion) -> dict:
         "prompt": version.prompt,
         "exhibit": version.exhibit,
         "diagram": version.diagram or None,
+        "capture": captures.summary(version.capture),
         "options": [{**o, "correct": o["id"] in version.answer} for o in version.options],
         "explanation": version.explanation,
         "shuffle": version.shuffle,
@@ -136,6 +137,8 @@ class QuestionSerializer(serializers.ModelSerializer):
     exhibit = serializers.CharField(
         max_length=20000, allow_blank=True, required=False, trim_whitespace=False, write_only=True)
     diagram = DiagramSerializer(write_only=True, required=False, allow_null=True)
+    # One of the author's saved packet captures.
+    capture_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
     options = OptionSerializer(many=True, write_only=True, required=False)
     targets = TargetSerializer(many=True, write_only=True, required=False)
     subnet = SubnetSerializer(write_only=True, required=False, allow_null=True)
@@ -163,7 +166,8 @@ class QuestionSerializer(serializers.ModelSerializer):
         model = Question
         fields = [
             "id", "author", "status", "shared", "track", "domain", "topic", "difficulty",
-            "kind", "prompt", "exhibit", "diagram", "options", "targets", "subnet", "ai_request",
+            "kind", "prompt", "exhibit", "diagram", "capture_id", "options", "targets", "subnet",
+            "ai_request",
             "lab_id", "checks", "explanation", "shuffle", "can_edit", "can_review", "reviewer",
             "reviewed_by", "reviews", "exam_count", "created_at", "updated_at",
         ]
@@ -227,7 +231,7 @@ class QuestionSerializer(serializers.ModelSerializer):
         lab_id, checks = data.pop("lab_id", None), data.pop("checks", None)
         ai_request = data.pop("ai_request", None)
         if (current is None or any(v is not None for v in (targets, subnet, lab_id, checks, ai_request))
-                or any(f in data for f in CONTENT_FIELDS)):
+                or "capture_id" in data or any(f in data for f in CONTENT_FIELDS)):
             kind = data.get("kind") or current.kind
             options = data.pop("options", None)
             if options is None and current is None and kind not in (QuestionKind.SUBNET, QuestionKind.LAB):
@@ -259,6 +263,10 @@ class QuestionSerializer(serializers.ModelSerializer):
                 "exhibit": data.pop("exhibit", current.exhibit if current else "").strip("\r\n").rstrip(),
                 "diagram": (data.pop("diagram") if "diagram" in data
                             else current.diagram if current else None) or {},
+                "capture": (captures.for_question(
+                                self.context["request"].user, data.pop("capture_id"),
+                                current.capture if current else None) if "capture_id" in data
+                            else current.capture if current else None),
                 "options": stored,
                 "answer": answer,
                 "explanation": data.pop("explanation", current.explanation if current else ""),

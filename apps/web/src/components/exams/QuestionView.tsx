@@ -18,6 +18,7 @@ import type { Diagram } from "@/lib/diagram";
 import type { AnswerField, QuestionKind } from "@/lib/exams-api";
 import { AiAnswer } from "./AiAnswer";
 import { DiagramView } from "./Diagram";
+import { PacketCapture } from "./PacketCapture";
 import { PlaceItems } from "./PlaceItems";
 import { TypedFields } from "./TypedFields";
 
@@ -46,13 +47,15 @@ export function Exhibit({ text }: { text: string }) {
 }
 
 export function QuestionView({
-  kind, prompt, exhibit, diagram, options, choose, targets, many, fields, aiRequest, answer, correct, right, notes,
+  kind, prompt, exhibit, diagram, capture, options, choose, targets, many, fields, aiRequest, answer, correct, right, notes,
   explanation, disabled, onChange, children,
 }: {
   kind: QuestionKind;
   prompt: string;
   exhibit: string;
   diagram?: Diagram | null;
+  /** Where the packets shown with it are. */
+  capture?: string | null;
   options: { id: string; text: string }[];
   /** How many options to choose, or items to place. */
   choose: number;
@@ -89,6 +92,7 @@ export function QuestionView({
     <div className="space-y-4">
       <Markdown className="text-[15px]">{prompt}</Markdown>
       <DiagramView diagram={diagram} />
+      <PacketCapture from={capture} />
       <Exhibit text={exhibit} />
 
       {judging && (

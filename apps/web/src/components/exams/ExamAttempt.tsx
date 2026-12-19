@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { formatDue, formatWhen } from "@/lib/assignments-api";
 import {
-  checkItem, examHref, examLabHref, getAttempt, nextItem, openExamLab, plural, reportLeft, saveItem, scoreTone, submitAttempt, tookText,
+  attemptCaptureHref, checkItem, examHref, examLabHref, getAttempt, nextItem, openExamLab, plural, reportLeft, saveItem, scoreTone, submitAttempt, tookText,
   type Attempt, type AttemptItem,
 } from "@/lib/exams-api";
 import { deleteSimulation, examRunningKey, loadRunningSession, storeRunningSession } from "@/lib/simulation-api";
@@ -454,7 +454,7 @@ function Runner({ attempt, startAt, onAttempt }: {
               </button>}
             </div>
             <QuestionView key={item.position} kind={item.kind} prompt={item.prompt} exhibit={item.exhibit} options={item.options}
-              diagram={item.diagram} aiRequest={item.ai_request} notes={item.result?.notes}
+              diagram={item.diagram} capture={attemptCaptureHref(attempt.id, item)} aiRequest={item.ai_request} notes={item.result?.notes}
               choose={item.choose} targets={item.targets} many={item.many} fields={item.fields} answer={item.answer}
               correct={item.result?.correct} right={item.result?.right} explanation={item.result?.explanation}
               disabled={locked}
@@ -662,7 +662,7 @@ function Review({ attempt, onAttempt }: { attempt: Attempt; onAttempt: (attempt:
                     )}
                   </div>
                   <QuestionView kind={i.kind} prompt={i.prompt} exhibit={i.exhibit} options={i.options} choose={i.choose}
-                    diagram={i.diagram} aiRequest={i.ai_request} notes={i.result?.notes}
+                    diagram={i.diagram} capture={attemptCaptureHref(attempt.id, i)} aiRequest={i.ai_request} notes={i.result?.notes}
                     targets={i.targets} many={i.many} fields={i.fields} right={i.result?.right}
                     answer={i.answer} correct={i.result?.correct} explanation={i.result?.explanation}>
                     {i.lab && (

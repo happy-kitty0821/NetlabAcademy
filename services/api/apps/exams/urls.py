@@ -7,6 +7,7 @@ The question bank, exams and attempts, mounted at /api/v1/exams/.
 from django.urls import path
 
 from . import attempt_views as attempts
+from . import captures
 from . import exam_views as exams
 from . import grade_views as grades
 from . import question_views as questions
@@ -33,6 +34,8 @@ urlpatterns = [
          name="question-detail"),
     path("questions/<uuid:question_id>/duplicate/", questions.QuestionDuplicateView.as_view(),
          name="question-duplicate"),
+    path("captures/", captures.CaptureListView.as_view(), name="capture-list"),
+    path("captures/<uuid:capture_id>/", captures.CaptureDetailView.as_view(), name="capture-detail"),
     # ── Taking an exam
     path("attempts/<uuid:attempt_id>/", attempts.AttemptView.as_view(), name="attempt-detail"),
     path("attempts/<uuid:attempt_id>/items/<int:position>/", attempts.AttemptItemView.as_view(),
@@ -41,6 +44,8 @@ urlpatterns = [
          attempts.AttemptCheckView.as_view(), name="attempt-check"),
     path("attempts/<uuid:attempt_id>/items/<int:position>/lab/",
          attempts.AttemptLabView.as_view(), name="attempt-lab"),
+    path("attempts/<uuid:attempt_id>/items/<int:position>/capture/",
+         captures.AttemptCaptureView.as_view(), name="attempt-capture"),
     path("attempts/<uuid:attempt_id>/items/<int:position>/points/",
          grades.AttemptPointsView.as_view(), name="attempt-points"),
     path("attempts/<uuid:attempt_id>/next/", attempts.AttemptNextView.as_view(), name="attempt-next"),

@@ -8,6 +8,7 @@ from django.urls import path
 
 from apps.courses.assignment_views import LiveCheckView
 from apps.exams.attempt_views import RunningConfigsView
+from apps.exams.captures import CaptureSaveView
 
 from .live_views import (
     InternalLabDetailView, InternalLabListView, InternalUsageView, LabUsageHistoryView, LabUsageView,
@@ -71,6 +72,7 @@ urlpatterns = [
     path("simulations/<str:session_id>/trace/", SimulationTraceView.as_view(), name="sim-trace"),
     path("simulations/<str:session_id>/capture/export/", SimulationCaptureExportView.as_view(),
          name="sim-capture-export"),
+    path("simulations/<str:session_id>/capture/save/", CaptureSaveView.as_view(), name="sim-capture-save"),
     path("simulations/<str:session_id>/capture/<int:seq>/", SimulationCapturePacketView.as_view(),
          name="sim-capture-packet"),
     path("simulations/<str:session_id>/reset/", SimulationResetView.as_view(), name="sim-reset"),

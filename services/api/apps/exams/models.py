@@ -11,6 +11,7 @@ The question bank, and the exams courses set from it.
     ExamAttempt       one student's go at an exam
     AttemptItem       one question of an attempt, as it was shown, and the answer
     QuestionLab       the lab a lab question starts from
+    PacketCapture     packets of a lab, shown with a question
     AttemptLab        one student's lab for such a question, and its check results
     QuestionReview    one step of having a question reviewed by a colleague
     GradeChange       points an instructor changed by hand, and why
@@ -114,6 +115,33 @@ class QuestionLab(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class PacketCapture(models.Model):
+    """
+    Packets an instructor kept from a running lab to show with a question
+    (``apps.exams.captures``).  Its packets never change, so every question
+    and version that shows it shares the row.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="packet_captures")
+    # For instructors only: it may give the answer away.
+    name = models.CharField(max_length=100)
+    # Decoded packets, as simulation_adapter.capture_copy makes them.
+    packets = models.JSONField()
+    packet_count = models.PositiveIntegerField()
+    # Off once its owner deleted it, when a question still shows it.
+    listed = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class QuestionVersion(models.Model):
     """
     What a question asks.  Rows are only ever added.
@@ -138,6 +166,9 @@ class QuestionVersion(models.Model):
     exhibit = models.TextField(blank=True, default="")
     # A network diagram shown with it (apps.exams.diagrams), or {}.
     diagram = models.JSONField(default=dict, blank=True)
+    # A packet capture shown with it.
+    capture = models.ForeignKey(
+        PacketCapture, on_delete=models.PROTECT, null=True, blank=True, related_name="versions")
     options = models.JSONField()
     answer = models.JSONField()
     config = models.JSONField(default=dict, blank=True)

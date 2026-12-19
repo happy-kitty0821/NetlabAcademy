@@ -9,16 +9,19 @@
  * Capture on every interface, or on one link (both directions of that
  * cable).  Drops show in red with their reason; "Device events" adds what
  * the old packet trace also showed (receptions, MAC learned, ARP cached).
- * The packets shown download as plain text with their decoded layers.
+ * The packets shown download as plain text with their decoded layers, and
+ * instructors can save them for an exam question.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ChevronDown, ChevronRight, Download, Filter as FilterIcon, X } from "lucide-react";
+import { Activity, ChevronDown, ChevronRight, Download, FileQuestion, Filter as FilterIcon, X } from "lucide-react";
 import { compileFilter, filterFor, FilterError, type Filter } from "@/lib/capture-filter";
 import {
   exportCapture, getCapturedPacket, MAX_CAPTURE_EXPORT,
   type CaptureField, type CapturedPacket, type TraceEvent,
 } from "@/lib/simulation-api";
+import { useAuth } from "@/lib/auth-context";
+import { SaveCaptureDialog } from "./SaveCaptureDialog";
 
 /** One cable the capture can sit on: its two ends. */
 export interface CaptureLink {
@@ -82,6 +85,9 @@ export function CapturePane({
   const [selected, setSelected] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const { user } = useAuth();
+  const writesQuestions = user?.role === "instructor" || user?.role === "admin";
 
   const draftError = useMemo(() => {
     try { compileFilter(draft); return null; }
@@ -223,9 +229,21 @@ export function CapturePane({
           className="flex items-center gap-1 rounded px-2 py-0.5 hover:bg-overlay hover:text-fg disabled:opacity-40">
           <Download size={12} aria-hidden="true" /> {exporting ? "Preparing…" : "Download as text"}
         </button>
+        {writesQuestions && (
+          <button onClick={() => setSaving(true)} disabled={!running || !sessionId || packets.length === 0}
+            data-ripple title="Keep the packets shown, to show them with an exam question"
+            className="flex items-center gap-1 rounded px-2 py-0.5 hover:bg-overlay hover:text-fg disabled:opacity-40">
+            <FileQuestion size={12} aria-hidden="true" /> Save for a question
+          </button>
+        )}
         <button onClick={onClear} disabled={trace.length === 0} data-ripple
           className="rounded px-2 py-0.5 hover:bg-overlay hover:text-fg disabled:opacity-40">Clear</button>
       </div>
+      {saving && sessionId && (
+        <SaveCaptureDialog sessionId={sessionId} onClose={() => setSaving(false)}
+          suggestedName={[labName ?? "Lab", link?.label, applied.text].filter(Boolean).join(", ")}
+          seqs={packets.map((r) => r.ev.seq)} drops={packets.filter((r) => r.ev.type === "FrameDropped").length} />
+      )}
       {(invalid || notice) && (
         <p role="status" className={"shrink-0 border-b border-overlay px-3 py-0.5 text-xs " + (invalid ? "text-danger" : "text-warn")}>
           {invalid ? draftError : notice}
@@ -282,7 +300,7 @@ export function CapturePane({
   );
 }
 
-function PacketRow({ row, selected, onSelect }: { row: Row; selected: boolean; onSelect: () => void }) {
+export function PacketRow({ row, selected, onSelect }: { row: Row; selected: boolean; onSelect: () => void }) {
   const { ev, no, time } = row;
   const where = [ev.hostname ?? ev.device_id ?? ev.switch_id ?? "", ev.interface_name ?? ""].filter(Boolean).join(" ");
   const timeCell = time === undefined ? "" : Math.max(0, time).toFixed(6);
@@ -383,7 +401,7 @@ function PacketDetails({ row, sessionId, onApply, onClose }: {
   );
 }
 
-function TreeItem({ item, depth, defaultOpen = false, picked, onPick, heading = false }: {
+export function TreeItem({ item, depth, defaultOpen = false, picked, onPick, heading = false }: {
   item: CaptureField; depth: number; defaultOpen?: boolean; heading?: boolean;
   picked: { field: string; filter: string } | null;
   onPick: (p: { field: string; filter: string } | null) => void;
@@ -391,15 +409,17 @@ function TreeItem({ item, depth, defaultOpen = false, picked, onPick, heading = 
   const kids = item.children ?? [];
   const [open, setOpen] = useState(defaultOpen);
   const isPicked = !!item.field && picked?.field === item.field && picked.filter === (item.filter ?? "");
+  const choose = () => {
+    if (kids.length) setOpen((o) => !o);
+    onPick(item.field ? { field: item.field, filter: item.filter ?? "" } : null);
+  };
   const text = heading ? item.label : item.value === "" ? item.label : `${item.label}: ${item.value}`;
   return (
     <>
       <div role="treeitem" aria-expanded={kids.length ? open : undefined} aria-selected={isPicked}
         title={item.field ? `${item.field}${item.filter ? ` == ${item.filter}` : ""}` : undefined}
-        onClick={() => {
-          if (kids.length) setOpen((o) => !o);
-          onPick(item.field ? { field: item.field, filter: item.filter ?? "" } : null);
-        }}
+        onClick={choose} tabIndex={0}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { choose(); e.preventDefault(); } }}
         style={{ paddingLeft: 8 + depth * 14 }}
         className={"flex cursor-default items-start gap-1 pr-3 " +
           (isPicked ? "bg-accent-subtle " : "hover:bg-surface ") + (heading ? "font-semibold text-fg" : "text-fg-muted")}>
